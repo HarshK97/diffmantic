@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Moving a statement from outside into a block that also moved won't paint it the same move color anymore. Incoming statements now get a contrasting color (magenta vs cyan) so they stand out from the code that moved with the block.
 - Unwrapping an inner helper call (like changing `ok(endswith(p(val[1]), ...))` to `ok(endswith(val[1], ...))` in Lua or Go) won't let the removed helper steal the outer call's name or arguments anymore. The outer calls stay matched in place, only the removed wrapper shows up as deleted, and identifiers inside separate `if`/`else` blocks stay isolated.
 - Deleting or adding lines inside a closure, call, or block before two similar items (like identical struct literals or repeated calls with the same edit) won't swap them or paint one as a fake move anymore. Closures now track line shifts on their own, and identical siblings in the same list or block stay in order so both update cleanly in place.
 - Deleting one plain `=` assignment while adding another (like in Python, where local bindings don't use `let` or `:=`, or plain `=` assignments in Go, JavaScript, Rust, Lua, or C/C++) won't pair two unrelated assignments together or swallow an extracted expression from a nearby line anymore. Assignments without matching variable words or similar values now show up as clean deletions and additions instead of fake updates and moves.

@@ -1054,6 +1054,98 @@ fn _make_process_from_less_path() -> Command {
 `)
 }
 
+func TestPipeline_AssignMoveColors_IncomingMoveIntoMovedBlock(t *testing.T) {
+	// Companion for TestAssignMoveColors_FullEngine:
+	// An external statement moving into a moved container block contrasts with the container (<mov1> vs <mov>).
+	oldSrc := `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		sp := scored[0]
+		pair := sp.pair
+		scored = scored[1:]
+		t1, t2 := pair[0], pair[1]
+
+		if m.Has(t1) || m.HasDst(t2) {
+			continue
+		}
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`
+	newSrc := `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		if m.Has(scored[0].pair[0]) || m.HasDst(scored[0].pair[1]) {
+			scored = scored[1:]
+			continue
+		}
+		sp := selectPair(scored, m)
+		pair := sp.pair
+		t1, t2 := pair[0], pair[1]
+
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		sp := <del>scored[0]</del>
+		pair := sp.pair
+		<mov1>scored = scored[1:]</mov1>
+		t1, t2 := pair[0], pair[1]
+
+		<mov>if m.Has(</mov><del>t1</del><mov>) || m.HasDst(</mov><del>t2</del><mov>) {</mov>
+			<mov>continue</mov>
+		<mov>}</mov>
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		<mov>if m.Has(</mov><ins>scored[0].pair[0]</ins><mov>) || m.HasDst(</mov><ins>scored[0].pair[1]</ins><mov>) {</mov>
+			<mov1>scored = scored[1:]</mov1>
+			<mov>continue</mov>
+		<mov>}</mov>
+		sp := <ins>selectPair(scored, m)</ins>
+		pair := sp.pair
+		t1, t2 := pair[0], pair[1]
+
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`)
+}
+
 func buildPipelineBadges(res *DiffResult, contextLines int, lang string) renderutil.MoveBadges {
 	srcLines := strings.Split(string(res.SrcBytes), "\n")
 	dstLines := strings.Split(string(res.DstBytes), "\n")

@@ -697,7 +697,7 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 //   - Descendants moving with a parent inherit that parent's color.
 //   - Adjacent moves shifting together in the same order share a color so lines don't alternate colors for no reason.
 //   - Swaps, reordered moves, or moves nested inside another take different colors so they stand out.
-//   - Moves diverging from the same parent or converging near the same destination take different colors, unless one moved into the other's body block.
+//   - Moves diverging from the same parent or converging near the same destination take different colors, unless one moved along inside the other's body block.
 func AssignMoveColors(actions []Action, srcOffsets, dstOffsets []int) {
 	var moves []moveInterval
 	for i := range actions {
@@ -821,7 +821,7 @@ func AssignMoveColors(actions []Action, srcOffsets, dstOffsets []int) {
 		if pIdx := slices.IndexFunc(moves, func(prev moveInterval) bool {
 			parentAct := &actions[prev.actIdx]
 			return isColored[prev.actIdx] &&
-				(isHierarchicalCoMover(curAct, parentAct) || isDestinationContainerBodyCoMover(curAct, parentAct)) &&
+				isHierarchicalCoMover(curAct, parentAct) &&
 				isContainerInOrderCoMover(cur, curAct, prev, parentAct, moves, actions, isColored)
 		}); pIdx >= 0 {
 			c := actions[moves[pIdx].actIdx].MoveColorIndex
@@ -896,10 +896,10 @@ func movesInterfere(cur, prev moveInterval, curAct, prevAct *Action) bool {
 	}
 
 	// Case 3: Converging moves (distant source lines, but nearby destination lines).
-	// They clash so converging moves don't look like one chunk, unless one moved into the other's body block or both shifted together from nearby lines.
+	// They clash so converging moves don't look like one chunk, unless one stayed inside the other's body block across both trees or both shifted together from nearby lines.
 	if !sOverlap && dOverlap {
-		return !isDestinationContainerBodyCoMover(curAct, prevAct) &&
-			!isDestinationContainerBodyCoMover(prevAct, curAct) &&
+		return !isContainerBodyCoMover(curAct, prevAct) &&
+			!isContainerBodyCoMover(prevAct, curAct) &&
 			!isLockstepCohort(cur, prev, curAct, prevAct)
 	}
 
