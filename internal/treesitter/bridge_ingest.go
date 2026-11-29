@@ -263,6 +263,7 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		if pIdx != FlatNodeNone && int(pIdx) < len(nodes) && flatToAST[pIdx] != nil {
 			parentAST = flatToAST[pIdx]
 		}
+		cb.ContainerNode = parentAST
 
 		// Trailing trivia: attach to the preceding code node on the same line.
 		lastPrevIdx := FlatNodeNone
@@ -310,17 +311,30 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 			}
 		}
 
-		// Leading trivia: attach to the next non-comment node in the same CST parent.
+		// Leading trivia: attach to the next non-comment node in the same CST parent
+		// unless separated by a blank line.
 		nextCodeIdx := FlatNodeNone
+		separatedByBlank := false
+		lastEndRow := effectiveEndRow(fn)
 		nextIdx := fn.NextSiblingIdx
 		for nextIdx != FlatNodeNone && int(nextIdx) < len(nodes) {
 			nType := ""
 			if int(nodes[nextIdx].TypeID) < len(symbols) {
 				nType = symbols[nodes[nextIdx].TypeID]
 			}
-			if !isComment(nType) && nType != "\n" {
+			if isComment(nType) {
+				if nodes[nextIdx].StartRow > lastEndRow+1 {
+					separatedByBlank = true
+					break
+				}
+				lastEndRow = max(lastEndRow, effectiveEndRow(&nodes[nextIdx]))
+			} else if nType != "\n" {
 				if r == nil || (!r.IsDelimiter(nType, nType) && !r.IsPunctuation(nType)) {
-					nextCodeIdx = nextIdx
+					if nodes[nextIdx].StartRow > lastEndRow+1 {
+						separatedByBlank = true
+					} else {
+						nextCodeIdx = nextIdx
+					}
 					break
 				}
 			}
@@ -425,9 +439,19 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		} else if parentAST != root && !isImportNodeOrInsideImport(parentAST, r) {
 			cb.EnclosingDecl = parentAST
 		}
-		cb.AnchorNode = parentAST
+		if !separatedByBlank {
+			cb.AnchorNode = parentAST
+		}
 		parentAST.DanglingTrivia = append(parentAST.DanglingTrivia, cb)
 	}
+}
+
+// effectiveEndRow subtracts 1 when a grammar includes the trailing newline in a line comment's span (EndCol == 0).
+func effectiveEndRow(fn *FlatNode) uint32 {
+	if fn.EndCol == 0 && fn.EndRow > fn.StartRow {
+		return fn.EndRow - 1
+	}
+	return fn.EndRow
 }
 
 func findEnclosingDecl(n *ASTNode, r *rules.Rules) *ASTNode {

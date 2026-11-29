@@ -1900,3 +1900,269 @@ fn choose(value: i32) -> i32 {
 }
 `)
 }
+
+func TestPipeline_BlankLineHeaderAndInsertedImport_Rust(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity.
+	oldSrc := `// Emit per-line diff metadata as an OSC sequence.
+// Gated on the OSC1717 environment variable.
+// Unrecognized terminals skip it harmlessly.
+
+use std::io::{self, Write};
+use std::sync::OnceLock;
+
+const SUPPORTED_VERSION: u32 = 1;
+`
+	newSrc := `// Emit per-line diff metadata as an OSC sequence.
+// Gated on the OSC1717 environment variable.
+// Unrecognized terminals skip it harmlessly.
+
+use std::collections::VecDeque;
+use std::io::{self, Write};
+use std::sync::OnceLock;
+
+const SUPPORTED_VERSION: u32 = 1;
+`
+
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `// Emit per-line diff metadata as an OSC sequence.
+// Gated on the OSC1717 environment variable.
+// Unrecognized terminals skip it harmlessly.
+
+use std::io::{self, Write};
+use std::sync::OnceLock;
+
+const SUPPORTED_VERSION: u32 = 1;
+`)
+
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `// Emit per-line diff metadata as an OSC sequence.
+// Gated on the OSC1717 environment variable.
+// Unrecognized terminals skip it harmlessly.
+
+<ins>use std::collections::VecDeque;</ins>
+use std::io::{self, Write};
+use std::sync::OnceLock;
+
+const SUPPORTED_VERSION: u32 = 1;
+`)
+}
+
+func TestPipeline_BodyCommentContinuity_Rust(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity.
+	t.Run("InsertUnderComment", func(t *testing.T) {
+		oldSrc := `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let x = compute(val);
+    finalize(x)
+}
+`
+		newSrc := `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let pre = validate(val);
+    let x = compute(val);
+    finalize(x)
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let x = compute(val);
+    finalize(x)
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    <ins>let pre = validate(val);</ins>
+    let x = compute(val);
+    finalize(x)
+}
+`)
+	})
+
+	t.Run("DeleteAttachedStmt", func(t *testing.T) {
+		oldSrc := `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let dead = legacy(val);
+    let y = finalize(val);
+    y
+}
+`
+		newSrc := `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let y = finalize(val);
+    y
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    <del>let dead = legacy(val);</del>
+    let y = finalize(val);
+    y
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let y = finalize(val);
+    y
+}
+`)
+	})
+}
+
+func TestPipeline_BodyCommentContinuity_Lua(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity.
+	oldSrc := `local function run(rpc_sync)
+  setup()
+
+  -- now dp receive config from cp, so dp should be ready
+  skip_rpc_sync("ok")
+  finish()
+end
+`
+	newSrc := `local function run(rpc_sync)
+  setup()
+
+  -- now dp receive config from cp, so dp should be ready
+  local it_rpc = rpc_sync == "off"
+  skip_rpc_sync("ok")
+  finish()
+end
+`
+
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.lua", "new.lua", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `local function run(rpc_sync)
+  setup()
+
+  -- now dp receive config from cp, so dp should be ready
+  <ins>local it_rpc = rpc_sync == "off"</ins>
+  skip_rpc_sync("ok")
+  finish()
+end
+`)
+}
+
+func TestPipeline_FloatingAndSiblingCommentGuards(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity.
+	t.Run("FloatingCommentCrossingSibling", func(t *testing.T) {
+		oldSrc := `fn process() {
+    // Section A
+
+    keep();
+}
+`
+		newSrc := `fn process() {
+    keep();
+
+    // Section A
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `fn process() {
+    <del>// Section A</del>
+
+    keep();
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn process() {
+    keep();
+
+    <ins>// Section A</ins>
+}
+`)
+	})
+
+	t.Run("PrecedingDeletedSiblingDoesNotStealEditedComment", func(t *testing.T) {
+		oldSrc := `package main
+
+func main() {
+	dead() // step
+	x := 1 // step v1
+	use(x)
+}
+`
+		newSrc := `package main
+
+func main() {
+	x := 1 // step
+	use(x)
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+func main() {
+	<del>dead() // step</del>
+	x := 1 // step <del>v1</del>
+	use(x)
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+func main() {
+	x := 1 // step
+	use(x)
+}
+`)
+	})
+}

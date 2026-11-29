@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Adding or deleting code beneath an unchanged comment (like inserting a `use` import under a file header, or adding or removing a statement under a block comment) won't mark the comment as deleted and re-added anymore. Comments separated by a blank line don't bind to the code below them, and unchanged comments above changed imports or adjacent statements stay matched as context.
+
 ## [0.18.0] - 2026-11-29
 
 ### Fixed
