@@ -191,17 +191,17 @@ func hasUnmappedChild(t *treesitter.ASTNode, hasFn func(*treesitter.ASTNode) boo
 	return false
 }
 
-// hasMatchedChild reports whether t1 has any child or compound identifier/wrapper descendant mapped in m.
+// hasMatchedChild reports whether t1 has any child or compound identifier/wrapper/call descendant mapped in m.
 func hasMatchedChild(t1 *treesitter.ASTNode, m *Mapping) bool {
 	if t1 == nil || len(t1.Children) == 0 {
 		return false
 	}
 	r := rulesFor(t1)
-	isIDOrWrap := func(typ string) bool {
+	canDescend := func(typ string) bool {
 		if r != nil {
-			return r.IsIdentifier(typ) || r.IsWrapper(typ)
+			return r.IsIdentifier(typ) || r.IsWrapper(typ) || r.IsCall(typ)
 		}
-		return rules.IsIdentifier(typ) || rules.IsWrapper(typ)
+		return rules.IsIdentifier(typ) || rules.IsWrapper(typ) || rules.IsCall(typ)
 	}
 	var hasDescendant func(*treesitter.ASTNode) bool
 	hasDescendant = func(n *treesitter.ASTNode) bool {
@@ -209,14 +209,14 @@ func hasMatchedChild(t1 *treesitter.ASTNode, m *Mapping) bool {
 			if m.Has(ch) {
 				return true
 			}
-			if isIDOrWrap(ch.Type) && hasDescendant(ch) {
+			if canDescend(ch.Type) && hasDescendant(ch) {
 				return true
 			}
 		}
 		return false
 	}
 	return slices.ContainsFunc(t1.Children, func(c *treesitter.ASTNode) bool {
-		return m.Has(c) || (isIDOrWrap(c.Type) && hasDescendant(c))
+		return m.Has(c) || (canDescend(c.Type) && hasDescendant(c))
 	})
 }
 
@@ -351,13 +351,10 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 		return -1.0
 	}
 
-	// Reject call arguments across incompatible calls when the original callee survives in scope.
-	if t1.Parent != nil && c.Parent != nil {
-		pCall1 := (r != nil && r.IsCall(t1.Parent.Type)) || (r == nil && rules.IsCall(t1.Parent.Type))
-		pCall2 := (r != nil && r.IsCall(c.Parent.Type)) || (r == nil && rules.IsCall(c.Parent.Type))
-		if pCall1 && pCall2 && !hasCallCalleeOrArgMatch(t1.Parent, c.Parent, m, r) {
-			return -1.0
-		}
+	// Reject call arguments across incompatible calls when the original callee survives in scope
+	// or when an unmapped enclosing/inner call is a better fit.
+	if hasIncompatibleCallParents(t1, c, m, r) {
+		return -1.0
 	}
 
 	// Don't pair across constructs if either side's header or body already belongs to a different block.
@@ -969,6 +966,12 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 				if isWrapper && hasForeignMappedDescendants(t1, targetParent, m) {
 					continue
 				}
+				if hasIncompatibleCallParents(t1, targetParent, m, r) {
+					continue
+				}
+				if isCallNode(t1, r) && (!hasCallCalleeOrArgMatch(t1, targetParent, m, r) || hasHollowEnclosingCall(t1, targetParent, m, r)) {
+					continue
+				}
 				weight := c.Size()
 				cnt := parentCounts[targetParent] + weight
 				parentCounts[targetParent] = cnt
@@ -1022,11 +1025,6 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 				if m.DiceSrc(t1, bestParent) < 0.30 {
 					continue
 				}
-			}
-
-			isCall := (r != nil && r.IsCall(t1.Type)) || (r == nil && rules.IsCall(t1.Type))
-			if isCall && !hasCallCalleeOrArgMatch(t1, bestParent, m, r) {
-				continue
 			}
 
 			// Require 40% Dice so hollow attribute shells do not roll up across unrelated declarations.
@@ -1473,23 +1471,71 @@ func hasMatchingOperatorCandidateInScope(t1, c *treesitter.ASTNode, opLabel stri
 	return false
 }
 
-// hasHollowEnclosingCall stops an outer call from stealing a match when one of its
-// unmapped inner calls is a better fit. If every mapped child shared with the target
-// sits inside that inner call, the outer wrapper has no real claim of its own.
+// hasIncompatibleCallParents reports whether n1 and n2 are children of call nodes
+// whose callees/arguments are incompatible or hit an unmapped enclosing/inner call.
+func hasIncompatibleCallParents(n1, n2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if n1 == nil || n2 == nil || n1.Parent == nil || n2.Parent == nil {
+		return false
+	}
+	if !isCallNode(n1.Parent, r) || !isCallNode(n2.Parent, r) {
+		return false
+	}
+	if !hasCallCalleeOrArgMatch(n1.Parent, n2.Parent, m, r) {
+		return true
+	}
+	return !calleesCompatible(extractCallCallee(n1.Parent, r), extractCallCallee(n2.Parent, r)) &&
+		hasHollowEnclosingCall(n1.Parent, n2.Parent, m, r)
+}
+
+func isCallAncestorBoundary(anc *treesitter.ASTNode, r *rules.Rules) bool {
+	if isBlockNode(anc, r) {
+		return true
+	}
+	if r != nil {
+		return r.IsDeclaration(anc.Type) || r.IsClosure(anc.Type) || (r.IsStatement(anc.Type) && !r.IsCall(anc.Type))
+	}
+	return rules.IsDeclaration(anc.Type) || rules.IsClosure(anc.Type) || (rules.IsStatement(anc.Type) && !rules.IsCall(anc.Type))
+}
+
+// hasHollowEnclosingCall blocks an outer call from stealing a match that fits an
+// unmapped inner call, or an inner call from stealing one that fits an unmapped outer call.
 func hasHollowEnclosingCall(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
 	if t1 == nil || c == nil || m == nil {
 		return false
 	}
-	isCall := func(t string) bool {
-		return (r != nil && r.IsCall(t)) || (r == nil && rules.IsCall(t))
-	}
-	if !isCall(t1.Type) || !isCall(c.Type) {
+	if !isCallNode(t1, r) || !isCallNode(c, r) {
 		return false
 	}
 
+	checkAncestor := func(inner, target *treesitter.ASTNode, hasPartner func(*treesitter.ASTNode) bool) bool {
+		targetCallee := extractCallCallee(target, r)
+		if targetCallee == "" {
+			return false
+		}
+		innerCallee := extractCallCallee(inner, r)
+		if innerCallee != "" && calleesCompatible(innerCallee, targetCallee) {
+			return false
+		}
+		for anc := inner.Parent; anc != nil; anc = anc.Parent {
+			if isCallAncestorBoundary(anc, r) {
+				break
+			}
+			if isCallNode(anc, r) && !hasPartner(anc) {
+				ancCallee := extractCallCallee(anc, r)
+				if ancCallee != "" && calleesCompatible(ancCallee, targetCallee) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if checkAncestor(t1, c, m.Has) || checkAncestor(c, t1, m.HasDst) {
+		return true
+	}
+
 	check := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
-		targetCallee := extractCalleeLabel(target, r)
-		outerCallee := extractCalleeLabel(outer, r)
+		targetCallee := extractCallCallee(target, r)
+		outerCallee := extractCallCallee(outer, r)
 		desc := outer.Descendants()
 		diceOuter := -1.0
 		getDiceOuter := func() float64 {
@@ -1500,10 +1546,10 @@ func hasHollowEnclosingCall(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rule
 		}
 
 		for _, inner := range desc {
-			if inner == outer || !isCall(inner.Type) || partnerMap[inner] != nil {
+			if inner == outer || !isCallNode(inner, r) || partnerMap[inner] != nil {
 				continue
 			}
-			innerCallee := extractCalleeLabel(inner, r)
+			innerCallee := extractCallCallee(inner, r)
 
 			isInnerBetter := false
 			if targetCallee != "" && innerCallee != "" && calleesCompatible(targetCallee, innerCallee) {
@@ -1724,6 +1770,26 @@ func hasUnmappedPeerWithCallee(c *treesitter.ASTNode, calleeName string, m *Mapp
 		}
 	}
 	return false
+}
+
+func extractCallCallee(n *treesitter.ASTNode, r *rules.Rules) string {
+	if label := extractCalleeLabel(n, r); label != "" {
+		return label
+	}
+	if n == nil {
+		return ""
+	}
+	for _, c := range n.Children {
+		isSelector := (r != nil && r.IsSelector(c.Type)) || (r == nil && rules.IsSelector(c.Type))
+		if isSelector {
+			for i := len(c.Children) - 1; i >= 0; i-- {
+				if c.Children[i].Label != "" {
+					return c.Children[i].Label
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func extractCalleeLabel(n *treesitter.ASTNode, r *rules.Rules) string {

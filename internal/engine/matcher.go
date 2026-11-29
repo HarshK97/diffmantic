@@ -87,8 +87,8 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 			continue
 		}
 
-		anc1 := NearestMatchedAncestor(t1, m, false)
-		if anc1 == nil {
+		near1 := NearestMatchedAncestor(t1, m, false)
+		if near1 == nil {
 			continue
 		}
 
@@ -113,6 +113,13 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 			}
 			if part != nil && !part.CanMatch(t1, t2) {
 				continue
+			}
+			if near2 := NearestMatchedAncestor(t2, m, true); isBlockNode(near1, r) && isBlockNode(near2, r) {
+				pNear1 := m.Src()[near1]
+				pNear2 := m.Dst()[near2]
+				if pNear1 != near2 && !near2.Contains(pNear1) && !near1.Contains(pNear2) {
+					continue
+				}
 			}
 			anc1, anc2 := SharedMatchedAncestor(t1, t2, m)
 			if anc1 == nil || anc2 == nil {

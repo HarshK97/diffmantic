@@ -4016,3 +4016,114 @@ func processAll() {
 		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 	})
 }
+
+func TestPipeline_Lua_NestedCallUnwrap_IfElse(t *testing.T) {
+	src := `describe('nvim_get_runtime_file', function()
+  local p = t.fix_slashes
+  it('can find files', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if endswith(val[1], 'define.vim') then
+      ok(endswith(p(val[1]), 'autoload/remote/define.vim'))
+      ok(endswith(p(val[2]), 'autoload/remote/host.vim'))
+    else
+      ok(endswith(p(val[1]), 'autoload/remote/host.vim'))
+      ok(endswith(p(val[2]), 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`
+	dst := `describe('nvim_get_runtime_file', function()
+  it('can find files', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if endswith(val[1], 'define.vim') then
+      ok(endswith(val[1], 'autoload/remote/define.vim'))
+      ok(endswith(val[2], 'autoload/remote/host.vim'))
+    else
+      ok(endswith(val[1], 'autoload/remote/host.vim'))
+      ok(endswith(val[2], 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.lua", "test.lua", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `describe('nvim_get_runtime_file', function()
+  <del>local p = t.fix_slashes</del>
+  it('can find files', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if endswith(val[1], 'define.vim') then
+      ok(endswith(<del>p(</del>val[1]<del>)</del>, 'autoload/remote/define.vim'))
+      ok(endswith(<del>p(</del>val[2]<del>)</del>, 'autoload/remote/host.vim'))
+    else
+      ok(endswith(<del>p(</del>val[1]<del>)</del>, 'autoload/remote/host.vim'))
+      ok(endswith(<del>p(</del>val[2]<del>)</del>, 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), dst)
+}
+
+func TestPipeline_Go_NestedCallUnwrap(t *testing.T) {
+	src := `package main
+
+func verifyPaths(val []string) {
+	p := fixSlashes
+	if endswith(val[1], "define.vim") {
+		ok(endswith(p(val[1]), "autoload/remote/define.vim"))
+		ok(endswith(p(val[2]), "autoload/remote/host.vim"))
+	} else {
+		ok(endswith(p(val[1]), "autoload/remote/host.vim"))
+		ok(endswith(p(val[2]), "autoload/remote/define.vim"))
+	}
+	println(len(val))
+}
+`
+	dst := `package main
+
+func verifyPaths(val []string) {
+	if endswith(val[1], "define.vim") {
+		ok(endswith(val[1], "autoload/remote/define.vim"))
+		ok(endswith(val[2], "autoload/remote/host.vim"))
+	} else {
+		ok(endswith(val[1], "autoload/remote/host.vim"))
+		ok(endswith(val[2], "autoload/remote/define.vim"))
+	}
+	println(len(val))
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package main
+
+func verifyPaths(val []string) {
+	<del>p := fixSlashes</del>
+	if endswith(val[1], "define.vim") {
+		ok(endswith(<del>p(</del>val[1]<del>)</del>, "autoload/remote/define.vim"))
+		ok(endswith(<del>p(</del>val[2]<del>)</del>, "autoload/remote/host.vim"))
+	} else {
+		ok(endswith(<del>p(</del>val[1]<del>)</del>, "autoload/remote/host.vim"))
+		ok(endswith(<del>p(</del>val[2]<del>)</del>, "autoload/remote/define.vim"))
+	}
+	println(len(val))
+}
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), dst)
+}
