@@ -1471,8 +1471,7 @@ func run() {
 			}
 		}
 
-		// 2. Whole-snippet tagged assertions: container header, body statements, and closing delimiter
-		// all share move ColorIndex 0 (<mov>) without fracture, and stationary statements step1..step3 stay context.
+		// 2. Moved if-block shares <mov>, incoming workMovedIn() takes contrasting <mov1>, and step1..step3 stay context.
 		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), `package main
 
 func run() {
@@ -1481,7 +1480,7 @@ func run() {
 		<mov>body1()</mov>
 		<mov>body2()</mov>
 	<mov>}</mov>
-	<mov>workMovedIn()</mov>
+	<mov1>workMovedIn()</mov1>
 	step1()
 	step2()
 	step3()
@@ -1495,7 +1494,7 @@ func run() {
 	step3()
 	<mov>extra()</mov>
 	<mov>if cond {</mov>
-		<mov>workMovedIn()</mov>
+		<mov1>workMovedIn()</mov1>
 		<mov>body1()</mov>
 		<mov>body2()</mov>
 	<mov>}</mov>
@@ -2123,6 +2122,122 @@ func process() {
 			<ins>}</ins>
 		<mov>}</mov>
 	<mov>}</mov>
+}
+`)
+	})
+
+	t.Run("incoming statement moving into moved container block takes contrasting slot 1", func(t *testing.T) {
+		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("rules for go not found")
+		}
+
+		oldSrc := `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		sp := scored[0]
+		pair := sp.pair
+		scored = scored[1:]
+		t1, t2 := pair[0], pair[1]
+
+		if m.Has(t1) || m.HasDst(t2) {
+			continue
+		}
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`
+		newSrc := `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		if m.Has(scored[0].pair[0]) || m.HasDst(scored[0].pair[1]) {
+			scored = scored[1:]
+			continue
+		}
+		sp := selectPair(scored, m)
+		pair := sp.pair
+		t1, t2 := pair[0], pair[1]
+
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`
+		env := runPipeline(t, oldSrc, newSrc)
+
+		// Context declarations shouldn't have edit actions.
+		for _, a := range env.Actions {
+			if a.Node != nil && r.IsDeclaration(a.Node.Type) {
+				t.Errorf("expected context declaration %s to have no edit actions, got %v", a.Node.Type, a)
+			}
+		}
+
+		moves := collectMoves(env)
+		ifColor, continueColor, incomingColor := -1, -1, -1
+		for _, m := range moves {
+			if m.Node == nil {
+				continue
+			}
+			txt := strings.TrimSpace(oldSrc[m.Node.StartByte:m.Node.EndByte])
+			switch {
+			case strings.HasPrefix(txt, "if "):
+				ifColor = m.MoveColorIndex
+			case r.IsJumpStatement(m.Node.Type):
+				continueColor = m.MoveColorIndex
+			case txt == "scored = scored[1:]":
+				incomingColor = m.MoveColorIndex
+			}
+		}
+		if ifColor != 0 || continueColor != 0 {
+			t.Fatalf("expected moved if_statement (%d) and its body continue (%d) to share Cyan slot 0", ifColor, continueColor)
+		}
+		if incomingColor != 1 {
+			t.Errorf("expected incoming statement scored = scored[1:] to get contrasting Magenta slot 1, got %d", incomingColor)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		sp := <del>scored[0]</del>
+		pair := sp.pair
+		<mov1>scored = scored[1:]</mov1>
+		t1, t2 := pair[0], pair[1]
+
+		<mov>if m.Has(</mov><del>t1</del><mov>) || m.HasDst(</mov><del>t2</del><mov>) {</mov>
+			<mov>continue</mov>
+		<mov>}</mov>
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `package main
+
+func matchLoop(scored []pair, m *mapping) {
+	for len(scored) > 0 {
+		<mov>if m.Has(</mov><ins>scored[0].pair[0]</ins><mov>) || m.HasDst(</mov><ins>scored[0].pair[1]</ins><mov>) {</mov>
+			<mov1>scored = scored[1:]</mov1>
+			<mov>continue</mov>
+		<mov>}</mov>
+		sp := <ins>selectPair(scored, m)</ins>
+		pair := sp.pair
+		t1, t2 := pair[0], pair[1]
+
+		if hasConflict(t1, t2) {
+			continue
+		}
+		addPair(t1, t2, m)
+	}
 }
 `)
 	})
