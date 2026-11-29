@@ -2,13 +2,16 @@
 package comments
 
 import (
+	"cmp"
+	"slices"
+
 	"github.com/HarshK97/diffmantic/internal/treesitter"
 )
 
 // CommentBlock represents an extracted comment and its source position.
 type CommentBlock = treesitter.CommentBlock
 
-// CollectTrivia walks the AST and gathers all attached comment trivia.
+// CollectTrivia walks the AST and gathers all attached comment trivia in source order.
 func CollectTrivia(root *treesitter.ASTNode) []*CommentBlock {
 	if root == nil {
 		return nil
@@ -27,6 +30,18 @@ func CollectTrivia(root *treesitter.ASTNode) []*CommentBlock {
 		list = append(list, n.DanglingTrivia...)
 	}
 	walk(root)
+	slices.SortStableFunc(list, func(a, b *CommentBlock) int {
+		if a == nil && b == nil {
+			return 0
+		}
+		if a == nil {
+			return -1
+		}
+		if b == nil {
+			return 1
+		}
+		return cmp.Compare(a.StartByte, b.StartByte)
+	})
 	return list
 }
 

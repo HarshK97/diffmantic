@@ -33,6 +33,8 @@ type CommentBlock struct {
 	RelativePath  string
 	EnclosingDecl *ASTNode
 	AnchorNode    *ASTNode
+	// ContainerNode tracks the enclosing AST container so blank-line comments (nil AnchorNode) can still check sibling order.
+	ContainerNode *ASTNode
 }
 
 type ASTNode struct {

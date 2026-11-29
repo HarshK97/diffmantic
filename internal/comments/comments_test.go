@@ -2144,42 +2144,846 @@ import (
 	})
 }
 
-func TestIsAnchorCompatible(t *testing.T) {
-	nodeA := &treesitter.ASTNode{ID: 1, Type: "expression_statement"}
-	nodeB := &treesitter.ASTNode{ID: 2, Type: "expression_statement"}
-	nodeOther := &treesitter.ASTNode{ID: 3, Type: "expression_statement"}
+func TestDiffCommentsBlankLineAndSiblingContinuity(t *testing.T) {
+	t.Run("FullEngine_BlankLineHeaderAboveInsertedImport_Rust", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
 
-	m := engine.NewMapping()
-	m.Add(nodeA, nodeB)
+		oldSrc := []byte(`// Emit per-line diff metadata as an OSC sequence.
+// Gated on the OSC1717 environment variable.
+// Unrecognized terminals skip it harmlessly.
 
-	// Both anchors map to each other -> compatible
-	scMapped := &CommentBlock{AnchorNode: nodeA, Text: "// comment"}
-	dcMapped := &CommentBlock{AnchorNode: nodeB, Text: "// comment"}
-	if !isAnchorCompatible(scMapped, dcMapped, m) {
-		t.Errorf("expected mapped anchors to be compatible")
-	}
+use std::io::{self, Write};
+use std::sync::OnceLock;
 
-	// Destination anchor survived from elsewhere, but source comment is new/unrelated -> rejected
-	scUnrelated := &CommentBlock{AnchorNode: nodeOther, Text: "// old task"}
-	if isAnchorCompatible(scUnrelated, dcMapped, m) {
-		t.Errorf("expected unmapped source with surviving destination anchor to be rejected")
-	}
+const SUPPORTED_VERSION: u32 = 1;
 
-	// Source anchor survived to elsewhere, but destination comment attached to something else -> rejected
-	dcUnrelated := &CommentBlock{AnchorNode: nodeOther, Text: "// new task"}
-	if isAnchorCompatible(scMapped, dcUnrelated, m) {
-		t.Errorf("expected surviving source anchor with foreign destination to be rejected")
-	}
+fn pick_version(advertised: &str) -> Option<u32> {
+    advertised.split(',').filter_map(|v| v.trim().parse::<u32>().ok()).max()
+}
+`)
+		newSrc := []byte(`// Emit per-line diff metadata as an OSC sequence.
+// Gated on the OSC1717 environment variable.
+// Unrecognized terminals skip it harmlessly.
 
-	// Both anchors nil -> compatible
-	scNil := &CommentBlock{Text: "// floating"}
-	dcNil := &CommentBlock{Text: "// floating"}
-	if !isAnchorCompatible(scNil, dcNil, m) {
-		t.Errorf("expected unanchored comments to be compatible")
-	}
+use std::collections::VecDeque;
+use std::io::{self, Write};
+use std::sync::OnceLock;
 
-	// Nil mappings -> defensive fallback compatible
-	if !isAnchorCompatible(scMapped, dcMapped, nil) {
-		t.Errorf("expected nil mapping to be compatible")
-	}
+const SUPPORTED_VERSION: u32 = 1;
+
+fn pick_version(advertised: &str) -> Option<u32> {
+    advertised.split(',').filter_map(|v| v.trim().parse::<u32>().ok()).max()
+}
+`)
+
+		oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old source: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new source: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		matchResult := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if matchResult == nil || matchResult.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		fnOld, err := testutil.FindNodeByText(oldAST, oldSrc, "fn pick_version(advertised: &str) -> Option<u32>", "function_item")
+		if err != nil || !r.IsDeclaration(fnOld.Type) {
+			t.Fatalf("expected function_item declaration: %v", err)
+		}
+		useOld, err := testutil.FindNodeByText(oldAST, oldSrc, "use std::io::{self, Write};", "use_declaration")
+		if err != nil || !r.IsImport(useOld.Type) {
+			t.Fatalf("expected use_declaration import: %v", err)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"fn pick_version(advertised: &str) -> Option<u32>", "fn pick_version(advertised: &str) -> Option<u32>",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"const SUPPORTED_VERSION: u32 = 1;", "const SUPPORTED_VERSION: u32 = 1;",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"use std::io::{self, Write};", "use std::io::{self, Write};",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"use std::sync::OnceLock;", "use std::sync::OnceLock;",
+		)
+		testutil.AssertUnmappedText(t, newAST, newSrc, matchResult.Mappings.Dst(), "use std::collections::VecDeque;", "use_declaration")
+
+		oldComments := ExtractComments(oldAST)
+		newComments := ExtractComments(newAST)
+		if len(oldComments) != 3 || len(newComments) != 3 {
+			t.Fatalf("expected 3 comments on each side, got old=%d new=%d", len(oldComments), len(newComments))
+		}
+		for i, c := range oldComments {
+			if c.AnchorNode != nil {
+				t.Errorf("expected blank-line-separated old comment %d to have nil AnchorNode, got %+v", i, c.AnchorNode)
+			}
+		}
+
+		diffRes := DiffComments(oldComments, newComments, matchResult.Mappings)
+		if len(diffRes.Actions) != 0 {
+			t.Errorf("expected 0 actions for unchanged blank-line file header above inserted import, got %d actions: %+v", len(diffRes.Actions), diffRes.Actions)
+		}
+		if len(diffRes.LineMappings) != 3 {
+			t.Errorf("expected 3 line mappings for header lines, got %v", diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_InsertedRootImportNoBlankLine_Rust", func(t *testing.T) {
+		oldSrc := []byte(`/// Standard library imports.
+/// Keep sorted alphabetically.
+use std::io::{self, Write};
+
+fn run() {
+    let _ = io::stdout().flush();
+}
+`)
+		newSrc := []byte(`/// Standard library imports.
+/// Keep sorted alphabetically.
+use std::collections::VecDeque;
+use std::io::{self, Write};
+
+fn run() {
+    let _ = io::stdout().flush();
+}
+`)
+
+		oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old source: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new source: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		matchResult := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if matchResult == nil || matchResult.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"fn run()", "fn run()",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"use std::io::{self, Write};", "use std::io::{self, Write};",
+		)
+		testutil.AssertUnmappedText(t, newAST, newSrc, matchResult.Mappings.Dst(), "use std::collections::VecDeque;", "use_declaration")
+
+		oldComments := ExtractComments(oldAST)
+		newComments := ExtractComments(newAST)
+		diffRes := DiffComments(oldComments, newComments, matchResult.Mappings)
+		if len(diffRes.Actions) != 0 {
+			t.Errorf("expected 0 actions for unchanged comment directly above inserted root import, got %d actions: %+v", len(diffRes.Actions), diffRes.Actions)
+		}
+		if len(diffRes.LineMappings) != 2 {
+			t.Errorf("expected 2 line mappings, got %v", diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_DeletedOnlyImportAboveDeclaration_Rust", func(t *testing.T) {
+		oldSrc := []byte(`// File header comment.
+// Applies to the whole module.
+
+use std::io;
+
+fn keep(val: i32) -> i32 {
+    val + 1
+}
+`)
+		newSrc := []byte(`// File header comment.
+// Applies to the whole module.
+
+fn keep(val: i32) -> i32 {
+    val + 1
+}
+`)
+
+		oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old source: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new source: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		matchResult := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if matchResult == nil || matchResult.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"fn keep(val: i32) -> i32", "fn keep(val: i32) -> i32",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"val + 1", "val + 1",
+		)
+		testutil.AssertUnmappedText(t, oldAST, oldSrc, matchResult.Mappings.Src(), "use std::io;", "use_declaration")
+
+		oldComments := ExtractComments(oldAST)
+		newComments := ExtractComments(newAST)
+		diffRes := DiffComments(oldComments, newComments, matchResult.Mappings)
+		if len(diffRes.Actions) != 0 {
+			t.Errorf("expected 0 actions for blank-line file header after deleting only import, got %d actions: %+v", len(diffRes.Actions), diffRes.Actions)
+		}
+		if len(diffRes.LineMappings) != 2 {
+			t.Errorf("expected 2 line mappings, got %v", diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_BlankLineSectionCommentInBody_Go", func(t *testing.T) {
+		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("missing go rules")
+		}
+
+		oldSrc := []byte(`package main
+
+func process(input int) int {
+	// Section: normalize input.
+
+	x := compute(input)
+	return finalize(x)
+}
+`)
+		newSrc := []byte(`package main
+
+func process(input int) int {
+	// Section: normalize input.
+
+	pre := validate(input)
+	x := compute(input)
+	return finalize(x)
+}
+`)
+
+		oldAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old source: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new source: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		matchResult := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if matchResult == nil || matchResult.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		fnOld, err := testutil.FindNodeByText(oldAST, oldSrc, "func process(input int) int", "function_declaration")
+		if err != nil || !r.IsDeclaration(fnOld.Type) {
+			t.Fatalf("expected function_declaration: %v", err)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"func process(input int) int", "func process(input int) int",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"return finalize(x)", "return finalize(x)",
+		)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, matchResult.Mappings.Src(),
+			"x := compute(input)", "x := compute(input)",
+		)
+
+		oldComments := ExtractComments(oldAST)
+		newComments := ExtractComments(newAST)
+		diffRes := DiffComments(oldComments, newComments, matchResult.Mappings)
+		if len(diffRes.Actions) != 0 {
+			t.Errorf("expected 0 actions for blank-line section comment in function body, got %d actions: %+v", len(diffRes.Actions), diffRes.Actions)
+		}
+		if len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 1 line mapping, got %v", diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_AdjacentBodyCommentInsertedAndDeletedStmt_Rust", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
+
+		t.Run("InsertedBeforeSurvivingStmt", func(t *testing.T) {
+			oldSrc := []byte(`fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let x = compute(val);
+    finalize(x)
+}
+`)
+			newSrc := []byte(`fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let pre = validate(val);
+    let x = compute(val);
+    finalize(x)
+}
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.rs")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors")
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "fn process(val: i32) -> i32", "function_item")
+			if err != nil || !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected function_item: %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"let x = compute(val);", "let x = compute(val);",
+			)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"finalize(x)", "finalize(x)",
+			)
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 {
+				t.Errorf("expected 0 actions when statement is inserted directly under body comment, got %+v", diffRes.Actions)
+			}
+			if len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 1 line mapping, got %v", diffRes.LineMappings)
+			}
+		})
+
+		t.Run("DeletedAttachedStmt", func(t *testing.T) {
+			oldSrc := []byte(`fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let dead = legacy(val);
+    let y = finalize(val);
+    y
+}
+`)
+			newSrc := []byte(`fn process(val: i32) -> i32 {
+    // Prepare normalized values.
+    let y = finalize(val);
+    y
+}
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.rs")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors")
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"fn process(val: i32) -> i32", "fn process(val: i32) -> i32",
+			)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"let y = finalize(val);", "let y = finalize(val);",
+			)
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "let dead = legacy(val);", "let_declaration")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 {
+				t.Errorf("expected 0 actions when deleted statement leaves body comment before next surviving sibling, got %+v", diffRes.Actions)
+			}
+			if len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 1 line mapping, got %v", diffRes.LineMappings)
+			}
+		})
+
+		t.Run("MovedAcrossSurvivingStmtStillHighlights", func(t *testing.T) {
+			oldSrc := []byte(`fn process() {
+    // Note
+    old_call();
+    keep();
+}
+`)
+			newSrc := []byte(`fn process() {
+    keep();
+    // Note
+    new_call();
+}
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.rs")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+			}
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "fn process()", "function_item")
+			if err != nil || !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected function_item: %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"fn process()", "fn process()",
+			)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"keep();", "keep();",
+			)
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 {
+				t.Errorf("expected 2 actions (Delete + Insert) when comment moved across keep(), got %+v", diffRes.Actions)
+			}
+			if len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected 0 line mappings for relocated comment across keep(), got %v", diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_DeletedPrecedingSiblingDoesNotStealEditedAnchorComment_Go", func(t *testing.T) {
+		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("missing go rules")
+		}
+
+		oldSrc := []byte(`package main
+
+func main() {
+	dead() // step
+	x := 1 // step v1
+	use(x)
+}
+`)
+		newSrc := []byte(`package main
+
+func main() {
+	x := 1 // step
+	use(x)
+}
+`)
+		oldAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "func main()", "function_declaration")
+		if err != nil || !r.IsDeclaration(fnNode.Type) {
+			t.Fatalf("expected function_declaration: %v", err)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "func main()", "func main()")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "x := 1", "x := 1")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "use(x)", "use(x)")
+		testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "dead()")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		var deletedDead, editedX bool
+		for _, act := range diffRes.Actions {
+			if act.Type == actions.Delete && act.Node != nil && act.Node.StartRow == 3 && act.Node.Label == "// step" {
+				deletedDead = true
+			}
+			if act.Type == actions.Delete && act.Node != nil && act.Node.StartRow == 4 && strings.TrimSpace(act.Node.Label) == "v1" {
+				editedX = true
+			}
+		}
+		if !deletedDead || !editedX || len(diffRes.Actions) != 2 {
+			t.Errorf("expected dead() comment deleted and x := 1 comment word-diffed in place, got %+v", diffRes.Actions)
+		}
+	})
+
+	t.Run("FullEngine_FloatingCommentJumpingSurvivingSiblingHighlights_Rust", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
+
+		for _, tc := range []struct {
+			name   string
+			newCmt string
+		}{
+			{name: "ExactText", newCmt: "// Section A"},
+			{name: "EditedText", newCmt: "// Section B"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				oldSrc := []byte(`fn process() {
+    // Section A
+
+    keep();
+}
+`)
+				newSrc := []byte("fn process() {\n    keep();\n\n    " + tc.newCmt + "\n}\n")
+
+				oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+				if err != nil {
+					t.Fatalf("parse old: %v", err)
+				}
+				newAST, err := treesitter.Parse(newSrc, "new.rs")
+				if err != nil {
+					t.Fatalf("parse new: %v", err)
+				}
+				if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+					t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+				}
+
+				part := engine.NewLinePartition(oldSrc, newSrc)
+				mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+				if mr == nil || mr.Mappings == nil {
+					t.Fatal("Match returned nil")
+				}
+
+				fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "fn process()", "function_item")
+				if err != nil || !r.IsDeclaration(fnNode.Type) {
+					t.Fatalf("expected function_item: %v", err)
+				}
+				testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn process()", "fn process()")
+				testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "keep();", "keep();")
+
+				diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+				if len(diffRes.Actions) != 2 || diffRes.Actions[0].Type != actions.Delete || diffRes.Actions[1].Type != actions.Insert {
+					t.Errorf("expected Delete+Insert for floating comment crossing keep(), got %+v", diffRes.Actions)
+				}
+				if len(diffRes.LineMappings) != 0 {
+					t.Errorf("expected 0 line mappings, got %v", diffRes.LineMappings)
+				}
+			})
+		}
+	})
+
+	t.Run("FullEngine_BlankLineToAttachedTransition_Rust", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
+
+		t.Run("SameStatementBlankLineRemovedStaysContext", func(t *testing.T) {
+			oldSrc := []byte(`fn process() {
+    // Note
+
+    keep();
+}
+`)
+			newSrc := []byte(`fn process() {
+    // Note
+    keep();
+}
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.rs")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors")
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "fn process()", "function_item")
+			if err != nil || !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected function_item: %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "keep();", "keep();")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected blank line removal above keep() to stay context, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("MovedAcrossSurvivingStmtOntoNewStmtHighlights", func(t *testing.T) {
+			oldSrc := []byte(`fn process() {
+    // Note
+
+    keep();
+}
+`)
+			newSrc := []byte(`fn process() {
+    keep();
+    // Note
+    new_call();
+}
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.rs")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors")
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn process()", "fn process()")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "keep();", "keep();")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "new_call();")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when floating comment crosses keep(), got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_RootImportMovedAcrossSurvivingImports_Rust", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
+
+		oldSrc := []byte(`// Helpers
+use std::io;
+use std::fs;
+`)
+		newSrc := []byte(`use std::io;
+use std::fs;
+// Helpers
+use std::net;
+`)
+		oldAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors")
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		useIO, err := testutil.FindNodeByText(oldAST, oldSrc, "use std::io;", "use_declaration")
+		if err != nil || !r.IsImport(useIO.Type) {
+			t.Fatalf("expected use_declaration: %v", err)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "use std::io;", "use std::io;")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "use std::fs;", "use std::fs;")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "use std::net;", "use_declaration")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert when root import comment jumps surviving imports, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_MidBlockBodyCommentContinuity_Lua", func(t *testing.T) {
+		r := rules.Get("lua")
+		if r == nil {
+			t.Fatal("missing lua rules")
+		}
+
+		t.Run("BlankLineToAttachedWithInsertedStmt", func(t *testing.T) {
+			oldSrc := []byte(`local function run(rpc_sync)
+  setup()
+
+  -- now dp receive config from cp, so dp should be ready
+  skip_rpc_sync("ok")
+  finish()
+end
+`)
+			newSrc := []byte(`local function run(rpc_sync)
+  setup()
+
+  -- now dp receive config from cp, so dp should be ready
+  local it_rpc = rpc_sync == "off"
+  skip_rpc_sync("ok")
+  finish()
+end
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.lua")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.lua")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors")
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "local function run(rpc_sync)", "function_declaration")
+			if err != nil || !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected function_declaration: %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "setup()", "setup()")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `skip_rpc_sync("ok")`, `skip_rpc_sync("ok")`)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "finish()", "finish()")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), `local it_rpc = rpc_sync == "off"`)
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping in Lua block, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("MovedAcrossSurvivingStmtStillHighlights", func(t *testing.T) {
+			oldSrc := []byte(`local function run()
+  setup()
+  -- Note
+  old_call()
+  keep()
+end
+`)
+			newSrc := []byte(`local function run()
+  setup()
+  keep()
+  -- Note
+  new_call()
+end
+`)
+			oldAST, err := treesitter.Parse(oldSrc, "old.lua")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(newSrc, "new.lua")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("expected 0 parse errors")
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "setup()", "setup()")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "keep()", "keep()")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when Lua comment jumps keep(), got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_MidBlockBodyCommentContinuity_Python", func(t *testing.T) {
+		r := rules.Get("python")
+		if r == nil {
+			t.Fatal("missing python rules")
+		}
+
+		oldSrc := []byte(`def process(val):
+    setup(val)
+    # Prepare normalized values.
+    x = compute(val)
+    return finalize(x)
+`)
+		newSrc := []byte(`def process(val):
+    setup(val)
+    # Prepare normalized values.
+    pre = validate(val)
+    x = compute(val)
+    return finalize(x)
+`)
+		oldAST, err := treesitter.Parse(oldSrc, "old.py")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, "new.py")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors")
+		}
+
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "def process(val):", "function_definition")
+		if err != nil || !r.IsDeclaration(fnNode.Type) {
+			t.Fatalf("expected function_definition: %v", err)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "setup(val)", "setup(val)")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "x = compute(val)", "x = compute(val)")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "return finalize(x)", "return finalize(x)")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "pre = validate(val)")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping in Python block, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
 }

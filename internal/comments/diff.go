@@ -38,6 +38,36 @@ func isImportNode(node *treesitter.ASTNode, lang string) bool {
 	return false
 }
 
+func isNextSurvivingSibling(start, target *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+	if start == nil || target == nil || start.Parent == nil {
+		return false
+	}
+	idx := slices.Index(start.Parent.Children, start)
+	if idx < 0 {
+		return false
+	}
+	for _, sib := range start.Parent.Children[idx+1:] {
+		if mapped[sib] != nil {
+			return sib == target
+		}
+	}
+	return false
+}
+
+func hasAdjacentSiblingContinuity(sc, dc *CommentBlock, dstOfSrc, srcOfDst *treesitter.ASTNode, mappings *engine.Mapping) bool {
+	if sc.AnchorNode.Parent == nil || dc.AnchorNode.Parent == nil ||
+		mappings.Src()[sc.AnchorNode.Parent] != dc.AnchorNode.Parent {
+		return false
+	}
+	if dstOfSrc != nil && srcOfDst == nil {
+		return isNextSurvivingSibling(dc.AnchorNode, dstOfSrc, mappings.Dst())
+	}
+	if dstOfSrc == nil && srcOfDst != nil {
+		return isNextSurvivingSibling(sc.AnchorNode, srcOfDst, mappings.Src())
+	}
+	return false
+}
+
 // isAnchorCompatible checks whether both comments attach to statements that mapped to each other.
 func isAnchorCompatible(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
 	if mappings == nil || mappings.Src() == nil || mappings.Dst() == nil {
@@ -46,25 +76,73 @@ func isAnchorCompatible(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
 	if sc == nil || dc == nil {
 		return true
 	}
-	if sc.AnchorNode != nil && dc.AnchorNode != nil && mappings.Src()[sc.AnchorNode] == dc.AnchorNode {
-		return true
-	}
-	// If the source anchor mapped to a surviving statement elsewhere, the comment moved away from it: reject.
-	if sc.AnchorNode != nil && mappings.Src()[sc.AnchorNode] != nil {
-		return false
-	}
-	// If the source anchor was deleted from under an identical comment, permit pairing only for imports at the file root.
-	if sc.AnchorNode != nil && dc.AnchorNode != nil && sc.Text == dc.Text && sc.EnclosingDecl == nil && dc.EnclosingDecl == nil {
-		if isImportNode(sc.AnchorNode, sc.Language) && isImportNode(dc.AnchorNode, dc.Language) {
+	if sc.AnchorNode != nil && dc.AnchorNode != nil {
+		dstOfSrc := mappings.Src()[sc.AnchorNode]
+		srcOfDst := mappings.Dst()[dc.AnchorNode]
+		if dstOfSrc == dc.AnchorNode {
 			return true
 		}
+		// If both anchors survived and mapped to different counterparts, the comment moved between them: reject.
+		if dstOfSrc != nil && srcOfDst != nil {
+			return false
+		}
+		if sc.Text == dc.Text {
+			// Keep top-level import comments matched when an adjacent import is added or removed.
+			if sc.EnclosingDecl == nil && dc.EnclosingDecl == nil &&
+				isImportNode(sc.AnchorNode, sc.Language) && isImportNode(dc.AnchorNode, dc.Language) {
+				if dstOfSrc != nil || srcOfDst != nil {
+					return hasAdjacentSiblingContinuity(sc, dc, dstOfSrc, srcOfDst, mappings)
+				}
+				return !crossesMappedSibling(sc, dc, mappings)
+			}
+			// Keep body comments matched when an adjacent sibling is added or removed beneath them.
+			if sc.RelativePath == "body" && dc.RelativePath == "body" {
+				return hasAdjacentSiblingContinuity(sc, dc, dstOfSrc, srcOfDst, mappings)
+			}
+		}
+		return false
 	}
-	// If the destination statement survived from elsewhere in the file, this comment was added to it: don't bond with an old deleted comment.
-	if dc.AnchorNode != nil && mappings.Dst()[dc.AnchorNode] != nil {
+	if crossesMappedSibling(sc, dc, mappings) {
 		return false
 	}
 	if sc.AnchorNode == nil && dc.AnchorNode == nil {
 		return true
+	}
+	if sc.Text == dc.Text {
+		sameContainer := sc.ContainerNode != nil && dc.ContainerNode != nil &&
+			mappings.Src()[sc.ContainerNode] == dc.ContainerNode
+		// Let a blank-line comment match an identical attached one when the old anchor was deleted
+		// or the blank line was toggled in the same container without crossing a surviving sibling.
+		if sc.AnchorNode == nil && dc.AnchorNode != nil {
+			return mappings.Dst()[dc.AnchorNode] == nil || sameContainer
+		}
+		if sc.AnchorNode != nil && dc.AnchorNode == nil {
+			return mappings.Src()[sc.AnchorNode] == nil || sameContainer
+		}
+	}
+	return false
+}
+
+// crossesMappedSibling reports whether pairing sc and dc jumps over a surviving sibling in ContainerNode.
+func crossesMappedSibling(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
+	if sc == nil || dc == nil || mappings == nil || mappings.Src() == nil {
+		return false
+	}
+	if sc.ContainerNode == nil || dc.ContainerNode == nil || mappings.Src()[sc.ContainerNode] != dc.ContainerNode {
+		return false
+	}
+	for _, child := range sc.ContainerNode.Children {
+		dstChild := mappings.Src()[child]
+		if dstChild == nil {
+			continue
+		}
+		srcAfter := child.StartByte > sc.StartByte
+		srcBefore := child.EndByte <= sc.StartByte
+		dstAfter := dstChild.StartByte > dc.StartByte
+		dstBefore := dstChild.EndByte <= dc.StartByte
+		if (srcAfter && dstBefore) || (srcBefore && dstAfter) {
+			return true
+		}
 	}
 	return false
 }
@@ -98,11 +176,46 @@ func canonicalScopeKey(c *CommentBlock, mappings *engine.Mapping, isSource bool)
 
 // commentCandidate scores an unmapped source/destination comment pair for fuzzy matching.
 type commentCandidate struct {
-	i           int
-	j           int
-	sim         float64
-	dist        int
-	exactAnchor bool
+	i    int
+	j    int
+	sim  float64
+	dist int
+}
+
+func fuzzyCommentThreshold(sc, dc *CommentBlock) float64 {
+	srcIsMulti := strings.Contains(strings.TrimRight(sc.Text, "\r\n"), "\n")
+	dstIsMulti := strings.Contains(strings.TrimRight(dc.Text, "\r\n"), "\n")
+	if srcIsMulti && dstIsMulti {
+		return 0.20
+	}
+	return 0.40
+}
+
+func applyFuzzyCommentMatches(candidates []commentCandidate, srcComments, dstComments []CommentBlock, srcMatched, dstMatched []bool, res *DiffResult) {
+	slices.SortFunc(candidates, func(a, b commentCandidate) int {
+		return cmp.Or(
+			cmp.Compare(b.sim, a.sim),   // higher similarity first
+			cmp.Compare(a.dist, b.dist), // closer line distance first
+			cmp.Compare(a.i, b.i),
+			cmp.Compare(a.j, b.j),
+		)
+	})
+
+	matchedDst := make(map[int]int, min(len(srcComments), len(dstComments)))
+	for _, cand := range candidates {
+		if srcMatched[cand.i] || dstMatched[cand.j] {
+			continue
+		}
+		srcMatched[cand.i] = true
+		dstMatched[cand.j] = true
+		matchedDst[cand.i] = cand.j
+	}
+
+	for i := range srcComments {
+		if j, ok := matchedDst[i]; ok {
+			diffCommentBlock(&srcComments[i], &dstComments[j], res)
+		}
+	}
 }
 
 // DiffComments matches and diffs comments between source and destination files using AST mapping awareness.
@@ -117,7 +230,7 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 	srcMatched := make([]bool, len(srcComments))
 	dstMatched := make([]bool, len(dstComments))
 
-	// Pass 0: Pair comments attached to mapped statements before running scope-wide LCS.
+	// Pass 0a: Lock in exact text matches on the same mapped anchor first.
 	if mappings != nil && mappings.Src() != nil {
 		dstByAnchor := make(map[*treesitter.ASTNode][]int)
 		for j := range dstComments {
@@ -126,7 +239,6 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 			}
 		}
 
-		// Lock in exact text matches on the same anchor first.
 		for i := range srcComments {
 			if srcMatched[i] || srcComments[i].AnchorNode == nil {
 				continue
@@ -152,75 +264,11 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 				}
 			}
 		}
-
-		// Next, fuzzy-match any remaining comments on the same anchor.
-		// Sort candidates by similarity so a closer match takes precedence over an earlier one.
-		var anchorCandidates []commentCandidate
-		for i := range srcComments {
-			if srcMatched[i] || srcComments[i].AnchorNode == nil {
-				continue
-			}
-			dstAnchor := mappings.Src()[srcComments[i].AnchorNode]
-			if dstAnchor == nil {
-				continue
-			}
-			sc := &srcComments[i]
-			srcIsMulti := strings.Contains(strings.TrimRight(sc.Text, "\r\n"), "\n")
-
-			for _, j := range dstByAnchor[dstAnchor] {
-				if dstMatched[j] {
-					continue
-				}
-				dc := &dstComments[j]
-				dstIsMulti := strings.Contains(strings.TrimRight(dc.Text, "\r\n"), "\n")
-				minThresh := 0.40
-				if srcIsMulti && dstIsMulti {
-					minThresh = 0.20
-				}
-
-				sim := stringSimilarity(sc.Text, dc.Text)
-				if sim >= minThresh {
-					dist := max(sc.StartRow, dc.StartRow) - min(sc.StartRow, dc.StartRow)
-					anchorCandidates = append(anchorCandidates, commentCandidate{
-						i:           i,
-						j:           j,
-						sim:         sim,
-						dist:        dist,
-						exactAnchor: true,
-					})
-				}
-			}
-		}
-
-		slices.SortFunc(anchorCandidates, func(a, b commentCandidate) int {
-			return cmp.Or(
-				cmp.Compare(b.sim, a.sim),   // higher similarity first
-				cmp.Compare(a.dist, b.dist), // closer line distance first
-				cmp.Compare(a.i, b.i),
-				cmp.Compare(a.j, b.j),
-			)
-		})
-
-		matchedDst := make(map[int]int, len(srcComments))
-		for _, cand := range anchorCandidates {
-			if srcMatched[cand.i] || dstMatched[cand.j] {
-				continue
-			}
-			srcMatched[cand.i] = true
-			dstMatched[cand.j] = true
-			matchedDst[cand.i] = cand.j
-		}
-
-		for i := range srcComments {
-			if j, ok := matchedDst[i]; ok {
-				sc := &srcComments[i]
-				dc := &dstComments[j]
-				diffCommentBlock(sc, dc, res)
-			}
-		}
 	}
 
-	// Match identical comments within each canonical mapped scope using LCS so repeated comments don't cross over.
+	// Pass 1: Match exact compatible comments in order within each scope.
+	// Runs before Pass 0b so an exact unanchored match isn't stolen by a fuzzy anchor match,
+	// while never letting a deleted sibling's comment steal an anchor's own edited comment.
 	scopeSrcMap := make(map[string][]int)
 	scopeDstMap := make(map[string][]int)
 	for i := range srcComments {
@@ -238,7 +286,28 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 		scopeDstMap[key] = append(scopeDstMap[key], j)
 	}
 
-	// PASS 1: Intra-Scope Monotonic LCS Dynamic Programming
+	hasUnmatchedAnchorFuzzy := func(sc, dc *CommentBlock) bool {
+		if sc.AnchorNode == nil || dc.AnchorNode == nil || mappings == nil || mappings.Src() == nil || mappings.Dst() == nil {
+			return false
+		}
+		if mappings.Src()[sc.AnchorNode] != nil {
+			return false
+		}
+		srcOfDst := mappings.Dst()[dc.AnchorNode]
+		if srcOfDst == nil {
+			return false
+		}
+		for k := range srcComments {
+			if srcMatched[k] || srcComments[k].AnchorNode != srcOfDst {
+				continue
+			}
+			if stringSimilarity(srcComments[k].Text, dc.Text) >= fuzzyCommentThreshold(&srcComments[k], dc) {
+				return true
+			}
+		}
+		return false
+	}
+
 	for scopeKey, srcIdxs := range scopeSrcMap {
 		dstIdxs := scopeDstMap[scopeKey]
 		if len(dstIdxs) == 0 {
@@ -256,7 +325,9 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 			si := srcIdxs[i-1]
 			for j := 1; j <= m; j++ {
 				dj := dstIdxs[j-1]
-				if srcComments[si].Text == dstComments[dj].Text && isAnchorCompatible(&srcComments[si], &dstComments[dj], mappings) {
+				if srcComments[si].Text == dstComments[dj].Text &&
+					isAnchorCompatible(&srcComments[si], &dstComments[dj], mappings) &&
+					!hasUnmatchedAnchorFuzzy(&srcComments[si], &dstComments[dj]) {
 					dp[i][j] = dp[i-1][j-1] + 1
 				} else {
 					dp[i][j] = max(dp[i-1][j], dp[i][j-1])
@@ -269,13 +340,16 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 		for i > 0 && j > 0 {
 			si := srcIdxs[i-1]
 			dj := dstIdxs[j-1]
-			if srcComments[si].Text == dstComments[dj].Text && isAnchorCompatible(&srcComments[si], &dstComments[dj], mappings) && dp[i][j] == dp[i-1][j-1]+1 {
+			if srcComments[si].Text == dstComments[dj].Text &&
+				isAnchorCompatible(&srcComments[si], &dstComments[dj], mappings) &&
+				!hasUnmatchedAnchorFuzzy(&srcComments[si], &dstComments[dj]) &&
+				dp[i][j] == dp[i-1][j-1]+1 {
 				srcMatched[si] = true
 				dstMatched[dj] = true
 				sc := &srcComments[si]
 				dc := &dstComments[dj]
 				nLines := min(commentLineCount(sc), commentLineCount(dc))
-				for k := 0; k < nLines; k++ {
+				for k := range nLines {
 					res.LineMappings[sc.StartRow+k] = dc.StartRow + k
 				}
 				i--
@@ -286,6 +360,45 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 				j--
 			}
 		}
+	}
+
+	// Pass 0b: Fuzzy-match remaining comments on the same mapped anchor.
+	if mappings != nil && mappings.Src() != nil {
+		dstByAnchor := make(map[*treesitter.ASTNode][]int)
+		for j := range dstComments {
+			if !dstMatched[j] && dstComments[j].AnchorNode != nil {
+				dstByAnchor[dstComments[j].AnchorNode] = append(dstByAnchor[dstComments[j].AnchorNode], j)
+			}
+		}
+
+		var anchorCandidates []commentCandidate
+		for i := range srcComments {
+			if srcMatched[i] || srcComments[i].AnchorNode == nil {
+				continue
+			}
+			dstAnchor := mappings.Src()[srcComments[i].AnchorNode]
+			if dstAnchor == nil {
+				continue
+			}
+			sc := &srcComments[i]
+			for _, j := range dstByAnchor[dstAnchor] {
+				if dstMatched[j] {
+					continue
+				}
+				dc := &dstComments[j]
+				sim := stringSimilarity(sc.Text, dc.Text)
+				if sim >= fuzzyCommentThreshold(sc, dc) {
+					dist := max(sc.StartRow, dc.StartRow) - min(sc.StartRow, dc.StartRow)
+					anchorCandidates = append(anchorCandidates, commentCandidate{
+						i:    i,
+						j:    j,
+						sim:  sim,
+						dist: dist,
+					})
+				}
+			}
+		}
+		applyFuzzyCommentMatches(anchorCandidates, srcComments, dstComments, srcMatched, dstMatched, res)
 	}
 
 	// Pass 2: exact text across different scopes becomes delete + insert (we never emit actions.Move for comments).
@@ -320,7 +433,7 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 			dcKey := canonicalScopeKey(dc, mappings, false)
 			if scKey == dcKey {
 				nLines := min(commentLineCount(sc), commentLineCount(dc))
-				for k := 0; k < nLines; k++ {
+				for k := range nLines {
 					res.LineMappings[sc.StartRow+k] = dc.StartRow + k
 				}
 			} else {
@@ -361,64 +474,23 @@ func DiffComments(srcComments, dstComments []CommentBlock, mappings *engine.Mapp
 			if !isAnchorCompatible(sc, dc, mappings) {
 				continue
 			}
-			exactAnchor := sc.AnchorNode != nil && dc.AnchorNode != nil && mappings != nil && mappings.Src() != nil && mappings.Src()[sc.AnchorNode] == dc.AnchorNode
-
-			srcIsMulti := strings.Contains(strings.TrimRight(sc.Text, "\r\n"), "\n")
-			dstIsMulti := strings.Contains(strings.TrimRight(dc.Text, "\r\n"), "\n")
 
 			sim := stringSimilarity(sc.Text, dc.Text)
-			minThreshold := 0.40
-			if srcIsMulti && dstIsMulti {
-				minThreshold = 0.20
-			}
-
-			if sim >= minThreshold {
+			if sim >= fuzzyCommentThreshold(sc, dc) {
 				dist := max(sc.StartRow, dc.StartRow) - min(sc.StartRow, dc.StartRow)
 				if dist <= 60 {
 					candidates = append(candidates, commentCandidate{
-						i:           i,
-						j:           j,
-						sim:         sim,
-						dist:        dist,
-						exactAnchor: exactAnchor,
+						i:    i,
+						j:    j,
+						sim:  sim,
+						dist: dist,
 					})
 				}
 			}
 		}
 	}
 
-	slices.SortFunc(candidates, func(a, b commentCandidate) int {
-		if a.exactAnchor != b.exactAnchor {
-			if a.exactAnchor {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(
-			cmp.Compare(b.sim, a.sim),   // higher similarity first
-			cmp.Compare(a.dist, b.dist), // closer line distance first
-			cmp.Compare(a.i, b.i),
-			cmp.Compare(a.j, b.j),
-		)
-	})
-
-	matchedDst := make(map[int]int, min(len(srcComments), len(dstComments)))
-	for _, cand := range candidates {
-		if srcMatched[cand.i] || dstMatched[cand.j] {
-			continue
-		}
-		srcMatched[cand.i] = true
-		dstMatched[cand.j] = true
-		matchedDst[cand.i] = cand.j
-	}
-
-	for i := range srcComments {
-		if j, ok := matchedDst[i]; ok {
-			sc := &srcComments[i]
-			dc := &dstComments[j]
-			diffCommentBlock(sc, dc, res)
-		}
-	}
+	applyFuzzyCommentMatches(candidates, srcComments, dstComments, srcMatched, dstMatched, res)
 
 	// Pass 4: leftovers become deletes or inserts.
 	for i := range srcComments {
