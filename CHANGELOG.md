@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Unwrapping an inner helper call (like changing `ok(endswith(p(val[1]), ...))` to `ok(endswith(val[1], ...))` in Lua or Go) won't let the removed helper steal the outer call's name or arguments anymore. The outer calls stay matched in place, only the removed wrapper shows up as deleted, and identifiers inside separate `if`/`else` blocks stay isolated.
 - Deleting or adding lines inside a closure, call, or block before two similar items (like identical struct literals or repeated calls with the same edit) won't swap them or paint one as a fake move anymore. Closures now track line shifts on their own, and identical siblings in the same list or block stay in order so both update cleanly in place.
 - Deleting one plain `=` assignment while adding another (like in Python, where local bindings don't use `let` or `:=`, or plain `=` assignments in Go, JavaScript, Rust, Lua, or C/C++) won't pair two unrelated assignments together or swallow an extracted expression from a nearby line anymore. Assignments without matching variable words or similar values now show up as clean deletions and additions instead of fake updates and moves.
 - Loop or `if` init statements (like `for s := 0; ...`) won't steal unrelated variable declarations (like `dstDepth := 0`) anymore, and moved guard `if` statements with unchanged conditions (like `if isReady { return true }`) stay highlighted as moves instead of dropping into deletes and inserts.

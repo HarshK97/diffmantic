@@ -1839,3 +1839,114 @@ func TestMatchUnmatchedLeaves_FieldMutualExclusion_FullEngine(t *testing.T) {
 			`"token"`, `"token"`)
 	})
 }
+
+func TestMatchUnmatchedLeaves_DisjointBlockIsolation(t *testing.T) {
+	oldSrc := `if cond(a) then
+  foo(shared_tok, 1)
+else
+  bar(other_tok, 2)
+end
+`
+	newSrc := `if cond(a) then
+  baz(other_tok, 2)
+else
+  qux(shared_tok, 1)
+end
+`
+	srcAST := parseSnippet(t, oldSrc, "test.lua")
+	dstAST := parseSnippet(t, newSrc, "test.lua")
+	if srcAST.HasError || dstAST.HasError {
+		t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+	}
+
+	ifSrc, err := testutil.FindNodeByText(srcAST, []byte(oldSrc), oldSrc[:len(oldSrc)-1])
+	if err != nil {
+		t.Fatalf("find ifSrc: %v", err)
+	}
+	ifDst, err := testutil.FindNodeByText(dstAST, []byte(newSrc), newSrc[:len(newSrc)-1])
+	if err != nil {
+		t.Fatalf("find ifDst: %v", err)
+	}
+	thenSrc, err := testutil.FindNodeByText(srcAST, []byte(oldSrc), "foo(shared_tok, 1)", "block")
+	if err != nil {
+		t.Fatalf("find thenSrc: %v", err)
+	}
+	thenDst, err := testutil.FindNodeByText(dstAST, []byte(newSrc), "baz(other_tok, 2)", "block")
+	if err != nil {
+		t.Fatalf("find thenDst: %v", err)
+	}
+	elseSrc, err := testutil.FindNodeByText(srcAST, []byte(oldSrc), "bar(other_tok, 2)", "block")
+	if err != nil {
+		t.Fatalf("find elseSrc: %v", err)
+	}
+	elseDst, err := testutil.FindNodeByText(dstAST, []byte(newSrc), "qux(shared_tok, 1)", "block")
+	if err != nil {
+		t.Fatalf("find elseDst: %v", err)
+	}
+	// Pre-pair a sibling literal so Parent Dice >= 0.25, bypassing the depth>2 fallback guard.
+	num1Src, err := testutil.FindNodeByText(srcAST, []byte(oldSrc), "1", "number")
+	if err != nil {
+		t.Fatalf("find num1Src: %v", err)
+	}
+	num1Dst, err := testutil.FindNodeByText(dstAST, []byte(newSrc), "1", "number")
+	if err != nil {
+		t.Fatalf("find num1Dst: %v", err)
+	}
+
+	m := NewMapping()
+	m.Add(srcAST, dstAST)
+	m.Add(ifSrc, ifDst)
+	m.Add(thenSrc, thenDst)
+	m.Add(elseSrc, elseDst)
+	m.Add(num1Src, num1Dst)
+
+	MatchUnmatchedLeaves(srcAST, dstAST, m, nil)
+
+	// shared_tok in thenSrc must NOT bind cross-branch into elseDst.
+	testutil.AssertNotMappedText(t, srcAST, dstAST, []byte(oldSrc), []byte(newSrc), m.Src(), "shared_tok", "shared_tok")
+	testutil.AssertNotMappedText(t, srcAST, dstAST, []byte(oldSrc), []byte(newSrc), m.Src(), "other_tok", "other_tok")
+
+	t.Run("FullEngine/Lua_CrossBranch_LeafIsolation", func(t *testing.T) {
+		feOld := []byte(`local function check(cond, shared_tok)
+  if cond then
+    foo(shared_tok, 1)
+  else
+    bar(other_tok, 2)
+  end
+  return true
+end
+`)
+		feNew := []byte(`local function check(cond, shared_tok)
+  if cond then
+    baz(other_tok, 2)
+  else
+    qux(shared_tok, 1)
+  end
+  return true
+end
+`)
+		feSrcAST := parseSnippet(t, string(feOld), "test.lua")
+		feDstAST := parseSnippet(t, string(feNew), "test.lua")
+		if feSrcAST.HasError || feDstAST.HasError {
+			t.Fatalf("parse errors: src=%d dst=%d", feSrcAST.ParseErrorCount, feDstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(feOld, feNew)
+		mr := Match(feSrcAST, feDstAST, feOld, feNew, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		feMap := mr.Mappings
+
+		// Enclosing function, condition, and trailing return map in place.
+		testutil.AssertMappedText(t, feSrcAST, feDstAST, feOld, feNew, feMap.Src(),
+			"local function check(cond, shared_tok)", "local function check(cond, shared_tok)")
+		testutil.AssertMappedText(t, feSrcAST, feDstAST, feOld, feNew, feMap.Src(),
+			"return true", "return true")
+
+		// shared_tok inside then must not bind cross-branch into else.
+		testutil.AssertNotMappedTextQuery(t, feSrcAST, feDstAST, feOld, feNew, feMap.Src(),
+			testutil.TextQuery{Text: "shared_tok", Occurrence: 2},
+			testutil.TextQuery{Text: "shared_tok", Occurrence: 2})
+	})
+}

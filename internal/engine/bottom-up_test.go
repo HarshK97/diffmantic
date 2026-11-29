@@ -1252,6 +1252,9 @@ func f(n *Node) bool {
 func TestBottomUp_NestedCallFlattening_EnclosingConstructGuard(t *testing.T) {
 	t.Run("Unit", func(t *testing.T) {
 		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("missing go rules")
+		}
 
 		code1 := "package main\n\nfunc f() {\n\t_ = max(foo(a), max(0, diff))\n}\n"
 		code2 := "package main\n\nfunc f() {\n\t_ = max(foo(a), 0, diff)\n}\n"
@@ -4687,6 +4690,9 @@ func TestBottomUp_NestedBinaryExpressionOperatorInversion_TypeScript(t *testing.
 func TestBottomUp_FullEngine_BinaryExpressionOperatorAffinity(t *testing.T) {
 	t.Run("FullEngine_InlinedBinaryChain_OperatorAffinity_Go", func(t *testing.T) {
 		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("missing go rules")
+		}
 
 		oldSrc := []byte(`package test
 
@@ -5195,5 +5201,280 @@ func f() bool {
 		// 3. Relocated guard statements with substantive conditions must map
 		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "if isStationaryPos {", "if isStationaryPos {")
 		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "if otherCond {", "if otherCond {")
+	})
+}
+
+func TestBottomUp_InnerCallUnwrap_OuterCallPreserved(t *testing.T) {
+	t.Run("FullEngine/Lua_IfElse_BranchStatements", func(t *testing.T) {
+		oldSrc := []byte(`describe('nvim_get_runtime_file', function()
+  local p = t.fix_slashes
+  it('can find files', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if endswith(val[1], 'define.vim') then
+      ok(endswith(p(val[1]), 'autoload/remote/define.vim'))
+      ok(endswith(p(val[2]), 'autoload/remote/host.vim'))
+    else
+      ok(endswith(p(val[1]), 'autoload/remote/host.vim'))
+      ok(endswith(p(val[2]), 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`)
+		newSrc := []byte(`describe('nvim_get_runtime_file', function()
+  it('can find files', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if endswith(val[1], 'define.vim') then
+      ok(endswith(val[1], 'autoload/remote/define.vim'))
+      ok(endswith(val[2], 'autoload/remote/host.vim'))
+    else
+      ok(endswith(val[1], 'autoload/remote/host.vim'))
+      ok(endswith(val[2], 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "test.lua")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.lua")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		r := rules.Get("lua")
+		if r == nil {
+			t.Fatal("missing lua rules")
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// 1. Enclosing context: outer describe/it blocks map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"describe('nvim_get_runtime_file'", "describe('nvim_get_runtime_file'")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"it('can find files'", "it('can find files'")
+
+		// 2. Surrounding sequence: local val, if condition, and trailing eq map in place; local p stays unmapped.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)",
+			"local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"endswith(val[1], 'define.vim')", "endswith(val[1], 'define.vim')")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"eq(2, #val)", "eq(2, #val)")
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(), "local p = t.fix_slashes")
+
+		// 3. Target & Containers: outer ok(...) and inner endswith(...) calls must map 1:1 in their own branch.
+		pairs := [][2]string{
+			{"ok(endswith(p(val[1]), 'autoload/remote/define.vim'))", "ok(endswith(val[1], 'autoload/remote/define.vim'))"},
+			{"ok(endswith(p(val[2]), 'autoload/remote/host.vim'))", "ok(endswith(val[2], 'autoload/remote/host.vim'))"},
+			{"ok(endswith(p(val[1]), 'autoload/remote/host.vim'))", "ok(endswith(val[1], 'autoload/remote/host.vim'))"},
+			{"ok(endswith(p(val[2]), 'autoload/remote/define.vim'))", "ok(endswith(val[2], 'autoload/remote/define.vim'))"},
+			{"endswith(p(val[1]), 'autoload/remote/define.vim')", "endswith(val[1], 'autoload/remote/define.vim')"},
+			{"endswith(p(val[2]), 'autoload/remote/host.vim')", "endswith(val[2], 'autoload/remote/host.vim')"},
+			{"endswith(p(val[1]), 'autoload/remote/host.vim')", "endswith(val[1], 'autoload/remote/host.vim')"},
+			{"endswith(p(val[2]), 'autoload/remote/define.vim')", "endswith(val[2], 'autoload/remote/define.vim')"},
+		}
+		for _, pair := range pairs {
+			srcNode, err := testutil.FindNodeByText(srcAST, oldSrc, pair[0])
+			if err != nil {
+				t.Fatalf("find src %q: %v", pair[0], err)
+			}
+			if !r.IsCall(srcNode.Type) {
+				t.Fatalf("expected call node for %q, got %s", pair[0], srcNode.Type)
+			}
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), pair[0], pair[1])
+		}
+
+		// Inner unwrapped p(...) calls must stay unmapped rather than stealing endswith(...).
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[1])", Occurrence: 1})
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[2])", Occurrence: 1})
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[1])", Occurrence: 2})
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[2])", Occurrence: 2})
+
+		// 4. Stationary operands: string literals map in place in their own branches.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "'autoload/remote/define.vim'", Occurrence: 1},
+			testutil.TextQuery{Text: "'autoload/remote/define.vim'", Occurrence: 1})
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "'autoload/remote/host.vim'", Occurrence: 1},
+			testutil.TextQuery{Text: "'autoload/remote/host.vim'", Occurrence: 1})
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "'autoload/remote/host.vim'", Occurrence: 2},
+			testutil.TextQuery{Text: "'autoload/remote/host.vim'", Occurrence: 2})
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "'autoload/remote/define.vim'", Occurrence: 2},
+			testutil.TextQuery{Text: "'autoload/remote/define.vim'", Occurrence: 2})
+	})
+
+	t.Run("FullEngine/Go_NestedCallUnwrap", func(t *testing.T) {
+		oldSrc := []byte(`package main
+
+func verifyPaths(val []string) {
+	p := fixSlashes
+	if endswith(val[1], "define.vim") {
+		ok(endswith(p(val[1]), "autoload/remote/define.vim"))
+		ok(endswith(p(val[2]), "autoload/remote/host.vim"))
+	} else {
+		ok(endswith(p(val[1]), "autoload/remote/host.vim"))
+		ok(endswith(p(val[2]), "autoload/remote/define.vim"))
+	}
+	println(len(val))
+}
+`)
+		newSrc := []byte(`package main
+
+func verifyPaths(val []string) {
+	if endswith(val[1], "define.vim") {
+		ok(endswith(val[1], "autoload/remote/define.vim"))
+		ok(endswith(val[2], "autoload/remote/host.vim"))
+	} else {
+		ok(endswith(val[1], "autoload/remote/host.vim"))
+		ok(endswith(val[2], "autoload/remote/define.vim"))
+	}
+	println(len(val))
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("missing go rules")
+		}
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// 1. Enclosing context & surrounding statements map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"func verifyPaths(val []string)", "func verifyPaths(val []string)")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"println(len(val))", "println(len(val))")
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(), "p := fixSlashes")
+
+		// 2. Outer ok(...) and inner endswith(...) calls map 1:1 in place.
+		srcCall, err := testutil.FindNodeByText(srcAST, oldSrc, `endswith(p(val[1]), "autoload/remote/define.vim")`)
+		if err != nil || !r.IsCall(srcCall.Type) {
+			t.Fatalf("expected call node, got %v (err=%v)", srcCall, err)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			`ok(endswith(p(val[1]), "autoload/remote/define.vim"))`,
+			`ok(endswith(val[1], "autoload/remote/define.vim"))`)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			`endswith(p(val[1]), "autoload/remote/define.vim")`,
+			`endswith(val[1], "autoload/remote/define.vim")`)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			`ok(endswith(p(val[2]), "autoload/remote/define.vim"))`,
+			`ok(endswith(val[2], "autoload/remote/define.vim"))`)
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[1])", Occurrence: 1})
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[2])", Occurrence: 2})
+	})
+
+	t.Run("FullEngine/Lua_QualifiedCallUnwrap", func(t *testing.T) {
+		oldSrc := []byte(`describe('qualified_call_unwrap', function()
+  local p = t.fix_slashes
+  it('handles dotted and colon callees', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if vim.endswith(val[1], 'define.vim') then
+      t:ok(vim.endswith(p(val[1]), 'autoload/remote/define.vim'))
+      t:ok(vim.endswith(p(val[2]), 'autoload/remote/host.vim'))
+    else
+      t:ok(vim.endswith(p(val[1]), 'autoload/remote/host.vim'))
+      t:ok(vim.endswith(p(val[2]), 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`)
+		newSrc := []byte(`describe('qualified_call_unwrap', function()
+  it('handles dotted and colon callees', function()
+    local val = api.nvim_get_runtime_file('autoload/remote/*.vim', true)
+    if vim.endswith(val[1], 'define.vim') then
+      t:ok(vim.endswith(val[1], 'autoload/remote/define.vim'))
+      t:ok(vim.endswith(val[2], 'autoload/remote/host.vim'))
+    else
+      t:ok(vim.endswith(val[1], 'autoload/remote/host.vim'))
+      t:ok(vim.endswith(val[2], 'autoload/remote/define.vim'))
+    end
+    eq(2, #val)
+  end)
+end)
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "test.lua")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.lua")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		r := rules.Get("lua")
+		if r == nil {
+			t.Fatal("missing lua rules")
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// 1. Enclosing context & surrounding statements map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"describe('qualified_call_unwrap'", "describe('qualified_call_unwrap'")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"vim.endswith(val[1], 'define.vim')", "vim.endswith(val[1], 'define.vim')")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"eq(2, #val)", "eq(2, #val)")
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(), "local p = t.fix_slashes")
+
+		// 2. Qualified outer t:ok(...) and inner vim.endswith(...) calls map 1:1 in their own branch.
+		srcCall, err := testutil.FindNodeByText(srcAST, oldSrc, "vim.endswith(p(val[1]), 'autoload/remote/define.vim')")
+		if err != nil || !r.IsCall(srcCall.Type) {
+			t.Fatalf("expected call node, got %v (err=%v)", srcCall, err)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"t:ok(vim.endswith(p(val[1]), 'autoload/remote/define.vim'))",
+			"t:ok(vim.endswith(val[1], 'autoload/remote/define.vim'))")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"vim.endswith(p(val[1]), 'autoload/remote/define.vim')",
+			"vim.endswith(val[1], 'autoload/remote/define.vim')")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"t:ok(vim.endswith(p(val[2]), 'autoload/remote/define.vim'))",
+			"t:ok(vim.endswith(val[2], 'autoload/remote/define.vim'))")
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[1])", Occurrence: 1})
+		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[2])", Occurrence: 2})
 	})
 }
