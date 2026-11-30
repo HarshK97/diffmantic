@@ -5,6 +5,10 @@ var rustRules = &Rules{
 		"string_literal",
 		"raw_string_literal",
 	},
+	Strings: []string{
+		"string_literal",
+		"raw_string_literal",
+	},
 	Ignored: []string{
 		"\n",
 		"(",

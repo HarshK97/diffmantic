@@ -64,6 +64,7 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 		checkField("Indexed", r.Indexed)
 		checkField("Unordered", r.Unordered)
 		checkField("Comments", r.Comments)
+		checkField("Strings", r.Strings)
 		checkField("Calls", r.Calls)
 		checkField("LocalVarDeclarations", r.LocalVarDeclarations)
 		checkField("Assignments", r.Assignments)

@@ -5,6 +5,9 @@ var javaRules = &Rules{
 		"string_literal",
 		"character_literal",
 	},
+	Strings: []string{
+		"string_literal",
+	},
 	Ignored: []string{
 		"\n",
 		"(",

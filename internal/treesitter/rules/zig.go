@@ -6,6 +6,10 @@ var zigRules = &Rules{
 		"multiline_string",
 		"character",
 	},
+	Strings: []string{
+		"string",
+		"multiline_string",
+	},
 	Ignored: []string{
 		"\n",
 		"(",

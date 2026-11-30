@@ -7,6 +7,9 @@ var cRules = &Rules{
 		"system_lib_string",
 		"concatenated_string",
 	},
+	Strings: []string{
+		"string_literal",
+	},
 	Ignored: []string{
 		"\n",
 		"(",

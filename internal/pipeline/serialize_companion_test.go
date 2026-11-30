@@ -2166,3 +2166,215 @@ func main() {
 `)
 	})
 }
+
+func TestPipeline_StringLiteralWordDiff_FullEngine(t *testing.T) {
+	t.Run("SingleLineTypoEdit", func(t *testing.T) {
+		oldSrc := `package main
+
+func greet() string {
+	return "hello wrld from diffmantic"
+}
+`
+		newSrc := `package main
+
+func greet() string {
+	return "hello world from diffmantic"
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+func greet() string {
+	return "hello <upd>wrld</upd> from diffmantic"
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+func greet() string {
+	return "hello <upd>world</upd> from diffmantic"
+}
+`)
+	})
+
+	t.Run("MultilineRawString_OneWordEdit_CollapsesContext", func(t *testing.T) {
+		oldSrc := `package main
+
+const query = ` + "`" + `SELECT id, name
+FROM users
+WHERE active = true
+ORDER BY created_at` + "`" + `
+`
+		newSrc := `package main
+
+const query = ` + "`" + `SELECT id, email
+FROM users
+WHERE active = true
+ORDER BY created_at` + "`" + `
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+const query = `+"`"+`SELECT id, <upd>name</upd>
+FROM users
+WHERE active = true
+ORDER BY created_at`+"`"+`
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+const query = `+"`"+`SELECT id, <upd>email</upd>
+FROM users
+WHERE active = true
+ORDER BY created_at`+"`"+`
+`)
+	})
+
+	t.Run("WhitespaceOnlyRawString_IsPairChanged_ShowStyleChangesFalse", func(t *testing.T) {
+		oldSrc := "package main\nvar q = `\tSELECT`\n"
+		newSrc := "package main\nvar q = `    SELECT`\n"
+
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		leftByLine := make(map[int][]serialize.HighlightSpan)
+		for _, sp := range res.Envelope.LeftHighlights {
+			leftByLine[sp.Line] = append(leftByLine[sp.Line], sp)
+		}
+		rightByLine := make(map[int][]serialize.HighlightSpan)
+		for _, sp := range res.Envelope.RightHighlights {
+			rightByLine[sp.Line] = append(rightByLine[sp.Line], sp)
+		}
+
+		foundChanged := false
+		for _, pair := range res.Envelope.LineAlignment {
+			if pair.LeftLine == 1 && pair.RightLine == 1 {
+				if !renderutil.IsPairChanged(pair, leftByLine[1], rightByLine[1], "var q = `\tSELECT`", "var q = `    SELECT`", false, false, false) {
+					t.Fatalf("expected IsPairChanged=true for whitespace-only change inside string literal even with showStyleChanges=false")
+				}
+				foundChanged = true
+			}
+		}
+		if !foundChanged {
+			t.Fatalf("expected alignment pair (1, 1)")
+		}
+	})
+
+	t.Run("MovedAndUpdatedStringLiteral", func(t *testing.T) {
+		oldSrc := `package main
+
+func run() {
+	if cond {
+		step1()
+		println("status ok")
+		step2()
+	}
+	keep1()
+	keep2()
+	keep3()
+	keep4()
+	keep5()
+}
+`
+		newSrc := `package main
+
+func run() {
+	keep1()
+	keep2()
+	keep3()
+	keep4()
+	keep5()
+	if cond {
+		step1()
+		println("status error")
+		step2()
+	}
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+func run() {
+	<mov>if cond {</mov>
+<mov>		step1()</mov>
+<mov>		println("status </mov><mUpd>ok</mUpd><mov>")</mov>
+<mov>		step2()</mov>
+<mov>	}</mov>
+	keep1()
+	keep2()
+	keep3()
+	keep4()
+	keep5()
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+func run() {
+	keep1()
+	keep2()
+	keep3()
+	keep4()
+	keep5()
+	<mov>if cond {</mov>
+<mov>		step1()</mov>
+<mov>		println("status </mov><mUpd>error</mUpd><mov>")</mov>
+<mov>		step2()</mov>
+<mov>	}</mov>
+}
+`)
+	})
+
+	t.Run("ZigMultilineString_OneWordEdit", func(t *testing.T) {
+		oldSrc := "const usage =\n    \\\\Usage: app [options]\n    \\\\  --help      Show help\n    \\\\  --version   Print version\n;\n"
+		newSrc := "const usage =\n    \\\\Usage: app [options]\n    \\\\  --help      Display help\n    \\\\  --version   Print version\n;\n"
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.zig", "new.zig", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), "const usage =\n    \\\\Usage: app [options]\n    \\\\  --help      <upd>Show</upd> help\n    \\\\  --version   Print version\n;\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), "const usage =\n    \\\\Usage: app [options]\n    \\\\  --help      <upd>Display</upd> help\n    \\\\  --version   Print version\n;\n")
+	})
+}

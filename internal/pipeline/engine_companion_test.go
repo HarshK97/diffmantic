@@ -427,7 +427,7 @@ func TestPipeline_MatchUnmatchedLeaves_FieldMutualExclusion(t *testing.T) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `def configure_session():
     setup_logger()
     options = {
-        <upd>"token"</upd>: <del>100</del>,
+        "<upd>token</upd>": <del>100</del>,
         "active": True,
     }
     teardown_logger(options)
@@ -436,7 +436,7 @@ func TestPipeline_MatchUnmatchedLeaves_FieldMutualExclusion(t *testing.T) {
     setup_logger()
     options = {
         "active": True,
-        <upd>"auth_key"</upd>: <ins>"token"</ins>,
+        "<upd>auth_key</upd>": <ins>"token"</ins>,
     }
     teardown_logger(options)
 `)
@@ -3884,8 +3884,8 @@ func runSuite(t *testing.T) {
 	t.Run("subtest", func(t *testing.T) {
 		<del>t.Skip("skipping")</del>
 		assertPairs(
-			Item{A: "x", B: <upd>"old"</upd>, C: 1},
-			Item{A: "x", B: <upd>"old"</upd>, C: 1},
+			Item{A: "x", B: "<upd>old</upd>", C: 1},
+			Item{A: "x", B: "<upd>old</upd>", C: 1},
 		)
 	})
 	teardownSuite()
@@ -3897,8 +3897,8 @@ func runSuite(t *testing.T) {
 	setupSuite()
 	t.Run("subtest", func(t *testing.T) {
 		assertPairs(
-			Item{A: "x", B: <upd>"new"</upd>, C: 1},
-			Item{A: "x", B: <upd>"new"</upd>, C: 1},
+			Item{A: "x", B: "<upd>new</upd>", C: 1},
+			Item{A: "x", B: "<upd>new</upd>", C: 1},
 		)
 	})
 	teardownSuite()
@@ -3945,8 +3945,8 @@ func verifyItems() {
 	setup()
 	call(
 		<del>del(),</del>
-		Item{A: "x", B: <upd>"old"</upd>, C: 1},
-		Item{A: "x", B: <upd>"old"</upd>, C: 1},
+		Item{A: "x", B: "<upd>old</upd>", C: 1},
+		Item{A: "x", B: "<upd>old</upd>", C: 1},
 	)
 	teardown()
 }
@@ -3956,8 +3956,8 @@ func verifyItems() {
 func verifyItems() {
 	setup()
 	call(
-		Item{A: "x", B: <upd>"new"</upd>, C: 1},
-		Item{A: "x", B: <upd>"new"</upd>, C: 1},
+		Item{A: "x", B: "<upd>new</upd>", C: 1},
+		Item{A: "x", B: "<upd>new</upd>", C: 1},
 	)
 	teardown()
 }
@@ -3998,8 +3998,8 @@ func processAll() {
 func processAll() {
 	setup()
 	<del>del()</del>
-	foo(Item{A: "x", B: <upd>"old"</upd>, C: 1})
-	foo(Item{A: "x", B: <upd>"old"</upd>, C: 1})
+	foo(Item{A: "x", B: "<upd>old</upd>", C: 1})
+	foo(Item{A: "x", B: "<upd>old</upd>", C: 1})
 	teardown()
 }
 `
@@ -4007,8 +4007,8 @@ func processAll() {
 
 func processAll() {
 	setup()
-	foo(Item{A: "x", B: <upd>"new"</upd>, C: 1})
-	foo(Item{A: "x", B: <upd>"new"</upd>, C: 1})
+	foo(Item{A: "x", B: "<upd>new</upd>", C: 1})
+	foo(Item{A: "x", B: "<upd>new</upd>", C: 1})
 	teardown()
 }
 `

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/HarshK97/diffmantic/internal/engine"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
 	"github.com/HarshK97/diffmantic/internal/treesitter/rules"
 )
@@ -49,17 +50,55 @@ type DelimiterSpan struct {
 	ActionRef *Action
 }
 
+type highlightBuildContext struct {
+	srcBytes     []byte
+	dstBytes     []byte
+	srcLineIndex []int
+	dstLineIndex []int
+	alignment    []LineAlignmentPair
+}
+
 // BuildHighlightSpans returns pre-merged highlight spans for one side of a diff.
 // It splits byte ranges across newlines and merges adjacent spans of the same
 // action when separated only by small punctuation or whitespace gaps.
 // Pass extraSpans to include closing delimiter highlights without adding extra actions.
 func BuildHighlightSpans(fileBytes []byte, actions []Action, side string, extraSpans ...DelimiterSpan) []HighlightSpan {
+	var ctx highlightBuildContext
+	switch side {
+	case "left":
+		ctx.srcBytes = fileBytes
+	case "right":
+		ctx.dstBytes = fileBytes
+	}
+	return buildHighlightSpansWithContext(fileBytes, actions, side, ctx, extraSpans...)
+}
+
+func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side string, ctx highlightBuildContext, extraSpans ...DelimiterSpan) []HighlightSpan {
 	if (len(actions) == 0 && len(extraSpans) == 0) || len(fileBytes) == 0 {
 		return nil
 	}
 
-	lineIndex := BuildLineIndex(fileBytes)
+	var lineIndex []int
+	if side == "left" && len(ctx.srcLineIndex) > 0 {
+		lineIndex = ctx.srcLineIndex
+	} else if side == "right" && len(ctx.dstLineIndex) > 0 {
+		lineIndex = ctx.dstLineIndex
+	} else {
+		lineIndex = BuildLineIndex(fileBytes)
+	}
 	spansByLine := make(map[int][]internalSpan)
+	var otherLineIndex []int
+	if side == "left" {
+		otherLineIndex = ctx.dstLineIndex
+	} else {
+		otherLineIndex = ctx.srcLineIndex
+	}
+	var scratch *engine.WordDiffScratch
+	defer func() {
+		if scratch != nil {
+			engine.ReleaseWordDiffScratch(scratch)
+		}
+	}()
 
 	// Only the outermost move of a relocated block gets spans. The nested
 	// ones would paint the same color twice.
@@ -81,6 +120,28 @@ func BuildHighlightSpans(fileBytes []byte, actions []Action, side string, extraS
 			}
 
 		case "update":
+			if isEligibleStringUpdate(a) {
+				if scratch == nil {
+					scratch = engine.AcquireWordDiffScratch()
+				}
+				if otherLineIndex == nil {
+					if side == "left" && len(ctx.dstBytes) > 0 {
+						otherLineIndex = BuildLineIndex(ctx.dstBytes)
+					} else if side == "right" && len(ctx.srcBytes) > 0 {
+						otherLineIndex = BuildLineIndex(ctx.srcBytes)
+					}
+				}
+				var srcLineIdx, dstLineIdx []int
+				if side == "left" {
+					srcLineIdx = lineIndex
+					dstLineIdx = otherLineIndex
+				} else {
+					srcLineIdx = otherLineIndex
+					dstLineIdx = lineIndex
+				}
+				buildStringUpdateSpans(spansByLine, lineIndex, fileBytes, a, actions, side, ctx, srcLineIdx, dstLineIdx, scratch)
+				continue
+			}
 			if side == "left" && a.Node != nil {
 				addSpan(spansByLine, lineIndex, fileBytes, a.Node.StartByte, a.Node.EndByte, "update", a)
 			}
@@ -1025,4 +1086,249 @@ func areGapDelimitersBalanced(
 	}
 
 	return lineStart+sim.endCol > maxClosePos
+}
+
+func isEligibleStringUpdate(a *Action) bool {
+	if a == nil || a.ASTNode == nil || a.DestASTNode == nil {
+		return false
+	}
+	srcNode := a.ASTNode
+	dstNode := a.DestASTNode
+	r := rules.Get(srcNode.GetLanguage())
+	return r != nil &&
+		r.IsString(srcNode.Type) &&
+		r.IsString(dstNode.Type) &&
+		len(srcNode.Children) == 0 &&
+		len(dstNode.Children) == 0
+}
+
+func hasMultilineStringUpdate(actions []Action) bool {
+	for i := range actions {
+		a := &actions[i]
+		if a.Action == "update" && isEligibleStringUpdate(a) {
+			if a.ASTNode.StartRow != a.ASTNode.EndRow || a.DestASTNode.StartRow != a.DestASTNode.EndRow {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasEnclosingMove(a *Action, actions []Action, side string) bool {
+	if a == nil {
+		return false
+	}
+	for i := range actions {
+		m := &actions[i]
+		if m.Action != "move" {
+			continue
+		}
+		if side == "left" && a.Node != nil && m.Node != nil {
+			if m.Node.StartByte <= a.Node.StartByte && m.Node.EndByte >= a.Node.EndByte {
+				return true
+			}
+		} else if side == "right" && a.DestNode != nil {
+			if dStart, dEnd, ok := actionDestBytes(m); ok {
+				if dStart <= a.DestNode.StartByte && dEnd >= a.DestNode.EndByte {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func sliceNodeText(fileBytes []byte, node *treesitter.ASTNode, fallback string) string {
+	if node != nil && len(fileBytes) > 0 && node.StartByte <= node.EndByte && int(node.EndByte) <= len(fileBytes) {
+		return string(fileBytes[node.StartByte:node.EndByte])
+	}
+	return fallback
+}
+
+func lineClippedNodeRange(lineIndex []int, fileBytes []byte, line int, nodeStartByte, nodeEndByte uint32) (startCol, endCol int, textBytes []byte) {
+	if line < 0 || line >= len(lineIndex) || len(fileBytes) == 0 {
+		return 0, 0, nil
+	}
+	lineStart := lineIndex[line]
+	lineEnd := len(fileBytes)
+	if line+1 < len(lineIndex) {
+		lineEnd = lineIndex[line+1]
+	}
+	for lineEnd > lineStart && (fileBytes[lineEnd-1] == '\n' || fileBytes[lineEnd-1] == '\r') {
+		lineEnd--
+	}
+	clipStart := max(lineStart, int(nodeStartByte))
+	clipEnd := min(lineEnd, int(nodeEndByte))
+	if clipEnd <= clipStart {
+		return 0, 0, nil
+	}
+	return clipStart - lineStart, clipEnd - lineStart, fileBytes[clipStart:clipEnd]
+}
+
+func addSubWordSpan(spansByLine map[int][]internalSpan, lineIndex []int, startByte, endByte uint32, actStr string) {
+	if endByte <= startByte || len(lineIndex) == 0 {
+		return
+	}
+	line, sc := ByteToLineCol(lineIndex, startByte)
+	ec := sc + int(endByte-startByte)
+	if ec > sc {
+		spansByLine[line] = append(spansByLine[line], internalSpan{
+			startCol: sc,
+			endCol:   ec,
+			action:   actStr,
+			actRef:   nil,
+		})
+	}
+}
+
+func buildStringUpdateSpans(
+	spansByLine map[int][]internalSpan,
+	lineIndex []int,
+	fileBytes []byte,
+	a *Action,
+	actions []Action,
+	side string,
+	ctx highlightBuildContext,
+	srcLineIdx []int,
+	dstLineIdx []int,
+	scratch *engine.WordDiffScratch,
+) {
+	var nodeRef *NodeRef
+	switch side {
+	case "left":
+		nodeRef = a.Node
+	case "right":
+		nodeRef = a.DestNode
+	}
+	if nodeRef == nil {
+		return
+	}
+
+	srcNode := a.ASTNode
+	dstNode := a.DestASTNode
+	isMoved := hasEnclosingMove(a, actions, side)
+
+	// Single-line strings can be diffed directly without line alignment.
+	if srcNode.StartRow == srcNode.EndRow && dstNode.StartRow == dstNode.EndRow {
+		srcText := sliceNodeText(ctx.srcBytes, srcNode, a.OldValue)
+		dstText := sliceNodeText(ctx.dstBytes, dstNode, a.NewValue)
+		ops := scratch.Diff(srcText, dstText)
+
+		if scratch.CircuitBreakerTripped() || (isMoved && !scratch.HasMatchedTokens()) || (len(ops) == 0 && srcText != dstText) {
+			addSpan(spansByLine, lineIndex, fileBytes, nodeRef.StartByte, nodeRef.EndByte, "update", a)
+			return
+		}
+
+		for _, op := range ops {
+			if side == "left" && op.Action != "insert" {
+				sb := nodeRef.StartByte + uint32(op.SrcStart)
+				eb := nodeRef.StartByte + uint32(op.SrcEnd)
+				addSubWordSpan(spansByLine, lineIndex, sb, eb, op.Action)
+			} else if side == "right" && op.Action != "delete" {
+				sb := nodeRef.StartByte + uint32(op.DstStart)
+				eb := nodeRef.StartByte + uint32(op.DstEnd)
+				addSubWordSpan(spansByLine, lineIndex, sb, eb, op.Action)
+			}
+		}
+		return
+	}
+
+	// Multi-line strings need line alignment so unchanged lines stay unhighlighted.
+	if len(ctx.alignment) == 0 || len(ctx.srcBytes) == 0 || len(ctx.dstBytes) == 0 || len(srcLineIdx) == 0 || len(dstLineIdx) == 0 {
+		addSpan(spansByLine, lineIndex, fileBytes, nodeRef.StartByte, nodeRef.EndByte, "update", a)
+		return
+	}
+
+	for _, pair := range ctx.alignment {
+		leftIn := pair.LeftLine >= int(srcNode.StartRow) && pair.LeftLine <= int(srcNode.EndRow)
+		rightIn := pair.RightLine >= int(dstNode.StartRow) && pair.RightLine <= int(dstNode.EndRow)
+		if !leftIn && !rightIn {
+			continue
+		}
+
+		if leftIn && rightIn {
+			sCol, sEndCol, sBytes := lineClippedNodeRange(srcLineIdx, ctx.srcBytes, pair.LeftLine, srcNode.StartByte, srcNode.EndByte)
+			dCol, dEndCol, dBytes := lineClippedNodeRange(dstLineIdx, ctx.dstBytes, pair.RightLine, dstNode.StartByte, dstNode.EndByte)
+			if bytes.Equal(sBytes, dBytes) {
+				continue
+			}
+
+			ops := scratch.Diff(string(sBytes), string(dBytes))
+			if scratch.CircuitBreakerTripped() || (isMoved && !scratch.HasMatchedTokens()) || len(ops) == 0 {
+				if side == "left" && sEndCol > sCol {
+					spansByLine[pair.LeftLine] = append(spansByLine[pair.LeftLine], internalSpan{
+						startCol: sCol,
+						endCol:   sEndCol,
+						action:   "update",
+						actRef:   a,
+					})
+				} else if side == "right" && dEndCol > dCol {
+					spansByLine[pair.RightLine] = append(spansByLine[pair.RightLine], internalSpan{
+						startCol: dCol,
+						endCol:   dEndCol,
+						action:   "update",
+						actRef:   a,
+					})
+				}
+				continue
+			}
+
+			if side == "left" {
+				for _, op := range ops {
+					if op.Action == "insert" {
+						continue
+					}
+					sc := sCol + op.SrcStart
+					ec := sCol + op.SrcEnd
+					if ec > sc {
+						spansByLine[pair.LeftLine] = append(spansByLine[pair.LeftLine], internalSpan{
+							startCol: sc,
+							endCol:   ec,
+							action:   op.Action,
+							actRef:   nil,
+						})
+					}
+				}
+			} else if side == "right" {
+				for _, op := range ops {
+					if op.Action == "delete" {
+						continue
+					}
+					sc := dCol + op.DstStart
+					ec := dCol + op.DstEnd
+					if ec > sc {
+						spansByLine[pair.RightLine] = append(spansByLine[pair.RightLine], internalSpan{
+							startCol: sc,
+							endCol:   ec,
+							action:   op.Action,
+							actRef:   nil,
+						})
+					}
+				}
+			}
+			continue
+		}
+
+		if leftIn && side == "left" {
+			sCol, sEndCol, _ := lineClippedNodeRange(srcLineIdx, ctx.srcBytes, pair.LeftLine, srcNode.StartByte, srcNode.EndByte)
+			if sEndCol > sCol {
+				spansByLine[pair.LeftLine] = append(spansByLine[pair.LeftLine], internalSpan{
+					startCol: sCol,
+					endCol:   sEndCol,
+					action:   "delete",
+					actRef:   nil,
+				})
+			}
+		} else if rightIn && side == "right" {
+			dCol, dEndCol, _ := lineClippedNodeRange(dstLineIdx, ctx.dstBytes, pair.RightLine, dstNode.StartByte, dstNode.EndByte)
+			if dEndCol > dCol {
+				spansByLine[pair.RightLine] = append(spansByLine[pair.RightLine], internalSpan{
+					startCol: dCol,
+					endCol:   dEndCol,
+					action:   "insert",
+					actRef:   nil,
+				})
+			}
+		}
+	}
 }

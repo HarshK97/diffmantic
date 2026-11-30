@@ -4,6 +4,9 @@ var luaRules = &Rules{
 	Flattened: []string{
 		"string",
 	},
+	Strings: []string{
+		"string",
+	},
 	Ignored: []string{
 		"\n",
 		"(",

@@ -28,6 +28,7 @@ const (
 type Rules struct {
 	FieldRoles            map[string]FieldRole
 	Flattened             []string
+	Strings               []string // Pure string literal node types eligible for word-level diffing.
 	Ignored               []string
 	Aliased               map[string]string
 	Scaffolding           []string
@@ -70,6 +71,7 @@ type Rules struct {
 	SignificantWhitespace bool
 
 	flattenedSet             map[string]struct{}
+	stringsSet               map[string]struct{}
 	statementsSet            map[string]struct{}
 	ignoredSet               map[string]struct{}
 	keywordsSet              map[string]struct{}
@@ -135,6 +137,7 @@ var (
 // CompileSets builds the internal lookup sets for fast querying.
 func (r *Rules) CompileSets() {
 	r.flattenedSet = sliceToSet(r.Flattened)
+	r.stringsSet = sliceToSet(r.Strings)
 	r.ignoredSet = sliceToSet(r.Ignored)
 	r.keywordsSet = sliceToSet(r.Keywords)
 	r.declarationsSet = sliceToSet(r.Declarations)
@@ -287,6 +290,18 @@ func (r *Rules) IsComment(nodeType string) bool {
 		return ok
 	}
 	return slices.Contains(r.Comments, nodeType)
+}
+
+// IsString reports whether nodeType is a string literal eligible for word-level diffing.
+func (r *Rules) IsString(nodeType string) bool {
+	if r == nil || nodeType == "" {
+		return false
+	}
+	if len(r.stringsSet) > 0 {
+		_, ok := r.stringsSet[nodeType]
+		return ok
+	}
+	return slices.Contains(r.Strings, nodeType)
 }
 
 // IsDeclarator reports whether nodeType is a declarator holding declaration identifiers and parameters.
