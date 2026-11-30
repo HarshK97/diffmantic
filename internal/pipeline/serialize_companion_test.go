@@ -2763,3 +2763,141 @@ const (
 `)
 	})
 }
+
+func TestPipeline_RustConstPlainCommentContinuity(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_RustConstItemPlainCommentContinuity.
+	oldSrc := `// Timeout settings
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`
+	newSrc := `// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `// Timeout settings
+<ins>const DIAL_TIMEOUT: u64 = 2;</ins>
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`)
+}
+
+func TestPipeline_RustConstAndStaticDocCommentsHighlight(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_RustConstAndStaticOuterDocCommentsHighlight.
+	oldSrc := `/// Timeout settings
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`
+	newSrc := `/// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `<del>/// Timeout settings</del>
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `<ins>/// Timeout settings</ins>
+<ins>const DIAL_TIMEOUT: u64 = 2;</ins>
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+}
+
+func TestPipeline_RustInnerDocCommentAdjacentContinuity(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_RustInnerDocCommentAdjacentContinuity.
+	oldSrc := `//! Crate configuration
+const MAX_RETRIES: usize = 3;
+`
+	newSrc := `//! Crate configuration
+const DEFAULT_PORT: u16 = 8080;
+const MAX_RETRIES: usize = 3;
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `//! Crate configuration
+<ins>const DEFAULT_PORT: u16 = 8080;</ins>
+const MAX_RETRIES: usize = 3;
+`)
+}
+
+func TestPipeline_JavaFieldPlainCommentContinuity(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_JavaFieldAndConstantPlainCommentContinuity.
+	oldSrc := `class Config {
+    // Timeout settings
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`
+	newSrc := `class Config {
+    // Timeout settings
+    static final int DIAL_TIMEOUT = 2;
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "Old.java", "New.java", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `class Config {
+    // Timeout settings
+    <ins>static final int DIAL_TIMEOUT = 2;</ins>
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+}

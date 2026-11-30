@@ -1413,6 +1413,59 @@ func TestAttributedDeclarationCommentScoping(t *testing.T) {
 		}
 	})
 
+	t.Run("RustConstAndInnerDoc", func(t *testing.T) {
+		src := `//! Crate docs
+const FIRST: u64 = 1;
+
+/// Doc on attributed const
+#[allow(dead_code)]
+const ATTR_DOC: u64 = 2;
+
+// Plain header on attributed const
+#[allow(dead_code)]
+const ATTR_PLAIN: u64 = 3;
+`
+		ast, err := treesitter.Parse([]byte(src), "test.rs")
+		if err != nil {
+			t.Fatalf("parse test.rs: %v", err)
+		}
+		if ast.HasError || ast.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got %d", ast.ParseErrorCount)
+		}
+
+		comments := ExtractComments(ast)
+		if len(comments) != 3 {
+			t.Fatalf("expected 3 comments, got %d", len(comments))
+		}
+
+		inner := comments[0]
+		if inner.RelativePath == "doc" || inner.AnchorNode != nil {
+			t.Errorf("expected inner doc comment to avoid binding onto following item, got RelativePath=%q AnchorNode=%v", inner.RelativePath, inner.AnchorNode)
+		}
+
+		attrDoc := comments[1]
+		if attrDoc.EnclosingDecl == nil || attrDoc.EnclosingDecl.Type != "const_item" {
+			t.Errorf("expected outer doc EnclosingDecl=const_item, got %v", attrDoc.EnclosingDecl)
+		}
+		if attrDoc.RelativePath != "doc" {
+			t.Errorf("expected outer doc RelativePath='doc', got %q", attrDoc.RelativePath)
+		}
+		if attrDoc.AnchorNode == nil || attrDoc.AnchorNode.Type != "const_item" {
+			t.Errorf("expected outer doc AnchorNode=const_item, got %v", attrDoc.AnchorNode)
+		}
+
+		attrPlain := comments[2]
+		if attrPlain.EnclosingDecl != nil {
+			t.Errorf("expected plain root comment before attributed const to have nil EnclosingDecl, got %v", attrPlain.EnclosingDecl)
+		}
+		if attrPlain.RelativePath != "" {
+			t.Errorf("expected plain root comment RelativePath='', got %q", attrPlain.RelativePath)
+		}
+		if attrPlain.AnchorNode == nil || attrPlain.AnchorNode.Type != "attribute_item" {
+			t.Errorf("expected plain root comment AnchorNode=attribute_item, got %v", attrPlain.AnchorNode)
+		}
+	})
+
 	t.Run("FullEngine", func(t *testing.T) {
 		t.Run("Rust", func(t *testing.T) {
 			oldSrc := `pub struct Opt {
@@ -3580,5 +3633,577 @@ var (
 		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
 			t.Errorf("DiffComments(c array init) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
 		}
+	})
+
+	t.Run("FullEngine_RustConstItemPlainCommentContinuity", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
+
+		t.Run("RootInsertUnderPlainLineComment", func(t *testing.T) {
+			oldSrc := []byte(`// Timeout settings
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`)
+			newSrc := []byte(`// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "fn get_read_timeout() -> u64", "function_item")
+			if err != nil || !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected function_item declaration: %v", err)
+			}
+			constNode, err := testutil.FindNodeByText(oldAST, oldSrc, "const READ_TIMEOUT: u64 = 5;", "const_item")
+			if err != nil || !r.IsDeclaration(constNode.Type) || r.IsLocalVarDeclaration(constNode.Type) {
+				t.Fatalf("expected const_item declaration (non-local): %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn get_read_timeout() -> u64", "fn get_read_timeout() -> u64")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Rust root const insert under //, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("RootDeleteUnderPlainLineComment", func(t *testing.T) {
+			oldSrc := []byte(`// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`)
+			newSrc := []byte(`// Timeout settings
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+
+fn get_read_timeout() -> u64 {
+    READ_TIMEOUT
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn get_read_timeout() -> u64", "fn get_read_timeout() -> u64")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Rust root const delete under //, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("RootPlainBlockComment", func(t *testing.T) {
+			oldSrc := []byte(`/* Timeout settings */
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			newSrc := []byte(`/* Timeout settings */
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Rust root const insert under /* */, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("FnBodyInsertUnderPlainComment", func(t *testing.T) {
+			oldSrc := []byte(`fn demo() -> u64 {
+    // Timeout settings
+    const READ_TIMEOUT: u64 = 5;
+    const WRITE_TIMEOUT: u64 = 10;
+    READ_TIMEOUT
+}
+`)
+			newSrc := []byte(`fn demo() -> u64 {
+    // Timeout settings
+    const DIAL_TIMEOUT: u64 = 2;
+    const READ_TIMEOUT: u64 = 5;
+    const WRITE_TIMEOUT: u64 = 10;
+    READ_TIMEOUT
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "fn demo() -> u64", "function_item")
+			if err != nil || !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected function_item: %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn demo() -> u64", "fn demo() -> u64")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping inside fn body under //, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("ImplBlockInsertUnderPlainComment", func(t *testing.T) {
+			oldSrc := []byte(`struct Config;
+
+impl Config {
+    // Timeout settings
+    const READ_TIMEOUT: u64 = 5;
+    const WRITE_TIMEOUT: u64 = 10;
+
+    fn read_timeout(&self) -> u64 {
+        Self::READ_TIMEOUT
+    }
+}
+`)
+			newSrc := []byte(`struct Config;
+
+impl Config {
+    // Timeout settings
+    const DIAL_TIMEOUT: u64 = 2;
+    const READ_TIMEOUT: u64 = 5;
+    const WRITE_TIMEOUT: u64 = 10;
+
+    fn read_timeout(&self) -> u64 {
+        Self::READ_TIMEOUT
+    }
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			implNode, err := testutil.FindNodeByText(oldAST, oldSrc, "impl Config", "impl_item")
+			if err != nil || !r.IsDeclaration(implNode.Type) {
+				t.Fatalf("expected impl_item: %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "impl Config", "impl Config")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn read_timeout(&self) -> u64", "fn read_timeout(&self) -> u64")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping inside impl block under //, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("AttributedConstWithPlainComment", func(t *testing.T) {
+			oldSrc := []byte(`// Timeout settings
+#[allow(dead_code)]
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			newSrc := []byte(`// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+#[allow(dead_code)]
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "#[allow(dead_code)]", "#[allow(dead_code)]", "attribute_item")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for plain // before attributed const, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("PlainCommentJumpingSurvivingConstStillHighlights", func(t *testing.T) {
+			oldSrc := []byte(`// Timeout settings
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			newSrc := []byte(`const READ_TIMEOUT: u64 = 5;
+// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 10;", "const WRITE_TIMEOUT: u64 = 10;")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when plain // jumps READ_TIMEOUT, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_RustStaticItemPlainCommentContinuity", func(t *testing.T) {
+		r := rules.Get("rust")
+		if r == nil {
+			t.Fatal("missing rust rules")
+		}
+
+		t.Run("RootInsertUnderPlainComment", func(t *testing.T) {
+			oldSrc := []byte(`// Runtime defaults
+static MAX_RETRIES: usize = 3;
+static BASE_DELAY: u64 = 100;
+
+fn get_max_retries() -> usize {
+    MAX_RETRIES
+}
+`)
+			newSrc := []byte(`// Runtime defaults
+static DEFAULT_PORT: u16 = 8080;
+static MAX_RETRIES: usize = 3;
+static BASE_DELAY: u64 = 100;
+
+fn get_max_retries() -> usize {
+    MAX_RETRIES
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			staticNode, err := testutil.FindNodeByText(oldAST, oldSrc, "static MAX_RETRIES: usize = 3;", "static_item")
+			if err != nil || !r.IsDeclaration(staticNode.Type) || r.IsLocalVarDeclaration(staticNode.Type) {
+				t.Fatalf("expected static_item declaration (non-local): %v", err)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn get_max_retries() -> usize", "fn get_max_retries() -> usize")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "static MAX_RETRIES: usize = 3;", "static MAX_RETRIES: usize = 3;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "static BASE_DELAY: u64 = 100;", "static BASE_DELAY: u64 = 100;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "static DEFAULT_PORT: u16 = 8080;", "static_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Rust root static insert under //, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("RootDeleteUnderPlainComment", func(t *testing.T) {
+			oldSrc := []byte(`// Runtime defaults
+static DEFAULT_PORT: u16 = 8080;
+static MAX_RETRIES: usize = 3;
+static BASE_DELAY: u64 = 100;
+
+fn get_max_retries() -> usize {
+    MAX_RETRIES
+}
+`)
+			newSrc := []byte(`// Runtime defaults
+static MAX_RETRIES: usize = 3;
+static BASE_DELAY: u64 = 100;
+
+fn get_max_retries() -> usize {
+    MAX_RETRIES
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "static MAX_RETRIES: usize = 3;", "static MAX_RETRIES: usize = 3;")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "static BASE_DELAY: u64 = 100;", "static BASE_DELAY: u64 = 100;")
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "static DEFAULT_PORT: u16 = 8080;", "static_item")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Rust root static delete under //, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_RustConstAndStaticOuterDocCommentsHighlight", func(t *testing.T) {
+		t.Run("ConstTripleSlashDoc", func(t *testing.T) {
+			oldSrc := []byte(`/// Timeout settings
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			newSrc := []byte(`/// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "doc" || oldComments[0].AnchorNode == nil || oldComments[0].AnchorNode.Type != "const_item" {
+				t.Fatalf("expected /// comment on const_item to have RelativePath='doc', got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when const inserted beneath /// doc comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("ConstBlockDoc", func(t *testing.T) {
+			oldSrc := []byte(`/** Timeout settings */
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			newSrc := []byte(`/** Timeout settings */
+const DIAL_TIMEOUT: u64 = 2;
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "doc" || oldComments[0].AnchorNode == nil || oldComments[0].AnchorNode.Type != "const_item" {
+				t.Fatalf("expected /** */ comment on const_item to have RelativePath='doc', got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when const inserted beneath /** */ doc comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("StaticTripleSlashDoc", func(t *testing.T) {
+			oldSrc := []byte(`/// Runtime defaults
+static MAX_RETRIES: usize = 3;
+static BASE_DELAY: u64 = 100;
+`)
+			newSrc := []byte(`/// Runtime defaults
+static DEFAULT_PORT: u16 = 8080;
+static MAX_RETRIES: usize = 3;
+static BASE_DELAY: u64 = 100;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "doc" || oldComments[0].AnchorNode == nil || oldComments[0].AnchorNode.Type != "static_item" {
+				t.Fatalf("expected /// comment on static_item to have RelativePath='doc', got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "static MAX_RETRIES: usize = 3;", "static MAX_RETRIES: usize = 3;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "static DEFAULT_PORT: u16 = 8080;", "static_item")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when static inserted beneath /// doc comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("AttributedConstTripleSlashDoc", func(t *testing.T) {
+			oldSrc := []byte(`/// Timeout settings
+#[allow(dead_code)]
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			newSrc := []byte(`/// Timeout settings
+const DIAL_TIMEOUT: u64 = 2;
+#[allow(dead_code)]
+const READ_TIMEOUT: u64 = 5;
+const WRITE_TIMEOUT: u64 = 10;
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].EnclosingDecl == nil || oldComments[0].EnclosingDecl.Type != "const_item" ||
+				oldComments[0].RelativePath != "doc" || oldComments[0].AnchorNode == nil || oldComments[0].AnchorNode.Type != "const_item" {
+				t.Fatalf("expected /// before #[allow(dead_code)] const to bind to const_item, got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 5;", "const READ_TIMEOUT: u64 = 5;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DIAL_TIMEOUT: u64 = 2;", "const_item")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when const inserted beneath /// on attributed const, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_RustInnerDocCommentAdjacentContinuity", func(t *testing.T) {
+		oldSrc := []byte(`//! Crate configuration
+const MAX_RETRIES: usize = 3;
+`)
+		newSrc := []byte(`//! Crate configuration
+const DEFAULT_PORT: u16 = 8080;
+const MAX_RETRIES: usize = 3;
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+
+		oldComments := ExtractComments(oldAST)
+		if len(oldComments) != 1 || oldComments[0].RelativePath == "doc" || oldComments[0].AnchorNode != nil {
+			t.Fatalf("expected adjacent //! inner doc comment not to bind onto following const_item, got %+v", oldComments)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const MAX_RETRIES: usize = 3;", "const MAX_RETRIES: usize = 3;")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "const DEFAULT_PORT: u16 = 8080;", "const_item")
+
+		diffRes := DiffComments(oldComments, ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping for adjacent //! inner doc comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_JavaFieldAndConstantPlainCommentContinuity", func(t *testing.T) {
+		t.Run("ClassFieldPlainLineComment", func(t *testing.T) {
+			oldSrc := []byte(`class Config {
+    // Timeout settings
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+			newSrc := []byte(`class Config {
+    // Timeout settings
+    static final int DIAL_TIMEOUT = 2;
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "Old.java", "New.java", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "body" {
+				t.Fatalf("expected plain // comment on field_declaration to have RelativePath='body', got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "static final int READ_TIMEOUT = 5;", "static final int READ_TIMEOUT = 5;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "static final int DIAL_TIMEOUT = 2;", "field_declaration")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for plain // comment on field_declaration, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("ClassFieldPlainBlockComment", func(t *testing.T) {
+			oldSrc := []byte(`class Config {
+    /* Timeout settings */
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+			newSrc := []byte(`class Config {
+    /* Timeout settings */
+    static final int DIAL_TIMEOUT = 2;
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "Old.java", "New.java", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "body" {
+				t.Fatalf("expected plain /* */ comment on field_declaration to have RelativePath='body', got %+v", oldComments)
+			}
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for plain /* */ comment on field_declaration, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("InterfaceConstantPlainLineComment", func(t *testing.T) {
+			oldSrc := []byte(`interface Limits {
+    // Size limits
+    int READ_LIMIT = 5;
+    int WRITE_LIMIT = 10;
+}
+`)
+			newSrc := []byte(`interface Limits {
+    // Size limits
+    int DIAL_LIMIT = 2;
+    int READ_LIMIT = 5;
+    int WRITE_LIMIT = 10;
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "Old.java", "New.java", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "body" {
+				t.Fatalf("expected plain // comment on constant_declaration to have RelativePath='body', got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "int READ_LIMIT = 5;", "int READ_LIMIT = 5;")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "int DIAL_LIMIT = 2;", "constant_declaration")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for plain // comment on constant_declaration, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("EnumConstantPlainLineComment", func(t *testing.T) {
+			oldSrc := []byte(`enum Timeout {
+    // Default values
+    READ_TIMEOUT,
+    WRITE_TIMEOUT;
+}
+`)
+			newSrc := []byte(`enum Timeout {
+    // Default values
+    DIAL_TIMEOUT,
+    READ_TIMEOUT,
+    WRITE_TIMEOUT;
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "Old.java", "New.java", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "body" {
+				t.Fatalf("expected plain // comment on enum_constant to have RelativePath='body', got %+v", oldComments)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "READ_TIMEOUT", "READ_TIMEOUT")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "DIAL_TIMEOUT", "enum_constant")
+
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for plain // comment on enum_constant, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("ClassFieldJavadocStillHighlights", func(t *testing.T) {
+			oldSrc := []byte(`class Config {
+    /** Timeout settings */
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+			newSrc := []byte(`class Config {
+    /** Timeout settings */
+    static final int DIAL_TIMEOUT = 2;
+    static final int READ_TIMEOUT = 5;
+    static final int WRITE_TIMEOUT = 10;
+}
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "Old.java", "New.java", oldSrc, newSrc)
+
+			oldComments := ExtractComments(oldAST)
+			newComments := ExtractComments(newAST)
+			if len(oldComments) != 1 || oldComments[0].RelativePath != "doc" {
+				t.Fatalf("expected /** */ Javadoc on field_declaration to have RelativePath='doc', got %+v", oldComments)
+			}
+			diffRes := DiffComments(oldComments, newComments, mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("expected Delete+Insert when field inserted beneath Javadoc, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
 	})
 }

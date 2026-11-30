@@ -230,6 +230,14 @@ var javaRules = &Rules{
 		"line_comment",
 		"block_comment",
 	},
+	// field_declaration, constant_declaration, and enum_constant are item-level Declarations, so keep
+	// plain `//` and `/* */` section headers in enclosing scope unless a `/** ... */` Javadoc is present.
+	DocCommentRoles: map[string]DocCommentRole{
+		"field_declaration":    DocCommentExplicitDecl,
+		"constant_declaration": DocCommentExplicitDecl,
+		"enum_constant":        DocCommentExplicitDecl,
+	},
+	DocCommentPrefixes: []string{"/**"},
 	Calls: []string{
 		"method_invocation",
 		"explicit_constructor_invocation",

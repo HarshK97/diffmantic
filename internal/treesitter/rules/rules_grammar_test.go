@@ -65,6 +65,14 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 		checkField("Unordered", r.Unordered)
 		checkField("Comments", r.Comments)
 		checkField("Strings", r.Strings)
+		for sym, role := range r.DocCommentRoles {
+			if !grammarSymbols[sym] {
+				t.Errorf("[%s] DocCommentRoles item %q does NOT exist in native grammar", l.name, sym)
+			}
+			if role == rules.DocCommentNone {
+				t.Errorf("[%s] DocCommentRoles item %q has DocCommentNone role", l.name, sym)
+			}
+		}
 		checkField("Calls", r.Calls)
 		checkField("LocalVarDeclarations", r.LocalVarDeclarations)
 		checkField("Assignments", r.Assignments)
