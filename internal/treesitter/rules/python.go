@@ -6,6 +6,9 @@ var pythonRules = &Rules{
 		"string",
 		"concatenated_string",
 	},
+	Strings: []string{
+		"string",
+	},
 	Ignored: []string{
 		"_newline",
 		"_indent",

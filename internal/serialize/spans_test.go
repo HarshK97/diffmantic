@@ -1152,14 +1152,14 @@ func process(target string) {
 		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), `package main
 
 func process(target string) {
-	<upd>oldHelper</upd>(<upd>"first"</upd>, target)
+	<upd>oldHelper</upd>("<upd>first</upd>", target)
 }
 `)
 
 		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `package main
 
 func process(target string) {
-	<upd>newHelper</upd>(<upd>"second"</upd>, target)
+	<upd>newHelper</upd>("<upd>second</upd>", target)
 }
 `)
 	})
@@ -2738,5 +2738,282 @@ func bar() {
     }
 }
 `)
+	})
+}
+
+func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
+	t.Run("Line0StartByteAnchoring", func(t *testing.T) {
+		oldSrc := "package main\nvar msg = \"hello wrld\"\n"
+		newSrc := "package main\nvar msg = \"hello world\"\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "package main\nvar msg = \"hello <upd>wrld</upd>\"\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\nvar msg = \"hello <upd>world</upd>\"\n")
+	})
+
+	t.Run("QuoteStyleChange", func(t *testing.T) {
+		oldSrc := "s = \"foo\"\n"
+		newSrc := "s = 'foo'\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "app.py")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "app.py")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "s = <upd>\"</upd>foo<upd>\"</upd>\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "s = <upd>'</upd>foo<upd>'</upd>\n")
+	})
+
+	t.Run("WhitespaceOnlyInGoRawString", func(t *testing.T) {
+		oldSrc := "package main\nvar q = `\tSELECT`\n"
+		newSrc := "package main\nvar q = `    SELECT`\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+
+		if len(env.LeftHighlights) == 0 || len(env.RightHighlights) == 0 {
+			t.Fatalf("expected non-empty whitespace highlight spans, got left=%v right=%v", env.LeftHighlights, env.RightHighlights)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "package main\nvar q = `<upd>\t</upd>SELECT`\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\nvar q = `<upd>    </upd>SELECT`\n")
+	})
+
+	t.Run("MaxTokensPerLineFallback", func(t *testing.T) {
+		// >120 tokens trips WordDiffScratch circuit breaker and must fall back to monolithic "update".
+		words := slices.Repeat([]string{"tok"}, 80)
+		longBody := strings.Join(words, " ")
+		oldSrc := "package main\nvar s = \"" + longBody + " old\"\n"
+		newSrc := "package main\nvar s = \"" + longBody + " new\"\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+
+		if len(env.LeftHighlights) != 1 || env.LeftHighlights[0].Action != "update" {
+			t.Fatalf("expected single monolithic update span on left, got %+v", env.LeftHighlights)
+		}
+		if len(env.RightHighlights) != 1 || env.RightHighlights[0].Action != "update" {
+			t.Fatalf("expected single monolithic update span on right, got %+v", env.RightHighlights)
+		}
+	})
+
+	t.Run("TemplateStringAndInterpolatedExclusion", func(t *testing.T) {
+		// template_string in JS is excluded from Rules.Strings -> monolithic update.
+		oldSrc := "const msg = `hello world`\n"
+		newSrc := "const msg = `hello earth`\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "app.js")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "app.js")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "const msg = <upd>`hello world`</upd>\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "const msg = <upd>`hello earth`</upd>\n")
+
+		// Python f-strings have interpolation children, so we keep them as a single update.
+		pyOld := "msg = f\"hello {name}\"\n"
+		pyNew := "msg = f\"hello {user}\"\n"
+		pyOldAST, err := treesitter.Parse([]byte(pyOld), "app.py")
+		if err != nil {
+			t.Fatalf("parse py old: %v", err)
+		}
+		pyNewAST, err := treesitter.Parse([]byte(pyNew), "app.py")
+		if err != nil {
+			t.Fatalf("parse py new: %v", err)
+		}
+		var pySrcStr, pyDstStr *treesitter.ASTNode
+		for _, n := range pyOldAST.Descendants() {
+			if n.Type == "string" {
+				pySrcStr = n
+				break
+			}
+		}
+		for _, n := range pyNewAST.Descendants() {
+			if n.Type == "string" {
+				pyDstStr = n
+				break
+			}
+		}
+		if pySrcStr == nil || pyDstStr == nil || len(pySrcStr.Children) == 0 || len(pyDstStr.Children) == 0 {
+			t.Fatalf("expected Python f-string nodes with interpolation children")
+		}
+		if isEligibleStringUpdate(&Action{Action: "update", ASTNode: pySrcStr, DestASTNode: pyDstStr}) {
+			t.Fatalf("expected Python f-string with children to be excluded by bilateral guard")
+		}
+	})
+
+	t.Run("MoveUpdateComposition", func(t *testing.T) {
+		oldSrc := "package main\n\nfunc run() {\n\tif cond {\n\t\tstep1()\n\t\tprintln(\"hello wrld\")\n\t\tstep2()\n\t}\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n}\n"
+		newSrc := "package main\n\nfunc run() {\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n\tif cond {\n\t\tstep1()\n\t\tprintln(\"hello world\")\n\t\tstep2()\n\t}\n}\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+
+		hasMoveUpdate := slices.ContainsFunc(env.LeftHighlights, func(s HighlightSpan) bool {
+			return s.Action == "move_update"
+		})
+		if !hasMoveUpdate {
+			t.Fatalf("expected move_update span in moved+updated string, got %+v", env.LeftHighlights)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "package main\n\nfunc run() {\n\t<mov>if cond {</mov>\n<mov>\t\tstep1()</mov>\n<mov>\t\tprintln(\"hello </mov><mUpd>wrld</mUpd><mov>\")</mov>\n<mov>\t\tstep2()</mov>\n<mov>\t}</mov>\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n}\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\n\nfunc run() {\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n\t<mov>if cond {</mov>\n<mov>\t\tstep1()</mov>\n<mov>\t\tprintln(\"hello </mov><mUpd>world</mUpd><mov>\")</mov>\n<mov>\t\tstep2()</mov>\n<mov>\t}</mov>\n}\n")
+	})
+
+	t.Run("MultilineStringWithoutIncludeAlignment", func(t *testing.T) {
+		oldSrc := "package main\n\nvar doc = `line one\nline two\nline three`\n"
+		newSrc := "package main\n\nvar doc = `line one\nline TWO\nline three`\n"
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		oldAST, err := treesitter.Parse(srcBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, "main.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  false,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+		}
+		if env.LineAlignment != nil {
+			t.Fatalf("expected env.LineAlignment to remain nil when IncludeAlignment is false")
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "package main\n\nvar doc = `line one\nline <upd>two</upd>\nline three`\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\n\nvar doc = `line one\nline <upd>TWO</upd>\nline three`\n")
 	})
 }

@@ -45,6 +45,8 @@ type WordDiffScratch struct {
 	seq        *SeqScratch
 	allMatches [][2]int
 	Ops        []WordOp
+	tripped    bool
+	hasMatches bool
 }
 
 var wordDiffScratchPool = sync.Pool{
@@ -74,7 +76,19 @@ func ReleaseWordDiffScratch(s *WordDiffScratch) {
 	s.seq.Reset()
 	s.allMatches = s.allMatches[:0]
 	s.Ops = s.Ops[:0]
+	s.tripped = false
+	s.hasMatches = false
 	wordDiffScratchPool.Put(s)
+}
+
+// CircuitBreakerTripped reports whether the most recent Diff call exceeded MaxTokensPerLine.
+func (s *WordDiffScratch) CircuitBreakerTripped() bool {
+	return s != nil && s.tripped
+}
+
+// HasMatchedTokens reports whether the most recent Diff call found at least one matching token.
+func (s *WordDiffScratch) HasMatchedTokens() bool {
+	return s != nil && s.hasMatches
 }
 
 func isWordRune(r rune) bool {
@@ -160,6 +174,8 @@ func (s *WordDiffScratch) Diff(src, dst string) []WordOp {
 	dst = strings.TrimRight(dst, "\r\n")
 
 	s.Ops = s.Ops[:0]
+	s.tripped = false
+	s.hasMatches = false
 
 	tokensSrc, okSrc := tokenize(src, s.tokensSrc)
 	s.tokensSrc = tokensSrc
@@ -169,6 +185,7 @@ func (s *WordDiffScratch) Diff(src, dst string) []WordOp {
 
 	// Circuit breaker: If either line exceeds MaxTokensPerLine, fall back to whole-line diff.
 	if !okSrc || !okDst {
+		s.tripped = true
 		if len(src) > 0 {
 			s.Ops = append(s.Ops, WordOp{
 				Action:   "delete",
@@ -190,6 +207,7 @@ func (s *WordDiffScratch) Diff(src, dst string) []WordOp {
 	M := len(tokensDst)
 
 	if N == 0 && M == 0 {
+		s.hasMatches = true
 		return s.Ops
 	}
 	if N == 0 {
@@ -215,10 +233,12 @@ func (s *WordDiffScratch) Diff(src, dst string) []WordOp {
 
 	// Fast paths when one or both middle ranges are empty
 	if prefix > endSrc && prefix > endDst {
+		s.hasMatches = true
 		return s.Ops
 	}
 
 	if prefix > endSrc && prefix <= endDst {
+		s.hasMatches = true
 		// Source has no unmatched tokens; dest inserted tokens between prefix and suffix
 		s.Ops = append(s.Ops, WordOp{
 			Action:   "insert",
@@ -229,6 +249,7 @@ func (s *WordDiffScratch) Diff(src, dst string) []WordOp {
 	}
 
 	if prefix <= endSrc && prefix > endDst {
+		s.hasMatches = true
 		// Dest has no unmatched tokens; source deleted tokens between prefix and suffix
 		s.Ops = append(s.Ops, WordOp{
 			Action:   "delete",
@@ -254,6 +275,7 @@ func (s *WordDiffScratch) Diff(src, dst string) []WordOp {
 	// Treat the line as a complete rewrite (delete + insert in red/green) instead of
 	// painting it as a misleading update.
 	K := len(s.allMatches)
+	s.hasMatches = K > 0
 	if K == 0 {
 		if N > 0 {
 			s.Ops = append(s.Ops, WordOp{

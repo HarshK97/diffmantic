@@ -5,6 +5,9 @@ var javascriptRules = &Rules{
 		"string",
 		"template_string",
 	},
+	Strings: []string{
+		"string",
+	},
 	Ignored: []string{
 		"\n",
 		"_automatic_semicolon",

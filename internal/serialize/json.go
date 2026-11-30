@@ -315,8 +315,10 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 		Version: SchemaVersion,
 	}
 
+	var alignment []LineAlignmentPair
 	if opts.IncludeAlignment {
-		env.LineAlignment = AlignLines(srcBytes, dstBytes, ms, es, opts.CommentLineMappings)
+		alignment = AlignLines(srcBytes, dstBytes, ms, es, opts.CommentLineMappings)
+		env.LineAlignment = alignment
 	}
 
 	var actionsList []Action
@@ -668,9 +670,10 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 	hasMoves := slices.ContainsFunc(actionsList, func(a Action) bool {
 		return a.Action == "move" || a.Action == "move_update"
 	})
+	var offsetsSrc, offsetsDst []int
 	if hasMoves {
-		offsetsSrc := BuildLineIndex(srcBytes)
-		offsetsDst := BuildLineIndex(dstBytes)
+		offsetsSrc = BuildLineIndex(srcBytes)
+		offsetsDst = BuildLineIndex(dstBytes)
 		for i := range actionsList {
 			a := &actionsList[i]
 			if a.Action == "move" || a.Action == "move_update" {
@@ -686,8 +689,24 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 	}
 
 	if opts.IncludeHighlights {
-		env.LeftHighlights = BuildHighlightSpans(srcBytes, actionsList, "left", leftDelims...)
-		env.RightHighlights = BuildHighlightSpans(dstBytes, actionsList, "right", rightDelims...)
+		if alignment == nil && hasMultilineStringUpdate(actionsList) {
+			alignment = AlignLines(srcBytes, dstBytes, ms, es, opts.CommentLineMappings)
+		}
+		if offsetsSrc == nil && len(srcBytes) > 0 {
+			offsetsSrc = BuildLineIndex(srcBytes)
+		}
+		if offsetsDst == nil && len(dstBytes) > 0 {
+			offsetsDst = BuildLineIndex(dstBytes)
+		}
+		ctx := highlightBuildContext{
+			srcBytes:     srcBytes,
+			dstBytes:     dstBytes,
+			srcLineIndex: offsetsSrc,
+			dstLineIndex: offsetsDst,
+			alignment:    alignment,
+		}
+		env.LeftHighlights = buildHighlightSpansWithContext(srcBytes, actionsList, "left", ctx, leftDelims...)
+		env.RightHighlights = buildHighlightSpansWithContext(dstBytes, actionsList, "right", ctx, rightDelims...)
 	}
 
 	return &env, nil

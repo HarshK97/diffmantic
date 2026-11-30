@@ -5,6 +5,10 @@ var golangRules = &Rules{
 		"interpreted_string_literal",
 		"raw_string_literal",
 	},
+	Strings: []string{
+		"interpreted_string_literal",
+		"raw_string_literal",
+	},
 	Ignored: []string{
 		"\n",
 		"(",
