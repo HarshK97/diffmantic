@@ -2378,3 +2378,136 @@ func run() {
 		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), "const usage =\n    \\\\Usage: app [options]\n    \\\\  --help      <upd>Display</upd> help\n    \\\\  --version   Print version\n;\n")
 	})
 }
+
+func TestPipeline_RootImportCommentContinuity_Go(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_RootImportCommentContinuity_Go_TrailingInlineDoesNotSteal.
+	oldSrc := `package main
+
+import (
+	"fmt" // Helpers
+)
+
+func main() {
+	_ = fmt.Println
+}
+`
+	newSrc := `package main
+
+import (
+	"os" // Helpers
+	"fmt"
+)
+
+func main() {
+	_ = fmt.Println
+}
+`
+
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+import (
+	"fmt" <del>// Helpers</del>
+)
+
+func main() {
+	_ = fmt.Println
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+import (
+	<ins>"os" // Helpers</ins>
+	"fmt"
+)
+
+func main() {
+	_ = fmt.Println
+}
+`)
+}
+
+func TestPipeline_RootStatementCommentContinuity_Python(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_RootStatementCommentContinuity_Python.
+	t.Run("InsertUnderComment", func(t *testing.T) {
+		oldSrc := `# Configuration
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`
+		newSrc := `# Configuration
+DEFAULT_PORT = 8080
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`
+
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.py", "new.py", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `# Configuration
+<ins>DEFAULT_PORT = 8080</ins>
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`)
+	})
+
+	t.Run("DeleteUnderComment", func(t *testing.T) {
+		oldSrc := `# Configuration
+DEFAULT_PORT = 8080
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`
+		newSrc := `# Configuration
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`
+
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.py", "new.py", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `# Configuration
+<del>DEFAULT_PORT = 8080</del>
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), newSrc)
+	})
+}

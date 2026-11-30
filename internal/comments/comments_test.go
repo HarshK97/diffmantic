@@ -2986,4 +2986,264 @@ end
 			t.Errorf("expected 0 actions and 1 line mapping in Python block, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
 		}
 	})
+
+	parseAndMatch := func(t *testing.T, oldName, newName string, oldSrc, newSrc []byte) (*treesitter.ASTNode, *treesitter.ASTNode, *engine.MatchResult) {
+		t.Helper()
+		oldAST, err := treesitter.Parse(oldSrc, oldName)
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse(newSrc, newName)
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+		}
+		part := engine.NewLinePartition(oldSrc, newSrc)
+		mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		return oldAST, newAST, mr
+	}
+
+	t.Run("FullEngine_RootImportCommentContinuity_Zig", func(t *testing.T) {
+		r := rules.Get("zig")
+		if r == nil {
+			t.Fatal("missing zig rules")
+		}
+
+		oldSrc := []byte(`// Helpers
+const std = @import("std");
+
+pub fn main() void {
+    std.debug.print("hi\n", .{});
+}
+`)
+		newSrc := []byte(`// Helpers
+const builtin = @import("builtin");
+const std = @import("std");
+
+pub fn main() void {
+    std.debug.print("hi\n", .{});
+}
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.zig", "new.zig", oldSrc, newSrc)
+
+		fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "pub fn main() void", "function_declaration")
+		if err != nil {
+			t.Fatalf("find function_declaration: %v", err)
+		}
+		if !r.IsDeclaration(fnNode.Type) {
+			t.Fatalf("expected declaration, got %q", fnNode.Type)
+		}
+		stdNode, err := testutil.FindNodeByText(oldAST, oldSrc, `const std = @import("std");`, "variable_declaration")
+		if err != nil {
+			t.Fatalf("find variable_declaration: %v", err)
+		}
+		if !r.IsLocalVarDeclaration(stdNode.Type) {
+			t.Fatalf("expected local var declaration, got %q", stdNode.Type)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "pub fn main() void", "pub fn main() void")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `std.debug.print("hi\n", .{});`, `std.debug.print("hi\n", .{});`)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `const std = @import("std");`, `const std = @import("std");`)
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), `const builtin = @import("builtin");`, "variable_declaration")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping for Zig root import comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_RootImportCommentContinuity_Lua", func(t *testing.T) {
+		r := rules.Get("lua")
+		if r == nil {
+			t.Fatal("missing lua rules")
+		}
+
+		oldSrc := []byte(`-- Helpers
+local io = require("io")
+
+local function main()
+  io.write("hi\n")
+end
+`)
+		newSrc := []byte(`-- Helpers
+local os = require("os")
+local io = require("io")
+
+local function main()
+  io.write("hi\n")
+end
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", oldSrc, newSrc)
+
+		fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "local function main()", "function_declaration")
+		if err != nil {
+			t.Fatalf("find function_declaration: %v", err)
+		}
+		if !r.IsDeclaration(fnNode.Type) {
+			t.Fatalf("expected declaration, got %q", fnNode.Type)
+		}
+		ioNode, err := testutil.FindNodeByText(oldAST, oldSrc, `local io = require("io")`, "variable_declaration")
+		if err != nil {
+			t.Fatalf("find variable_declaration: %v", err)
+		}
+		if !r.IsLocalVarDeclaration(ioNode.Type) {
+			t.Fatalf("expected local var declaration, got %q", ioNode.Type)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "local function main()", "local function main()")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `io.write("hi\n")`, `io.write("hi\n")`)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `local io = require("io")`, `local io = require("io")`)
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), `local os = require("os")`, "variable_declaration")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping for Lua root import comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_RootImportCommentContinuity_Go_TrailingInlineDoesNotSteal", func(t *testing.T) {
+		r := rules.Get("go")
+		if r == nil {
+			t.Fatal("missing go rules")
+		}
+
+		oldSrc := []byte(`package main
+
+import (
+	"fmt" // Helpers
+)
+
+func main() {
+	_ = fmt.Println
+}
+`)
+		newSrc := []byte(`package main
+
+import (
+	"os" // Helpers
+	"fmt"
+)
+
+func main() {
+	_ = fmt.Println
+}
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+
+		fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "func main()", "function_declaration")
+		if err != nil {
+			t.Fatalf("find function_declaration: %v", err)
+		}
+		if !r.IsDeclaration(fnNode.Type) {
+			t.Fatalf("expected declaration, got %q", fnNode.Type)
+		}
+		fmtNode, err := testutil.FindNodeByText(oldAST, oldSrc, `"fmt"`, "import_spec")
+		if err != nil {
+			t.Fatalf("find import_spec: %v", err)
+		}
+		if !r.IsImport(fmtNode.Type) {
+			t.Fatalf("expected import node, got %q", fmtNode.Type)
+		}
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "func main()", "func main()")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "_ = fmt.Println", "_ = fmt.Println")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `"fmt"`, `"fmt"`, "import_spec")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), `"os"`, "import_spec")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert when Go trailing inline comment moves onto preceding insert, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_RootStatementCommentContinuity_Python", func(t *testing.T) {
+		r := rules.Get("python")
+		if r == nil {
+			t.Fatal("missing python rules")
+		}
+
+		t.Run("InsertUnderComment", func(t *testing.T) {
+			oldSrc := []byte(`# Configuration
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`)
+			newSrc := []byte(`# Configuration
+DEFAULT_PORT = 8080
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "def run():", "function_definition")
+			if err != nil {
+				t.Fatalf("find function_definition: %v", err)
+			}
+			if !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected declaration, got %q", fnNode.Type)
+			}
+			stmtNode, err := testutil.FindNodeByText(oldAST, oldSrc, "MAX_RETRIES = 3", "expression_statement")
+			if err != nil {
+				t.Fatalf("find expression_statement: %v", err)
+			}
+			if !r.IsStatement(stmtNode.Type) {
+				t.Fatalf("expected statement, got %q", stmtNode.Type)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "def run():", "def run():")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "return MAX_RETRIES", "return MAX_RETRIES")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "MAX_RETRIES = 3", "MAX_RETRIES = 3", "expression_statement")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "DEFAULT_PORT = 8080")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Python root insert, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("DeleteUnderComment", func(t *testing.T) {
+			oldSrc := []byte(`# Configuration
+DEFAULT_PORT = 8080
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`)
+			newSrc := []byte(`# Configuration
+MAX_RETRIES = 3
+
+def run():
+    return MAX_RETRIES
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+
+			fnNode, err := testutil.FindNodeByText(oldAST, oldSrc, "def run():", "function_definition")
+			if err != nil {
+				t.Fatalf("find function_definition: %v", err)
+			}
+			if !r.IsDeclaration(fnNode.Type) {
+				t.Fatalf("expected declaration, got %q", fnNode.Type)
+			}
+			stmtNode, err := testutil.FindNodeByText(oldAST, oldSrc, "MAX_RETRIES = 3", "expression_statement")
+			if err != nil {
+				t.Fatalf("find expression_statement: %v", err)
+			}
+			if !r.IsStatement(stmtNode.Type) {
+				t.Fatalf("expected statement, got %q", stmtNode.Type)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "def run():", "def run():")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "return MAX_RETRIES", "return MAX_RETRIES")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "MAX_RETRIES = 3", "MAX_RETRIES = 3", "expression_statement")
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "DEFAULT_PORT = 8080")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping for Python root delete, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
 }

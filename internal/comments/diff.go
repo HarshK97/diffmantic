@@ -59,6 +59,10 @@ func hasAdjacentSiblingContinuity(sc, dc *CommentBlock, dstOfSrc, srcOfDst *tree
 		mappings.Src()[sc.AnchorNode.Parent] != dc.AnchorNode.Parent {
 		return false
 	}
+	// Trailing inline comments belong to their own line, not the next sibling.
+	if sc.EndByte > sc.AnchorNode.StartByte || dc.EndByte > dc.AnchorNode.StartByte {
+		return false
+	}
 	if dstOfSrc != nil && srcOfDst == nil {
 		return isNextSurvivingSibling(dc.AnchorNode, dstOfSrc, mappings.Dst())
 	}
@@ -87,16 +91,16 @@ func isAnchorCompatible(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
 			return false
 		}
 		if sc.Text == dc.Text {
-			// Keep top-level import comments matched when an adjacent import is added or removed.
-			if sc.EnclosingDecl == nil && dc.EnclosingDecl == nil &&
-				isImportNode(sc.AnchorNode, sc.Language) && isImportNode(dc.AnchorNode, dc.Language) {
-				if dstOfSrc != nil || srcOfDst != nil {
-					return hasAdjacentSiblingContinuity(sc, dc, dstOfSrc, srcOfDst, mappings)
-				}
+			isRoot := sc.EnclosingDecl == nil && dc.EnclosingDecl == nil
+			// Keep leading section comments anchored when an import is swapped, but let trailing inline comments move with their import.
+			if sc.EndByte <= sc.AnchorNode.StartByte && dc.EndByte <= dc.AnchorNode.StartByte &&
+				isRoot && isImportNode(sc.AnchorNode, sc.Language) && isImportNode(dc.AnchorNode, dc.Language) &&
+				dstOfSrc == nil && srcOfDst == nil {
 				return !crossesMappedSibling(sc, dc, mappings)
 			}
-			// Keep body comments matched when an adjacent sibling is added or removed beneath them.
-			if sc.RelativePath == "body" && dc.RelativePath == "body" {
+			// Keep body and root-level comments matched when a sibling right below them is added or removed.
+			if (sc.RelativePath == "body" && dc.RelativePath == "body") ||
+				(isRoot && sc.RelativePath == "" && dc.RelativePath == "") {
 				return hasAdjacentSiblingContinuity(sc, dc, dstOfSrc, srcOfDst, mappings)
 			}
 		}
