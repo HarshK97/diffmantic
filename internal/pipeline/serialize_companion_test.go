@@ -2511,3 +2511,255 @@ def run():
 		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), newSrc)
 	})
 }
+
+func TestPipeline_GroupedConstCommentContinuity_Go(t *testing.T) {
+	// Companion for TestDiffCommentsBlankLineAndSiblingContinuity/FullEngine_GroupedConstCommentContinuity_Go.
+	t.Run("InsertUnderComment", func(t *testing.T) {
+		oldSrc := `package main
+
+const (
+	// Default settings
+	Timeout  = 30
+	MaxConns = 10
+)
+`
+		newSrc := `package main
+
+const (
+	// Default settings
+	Retries  = 3
+	Timeout  = 30
+	MaxConns = 10
+)
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+const (
+	// Default settings
+	<ins>Retries  = 3</ins>
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+	})
+
+	t.Run("DeleteUnderComment", func(t *testing.T) {
+		oldSrc := `package main
+
+const (
+	// Default settings
+	Retries  = 3
+	Timeout  = 30
+	MaxConns = 10
+)
+`
+		newSrc := `package main
+
+const (
+	// Default settings
+	Timeout  = 30
+	MaxConns = 10
+)
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+const (
+	// Default settings
+	<del>Retries  = 3</del>
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), newSrc)
+	})
+
+	t.Run("BlankLineToggle", func(t *testing.T) {
+		oldSrc := `package main
+
+const (
+	// Default settings
+
+	Timeout = 30
+)
+`
+		newSrc := `package main
+
+const (
+	// Default settings
+	Timeout = 30
+)
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), newSrc)
+	})
+
+	t.Run("MovedAcrossSurvivingSpecStillHighlights", func(t *testing.T) {
+		oldSrc := `package main
+
+const (
+	// Default settings
+	Timeout  = 30
+	MaxConns = 10
+)
+`
+		newSrc := `package main
+
+const (
+	Timeout = 30
+	// Default settings
+	MaxConns = 10
+)
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+const (
+	<del>// Default settings</del>
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+const (
+	Timeout = 30
+	<ins>// Default settings</ins>
+	MaxConns = 10
+)
+`)
+	})
+
+	t.Run("SeparateConstBlocksStayIsolated", func(t *testing.T) {
+		oldSrc := `package main
+
+const (
+	// Section A
+	OldConst = 1
+)
+
+const (
+	Keep = 2
+)
+`
+		newSrc := `package main
+
+const (
+	// Section A
+	Keep = 2
+)
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+<del>const (</del>
+<del>	// Section A</del>
+<del>	OldConst = 1</del>
+<del>)</del>
+
+const (
+	Keep = 2
+)
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+const (
+	<ins>// Section A</ins>
+	Keep = 2
+)
+`)
+	})
+
+	t.Run("TrailingInlineDoesNotSteal", func(t *testing.T) {
+		oldSrc := `package main
+
+const (
+	Timeout = 30 // Default settings
+)
+`
+		newSrc := `package main
+
+const (
+	Retries = 3 // Default settings
+	Timeout = 30
+)
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+				IncludeAlignment:  true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+const (
+	Timeout = 30 <del>// Default settings</del>
+)
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package main
+
+const (
+	<ins>Retries = 3 // Default settings</ins>
+	Timeout = 30
+)
+`)
+	})
+}

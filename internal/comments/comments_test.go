@@ -3246,4 +3246,339 @@ def run():
 			}
 		})
 	})
+
+	t.Run("FullEngine_GroupedConstCommentContinuity_Go", func(t *testing.T) {
+		t.Run("InsertUnderComment", func(t *testing.T) {
+			r := rules.Get("go")
+			if r == nil {
+				t.Fatal("missing go rules")
+			}
+
+			oldSrc := []byte(`package main
+
+const (
+	// Default settings
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+			newSrc := []byte(`package main
+
+const (
+	// Default settings
+	Retries  = 3
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+
+			constNode, err := testutil.FindNodeByText(oldAST, oldSrc, "Timeout  = 30", "const_spec")
+			if err != nil {
+				t.Fatalf("find const_spec: %v", err)
+			}
+			if !r.IsLocalVarDeclaration(constNode.Type) {
+				t.Fatalf("expected local var declaration, got %q", constNode.Type)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "Timeout  = 30", "Timeout  = 30", "const_spec")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "MaxConns = 10", "MaxConns = 10", "const_spec")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "Retries  = 3", "const_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("DiffComments(const insert) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("DeleteUnderComment", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+const (
+	// Default settings
+	Retries  = 3
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+			newSrc := []byte(`package main
+
+const (
+	// Default settings
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "Timeout  = 30", "Timeout  = 30", "const_spec")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "MaxConns = 10", "MaxConns = 10", "const_spec")
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "Retries  = 3", "const_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("DiffComments(const delete) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("BlankLineToggle", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+const (
+	// Default settings
+
+	Timeout = 30
+)
+`)
+			newSrc := []byte(`package main
+
+const (
+	// Default settings
+	Timeout = 30
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "Timeout = 30", "Timeout = 30", "const_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("DiffComments(const blank-line toggle) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("MovedAcrossSurvivingSpecStillHighlights", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+const (
+	// Default settings
+	Timeout  = 30
+	MaxConns = 10
+)
+`)
+			newSrc := []byte(`package main
+
+const (
+	Timeout = 30
+	// Default settings
+	MaxConns = 10
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "Timeout  = 30", "Timeout = 30", "const_spec")
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "MaxConns = 10", "MaxConns = 10", "const_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("DiffComments(const move across spec) = actions=%+v lines=%v, want Delete+Insert and 0 line mappings", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("SeparateConstBlocksStayIsolated", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+const (
+	// Section A
+	OldConst = 1
+)
+
+const (
+	Keep = 2
+)
+`)
+			newSrc := []byte(`package main
+
+const (
+	// Section A
+	Keep = 2
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "Keep = 2", "Keep = 2", "const_spec")
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "OldConst = 1", "const_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("DiffComments(separate const blocks) = actions=%+v lines=%v, want Delete+Insert and 0 line mappings", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("TrailingInlineDoesNotSteal", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+const (
+	Timeout = 30 // Default settings
+)
+`)
+			newSrc := []byte(`package main
+
+const (
+	Retries = 3 // Default settings
+	Timeout = 30
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "Timeout = 30", "Timeout = 30", "const_spec")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "Retries = 3", "const_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+				t.Errorf("DiffComments(const trailing inline) = actions=%+v lines=%v, want Delete+Insert and 0 line mappings", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_GroupedVarCommentContinuity_Go", func(t *testing.T) {
+		t.Run("InsertUnderComment", func(t *testing.T) {
+			r := rules.Get("go")
+			if r == nil {
+				t.Fatal("missing go rules")
+			}
+
+			oldSrc := []byte(`package main
+
+var (
+	// Runtime defaults
+	DefaultTimeout = 30
+)
+`)
+			newSrc := []byte(`package main
+
+var (
+	// Runtime defaults
+	DefaultRetries = 3
+	DefaultTimeout = 30
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+
+			varNode, err := testutil.FindNodeByText(oldAST, oldSrc, "DefaultTimeout = 30", "var_spec")
+			if err != nil {
+				t.Fatalf("find var_spec: %v", err)
+			}
+			if !r.IsLocalVarDeclaration(varNode.Type) {
+				t.Fatalf("expected local var declaration, got %q", varNode.Type)
+			}
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "DefaultTimeout = 30", "DefaultTimeout = 30", "var_spec")
+			testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "DefaultRetries = 3", "var_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("DiffComments(var insert) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("DeleteUnderComment", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+var (
+	// Runtime defaults
+	DefaultRetries = 3
+	DefaultTimeout = 30
+)
+`)
+			newSrc := []byte(`package main
+
+var (
+	// Runtime defaults
+	DefaultTimeout = 30
+)
+`)
+			oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+			testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "DefaultTimeout = 30", "DefaultTimeout = 30", "var_spec")
+			testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "DefaultRetries = 3", "var_spec")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("DiffComments(var delete) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_RootIfBlockCommentContinuity_Python", func(t *testing.T) {
+		oldSrc := []byte(`if flag:
+    setup()
+    # Configure runtime
+    mode = "prod"
+`)
+		newSrc := []byte(`if flag:
+    setup()
+    # Configure runtime
+    retries = 3
+    mode = "prod"
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "setup()", "setup()")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), `mode = "prod"`, `mode = "prod"`, "expression_statement")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "retries = 3")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("DiffComments(python root if block) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_RootTableCommentContinuity_Lua", func(t *testing.T) {
+		oldSrc := []byte(`local config = {
+  -- Core options
+  timeout = 30,
+}
+`)
+		newSrc := []byte(`local config = {
+  -- Core options
+  retries = 3,
+  timeout = 30,
+}
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "timeout = 30", "timeout = 30", "field")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "retries = 3", "field")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("DiffComments(lua root table) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_RootObjectCommentContinuity_JS", func(t *testing.T) {
+		oldSrc := []byte(`const config = {
+  // Core options
+  timeout: 30,
+};
+`)
+		newSrc := []byte(`const config = {
+  // Core options
+  retries: 3,
+  timeout: 30,
+};
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.js", "new.js", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "timeout: 30", "timeout: 30", "pair")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "retries: 3", "pair")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("DiffComments(js root object) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_ArrayInitCommentContinuity_C", func(t *testing.T) {
+		oldSrc := []byte(`int items[] = {
+  /* Core items */
+  30,
+};
+`)
+		newSrc := []byte(`int items[] = {
+  /* Core items */
+  42,
+  30,
+};
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.c", "new.c", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "30", "30", "number_literal")
+		testutil.AssertUnmappedText(t, newAST, newSrc, mr.Mappings.Dst(), "42", "number_literal")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("DiffComments(c array init) = actions=%+v lines=%v, want 0 actions and 1 line mapping", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
 }

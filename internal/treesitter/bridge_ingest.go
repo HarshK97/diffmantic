@@ -296,13 +296,9 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 						cb.ParentEndRow = int(target.Parent.EndRow)
 					}
 					if enc := findEnclosingDecl(target, r); enc != nil {
-						cb.EnclosingDecl = enc
-						cb.DeclType = enc.Type
-						cb.DeclStart = enc.StartByte
-						cb.DeclEnd = enc.EndByte
-						cb.RelativePath = "body"
+						setCommentScope(cb, enc, "body")
 					} else if target.Parent != root && !isImportNodeOrInsideImport(target, r) {
-						cb.EnclosingDecl = target
+						setCommentScope(cb, target, "")
 					}
 					cb.AnchorNode = target
 					target.TrailingTrivia = append(target.TrailingTrivia, cb)
@@ -401,22 +397,14 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 				}
 
 				if isDecl(declTarget.Type) {
-					cb.EnclosingDecl = declTarget
-					cb.DeclType = declTarget.Type
-					cb.DeclStart = declTarget.StartByte
-					cb.DeclEnd = declTarget.EndByte
-					cb.RelativePath = "doc"
+					setCommentScope(cb, declTarget, "doc")
 					cb.AnchorNode = declTarget
 					declTarget.LeadingTrivia = append(declTarget.LeadingTrivia, cb)
 					continue
 				} else if enc := findEnclosingDecl(target.Parent, r); enc != nil {
-					cb.EnclosingDecl = enc
-					cb.DeclType = enc.Type
-					cb.DeclStart = enc.StartByte
-					cb.DeclEnd = enc.EndByte
-					cb.RelativePath = "body"
-				} else if target.Parent != root && !isImportNodeOrInsideImport(target, r) {
-					cb.EnclosingDecl = target
+					setCommentScope(cb, enc, "body")
+				} else if parentAST != root && !isImportNodeOrInsideImport(parentAST, r) {
+					setCommentScope(cb, parentAST, "body")
 				}
 				cb.AnchorNode = target
 				target.LeadingTrivia = append(target.LeadingTrivia, cb)
@@ -431,19 +419,23 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		cb.ParentRow = int(parentAST.StartRow)
 		cb.ParentEndRow = int(parentAST.EndRow)
 		if enc := findEnclosingDecl(parentAST, r); enc != nil {
-			cb.EnclosingDecl = enc
-			cb.DeclType = enc.Type
-			cb.DeclStart = enc.StartByte
-			cb.DeclEnd = enc.EndByte
-			cb.RelativePath = "body"
+			setCommentScope(cb, enc, "body")
 		} else if parentAST != root && !isImportNodeOrInsideImport(parentAST, r) {
-			cb.EnclosingDecl = parentAST
+			setCommentScope(cb, parentAST, "body")
 		}
 		if !separatedByBlank {
 			cb.AnchorNode = parentAST
 		}
 		parentAST.DanglingTrivia = append(parentAST.DanglingTrivia, cb)
 	}
+}
+
+func setCommentScope(cb *CommentBlock, decl *ASTNode, relPath string) {
+	cb.EnclosingDecl = decl
+	cb.DeclType = decl.Type
+	cb.DeclStart = decl.StartByte
+	cb.DeclEnd = decl.EndByte
+	cb.RelativePath = relPath
 }
 
 // effectiveEndRow subtracts 1 when a grammar includes the trailing newline in a line comment's span (EndCol == 0).
