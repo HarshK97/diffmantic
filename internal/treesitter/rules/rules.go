@@ -24,9 +24,30 @@ const (
 	RolePairKey FieldRole = 1 << 5
 )
 
+// DocCommentRole classifies how a CST symbol participates in doc-comment scoping.
+//
+// Normally any comment right before a declaration binds as "doc", which breaks
+// sibling continuity when you insert a new constant or field under a plain `//`
+// section header. Rust marks explicit doc comments with dedicated CST marker
+// nodes, while Java uses `/** ... */` Javadoc prefixes on block comments.
+type DocCommentRole uint8
+
+const (
+	// DocCommentNone is the default role for symbols with no special doc-comment scoping.
+	DocCommentNone DocCommentRole = iota
+	// DocCommentMarkerOuter marks CST child nodes for outer doc comments (///, /** */).
+	DocCommentMarkerOuter
+	// DocCommentMarkerInner marks CST child nodes for inner doc comments (//!, /*! */).
+	DocCommentMarkerInner
+	// DocCommentExplicitDecl marks declarations where only explicit outer doc comments bind as "doc".
+	DocCommentExplicitDecl
+)
+
 // Rules configures language-specific AST transformations and node matching.
 type Rules struct {
 	FieldRoles            map[string]FieldRole
+	DocCommentRoles       map[string]DocCommentRole
+	DocCommentPrefixes    []string // Comment text prefixes (e.g. "/**") that mark explicit outer doc comments.
 	Flattened             []string
 	Strings               []string // Pure string literal node types eligible for word-level diffing.
 	Ignored               []string
@@ -337,6 +358,43 @@ func (r *Rules) SelectorDelimiter(nodeType string) string {
 		return delim
 	}
 	return "."
+}
+
+// DocCommentRole returns the doc-comment scoping role for nodeType in this language.
+func (r *Rules) DocCommentRole(nodeType string) DocCommentRole {
+	if r == nil || nodeType == "" {
+		return DocCommentNone
+	}
+	return r.DocCommentRoles[nodeType]
+}
+
+// IsOuterDocCommentMarker reports whether nodeType marks an outer doc comment in the CST.
+func (r *Rules) IsOuterDocCommentMarker(nodeType string) bool {
+	return r.DocCommentRole(nodeType) == DocCommentMarkerOuter
+}
+
+// IsInnerDocCommentMarker reports whether nodeType marks an inner doc comment in the CST.
+func (r *Rules) IsInnerDocCommentMarker(nodeType string) bool {
+	return r.DocCommentRole(nodeType) == DocCommentMarkerInner
+}
+
+// IsExplicitDocDeclaration reports whether nodeType only binds explicit outer doc comments as "doc".
+func (r *Rules) IsExplicitDocDeclaration(nodeType string) bool {
+	return r.DocCommentRole(nodeType) == DocCommentExplicitDecl
+}
+
+// IsOuterDocCommentText reports whether text starts with a configured outer doc comment prefix
+// (excluding empty or decorative repeats like `/**/` or `/***`).
+func (r *Rules) IsOuterDocCommentText(text string) bool {
+	if r == nil || len(r.DocCommentPrefixes) == 0 || text == "" {
+		return false
+	}
+	for _, p := range r.DocCommentPrefixes {
+		if rest, ok := strings.CutPrefix(text, p); ok && rest != "" && rest[0] != '/' && rest[0] != '*' {
+			return true
+		}
+	}
+	return false
 }
 
 // IsDeclaration reports whether nodeType is a declaration.
@@ -781,6 +839,36 @@ func IsDeclarator(nodeType string) bool {
 func IsImplementation(nodeType string) bool {
 	for _, r := range registry {
 		if r.IsImplementation(nodeType) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsOuterDocCommentMarker reports whether nodeType marks an outer doc comment in any language rule set.
+func IsOuterDocCommentMarker(nodeType string) bool {
+	for _, r := range registry {
+		if r.IsOuterDocCommentMarker(nodeType) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsInnerDocCommentMarker reports whether nodeType marks an inner doc comment in any language rule set.
+func IsInnerDocCommentMarker(nodeType string) bool {
+	for _, r := range registry {
+		if r.IsInnerDocCommentMarker(nodeType) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsExplicitDocDeclaration reports whether nodeType only binds explicit outer doc comments as "doc" in any language rule set.
+func IsExplicitDocDeclaration(nodeType string) bool {
+	for _, r := range registry {
+		if r.IsExplicitDocDeclaration(nodeType) {
 			return true
 		}
 	}

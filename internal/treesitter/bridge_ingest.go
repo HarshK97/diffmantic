@@ -211,6 +211,24 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		}
 		return rules.IsComment(nodeType)
 	}
+	isOuterDocMarker := func(nodeType string) bool {
+		if r != nil {
+			return r.IsOuterDocCommentMarker(nodeType)
+		}
+		return rules.IsOuterDocCommentMarker(nodeType)
+	}
+	isInnerDocMarker := func(nodeType string) bool {
+		if r != nil {
+			return r.IsInnerDocCommentMarker(nodeType)
+		}
+		return rules.IsInnerDocCommentMarker(nodeType)
+	}
+	isExplicitDocDecl := func(nodeType string) bool {
+		if r != nil {
+			return r.IsExplicitDocDeclaration(nodeType)
+		}
+		return rules.IsExplicitDocDeclaration(nodeType)
+	}
 
 	for idx := range nodes {
 		fn := &nodes[idx]
@@ -307,8 +325,11 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 			}
 		}
 
+		isOuterDoc := hasCommentMarkerChild(fn, nodes, symbols, isOuterDocMarker) || (r != nil && r.IsOuterDocCommentText(cb.Text))
+		isInnerDoc := hasCommentMarkerChild(fn, nodes, symbols, isInnerDocMarker)
+
 		// Leading trivia: attach to the next non-comment node in the same CST parent
-		// unless separated by a blank line.
+		// unless separated by a blank line or marked as an inner doc comment.
 		nextCodeIdx := FlatNodeNone
 		separatedByBlank := false
 		lastEndRow := effectiveEndRow(fn)
@@ -337,7 +358,7 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 			nextIdx = nodes[nextIdx].NextSiblingIdx
 		}
 
-		if nextCodeIdx != FlatNodeNone {
+		if !isInnerDoc && nextCodeIdx != FlatNodeNone {
 			target := findASTNode(nextCodeIdx, nodes, flatToAST)
 			if target != nil {
 				if target.Parent != nil {
@@ -388,15 +409,14 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 					}
 				}
 
-				if declTarget != target && declTarget.Parent != nil {
-					cb.ParentType = declTarget.Parent.Type
-					cb.ParentStart = declTarget.Parent.StartByte
-					cb.ParentEnd = declTarget.Parent.EndByte
-					cb.ParentRow = int(declTarget.Parent.StartRow)
-					cb.ParentEndRow = int(declTarget.Parent.EndRow)
-				}
-
-				if isDecl(declTarget.Type) {
+				if isDecl(declTarget.Type) && (!isExplicitDocDecl(declTarget.Type) || isOuterDoc) {
+					if declTarget != target && declTarget.Parent != nil {
+						cb.ParentType = declTarget.Parent.Type
+						cb.ParentStart = declTarget.Parent.StartByte
+						cb.ParentEnd = declTarget.Parent.EndByte
+						cb.ParentRow = int(declTarget.Parent.StartRow)
+						cb.ParentEndRow = int(declTarget.Parent.EndRow)
+					}
 					setCommentScope(cb, declTarget, "doc")
 					cb.AnchorNode = declTarget
 					declTarget.LeadingTrivia = append(declTarget.LeadingTrivia, cb)
@@ -423,7 +443,7 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		} else if parentAST != root && !isImportNodeOrInsideImport(parentAST, r) {
 			setCommentScope(cb, parentAST, "body")
 		}
-		if !separatedByBlank {
+		if !separatedByBlank && !isInnerDoc {
 			cb.AnchorNode = parentAST
 		}
 		parentAST.DanglingTrivia = append(parentAST.DanglingTrivia, cb)
@@ -436,6 +456,21 @@ func setCommentScope(cb *CommentBlock, decl *ASTNode, relPath string) {
 	cb.DeclStart = decl.StartByte
 	cb.DeclEnd = decl.EndByte
 	cb.RelativePath = relPath
+}
+
+func hasCommentMarkerChild(fn *FlatNode, nodes []FlatNode, symbols []string, match func(string) bool) bool {
+	if fn == nil {
+		return false
+	}
+	childIdx := fn.FirstChildIdx
+	for childIdx != FlatNodeNone && int(childIdx) < len(nodes) {
+		cfn := &nodes[childIdx]
+		if int(cfn.TypeID) < len(symbols) && match(symbols[cfn.TypeID]) {
+			return true
+		}
+		childIdx = cfn.NextSiblingIdx
+	}
+	return false
 }
 
 // effectiveEndRow subtracts 1 when a grammar includes the trailing newline in a line comment's span (EndCol == 0).

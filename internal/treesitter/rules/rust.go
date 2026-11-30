@@ -239,6 +239,14 @@ var rustRules = &Rules{
 		"block_comment",
 		"doc_comment",
 	},
+	// const_item and static_item are item-level Declarations, so keep plain `//`
+	// section headers in root/body scope unless an explicit `///` or `/** */` marker is present.
+	DocCommentRoles: map[string]DocCommentRole{
+		"outer_doc_comment_marker": DocCommentMarkerOuter,
+		"inner_doc_comment_marker": DocCommentMarkerInner,
+		"const_item":               DocCommentExplicitDecl,
+		"static_item":              DocCommentExplicitDecl,
+	},
 	Calls: []string{
 		"call_expression",
 		"macro_invocation",
