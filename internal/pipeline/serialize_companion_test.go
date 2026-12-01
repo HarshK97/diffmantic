@@ -2901,3 +2901,72 @@ func TestPipeline_JavaFieldPlainCommentContinuity(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_LuaReplacedForLoopCommentContinuity(t *testing.T) {
+	// Companion for TestDiffCommentsReplacedAndControlStructureContinuity/FullEngine_ReplacedForLoopWithAssignment_Lua.
+	oldSrc := `local function add_function(fn)
+  if fn.has_arena then
+    fn.receives_arena = true
+  end
+  -- opts and every parameter following it are optional
+  for k = 1, #fn.parameters do
+    if fn.parameters[k][2] == 'opts' then
+      fn.opts_idx = k
+      break
+    end
+  end
+  if fn.opts_idx then
+    return fn.opts_idx
+  end
+end
+`
+	newSrc := `local function add_function(fn)
+  if fn.has_arena then
+    fn.receives_arena = true
+  end
+  -- opts and every parameter following it are optional
+  fn.opts_idx = c_grammar.opts_index(fn.parameters)
+  if fn.opts_idx then
+    return fn.opts_idx
+  end
+end
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.lua", "new.lua", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `local function add_function(fn)
+  if fn.has_arena then
+    fn.receives_arena = true
+  end
+  -- opts and every parameter following it are optional
+  <del>for k = 1, #fn.parameters do</del>
+    <del>if fn.parameters[k][2] == 'opts' then</del>
+<del>      </del><mov>fn.opts_idx = </mov><del>k</del>
+<del>      break</del>
+<del>    end</del>
+<del>  end</del>
+  if fn.opts_idx then
+    return fn.opts_idx
+  end
+end
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `local function add_function(fn)
+  if fn.has_arena then
+    fn.receives_arena = true
+  end
+  -- opts and every parameter following it are optional
+  <mov>fn.opts_idx = </mov><ins>c_grammar.opts_index(fn.parameters)</ins>
+  if fn.opts_idx then
+    return fn.opts_idx
+  end
+end
+`)
+}

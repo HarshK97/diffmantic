@@ -38,23 +38,60 @@ func isImportNode(node *treesitter.ASTNode, lang string) bool {
 	return false
 }
 
-func isNextSurvivingSibling(start, target *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
-	if start == nil || target == nil || start.Parent == nil {
-		return false
+func nextSurvivingSibling(node *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode) *treesitter.ASTNode {
+	if node == nil || node.Parent == nil {
+		return nil
 	}
-	idx := slices.Index(start.Parent.Children, start)
+	idx := slices.Index(node.Parent.Children, node)
 	if idx < 0 {
+		return nil
+	}
+	for _, sib := range node.Parent.Children[idx+1:] {
+		if mapped[sib] != nil {
+			return sib
+		}
+	}
+	return nil
+}
+
+func isNextSurvivingSibling(start, target *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+	return target != nil && nextSurvivingSibling(start, mapped) == target
+}
+
+func hasNoMappedSiblingAfter(node *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+	return nextSurvivingSibling(node, mapped) == nil
+}
+
+func isDanglingToUnmappedLeading(dangling, leading *CommentBlock, leadingMapped *treesitter.ASTNode, mappings *engine.Mapping, leadingIsSrc bool) bool {
+	if dangling.AnchorNode != dangling.ContainerNode || dangling.ContainerNode == nil || leading.ContainerNode == nil {
 		return false
 	}
-	for _, sib := range start.Parent.Children[idx+1:] {
-		if mapped[sib] != nil {
-			return sib == target
-		}
+	if leadingMapped != nil || leading.AnchorNode.Parent != leading.ContainerNode || leading.EndByte > leading.AnchorNode.StartByte {
+		return false
+	}
+	var mapped map[*treesitter.ASTNode]*treesitter.ASTNode
+	if leadingIsSrc {
+		mapped = mappings.Src()
+	} else {
+		mapped = mappings.Dst()
+	}
+	if mapped[leading.ContainerNode] == dangling.ContainerNode {
+		return true
+	}
+	// In grammars like Lua where `block` ends at the last statement, a trailing comment before `end`
+	// attaches to the parent construct (`leading.ContainerNode.Parent`), not the block itself.
+	if leading.ContainerNode.Parent != nil && mapped[leading.ContainerNode.Parent] == dangling.ContainerNode {
+		return hasNoMappedSiblingAfter(leading.AnchorNode, mapped)
 	}
 	return false
 }
 
+// hasAdjacentSiblingContinuity requires non-nil sc.AnchorNode and dc.AnchorNode.
 func hasAdjacentSiblingContinuity(sc, dc *CommentBlock, dstOfSrc, srcOfDst *treesitter.ASTNode, mappings *engine.Mapping) bool {
+	if isDanglingToUnmappedLeading(sc, dc, srcOfDst, mappings, false) ||
+		isDanglingToUnmappedLeading(dc, sc, dstOfSrc, mappings, true) {
+		return !crossesMappedSibling(sc, dc, mappings)
+	}
 	if sc.AnchorNode.Parent == nil || dc.AnchorNode.Parent == nil ||
 		mappings.Src()[sc.AnchorNode.Parent] != dc.AnchorNode.Parent {
 		return false
@@ -64,12 +101,15 @@ func hasAdjacentSiblingContinuity(sc, dc *CommentBlock, dstOfSrc, srcOfDst *tree
 		return false
 	}
 	if dstOfSrc != nil && srcOfDst == nil {
-		return isNextSurvivingSibling(dc.AnchorNode, dstOfSrc, mappings.Dst())
+		return isNextSurvivingSibling(dc.AnchorNode, dstOfSrc, mappings.Dst()) ||
+			(dc.AnchorNode.Contains(dstOfSrc) && !crossesMappedSibling(sc, dc, mappings))
 	}
 	if dstOfSrc == nil && srcOfDst != nil {
-		return isNextSurvivingSibling(sc.AnchorNode, srcOfDst, mappings.Src())
+		return isNextSurvivingSibling(sc.AnchorNode, srcOfDst, mappings.Src()) ||
+			(sc.AnchorNode.Contains(srcOfDst) && !crossesMappedSibling(sc, dc, mappings))
 	}
-	return false
+	// Both anchors are unmapped (dstOfSrc == nil && srcOfDst == nil), guaranteed by isAnchorCompatible.
+	return !crossesMappedSibling(sc, dc, mappings)
 }
 
 // isAnchorCompatible checks whether both comments attach to statements that mapped to each other.
@@ -127,26 +167,62 @@ func isAnchorCompatible(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
 	return false
 }
 
-// crossesMappedSibling reports whether pairing sc and dc jumps over a surviving sibling in ContainerNode.
-func crossesMappedSibling(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
-	if sc == nil || dc == nil || mappings == nil || mappings.Src() == nil {
-		return false
-	}
-	if sc.ContainerNode == nil || dc.ContainerNode == nil || mappings.Src()[sc.ContainerNode] != dc.ContainerNode {
-		return false
-	}
-	for _, child := range sc.ContainerNode.Children {
-		dstChild := mappings.Src()[child]
-		if dstChild == nil {
+func checkCrossedNodes(nodes []*treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode, otherContainer *treesitter.ASTNode, scStart, dcStart uint32, isSrc bool) bool {
+	for _, child := range nodes {
+		other := mapped[child]
+		if other == nil {
+			if checkCrossedNodes(child.Children, mapped, otherContainer, scStart, dcStart, isSrc) {
+				return true
+			}
 			continue
 		}
-		srcAfter := child.StartByte > sc.StartByte
-		srcBefore := child.EndByte <= sc.StartByte
-		dstAfter := dstChild.StartByte > dc.StartByte
-		dstBefore := dstChild.EndByte <= dc.StartByte
+		// Ignore nodes moved in from or out to another container (e.g. an inlined helper function).
+		if !otherContainer.Contains(other) {
+			continue
+		}
+		var srcNode, dstNode *treesitter.ASTNode
+		if isSrc {
+			srcNode, dstNode = child, other
+		} else {
+			srcNode, dstNode = other, child
+		}
+		srcAfter := srcNode.StartByte > scStart
+		srcBefore := srcNode.EndByte <= scStart
+		dstAfter := dstNode.StartByte > dcStart
+		dstBefore := dstNode.EndByte <= dcStart
 		if (srcAfter && dstBefore) || (srcBefore && dstAfter) {
 			return true
 		}
+	}
+	return false
+}
+
+// crossesMappedSibling reports whether pairing sc and dc jumps over a surviving sibling in ContainerNode.
+func crossesMappedSibling(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
+	if sc == nil || dc == nil || mappings == nil || mappings.Src() == nil || mappings.Dst() == nil {
+		return false
+	}
+	if sc.ContainerNode == nil || dc.ContainerNode == nil {
+		return false
+	}
+	checkPair := func(srcC, dstC *treesitter.ASTNode) bool {
+		if srcC == nil || dstC == nil {
+			return false
+		}
+		return checkCrossedNodes(srcC.Children, mappings.Src(), dstC, sc.StartByte, dc.StartByte, true) ||
+			checkCrossedNodes(dstC.Children, mappings.Dst(), srcC, sc.StartByte, dc.StartByte, false)
+	}
+	if mappings.Src()[sc.ContainerNode] == dc.ContainerNode {
+		return checkPair(sc.ContainerNode, dc.ContainerNode)
+	}
+	// Handle dangling-on-parent vs leading-in-block pairs (e.g. Lua function_declaration vs block).
+	if sc.ContainerNode.Parent != nil && mappings.Src()[sc.ContainerNode.Parent] == dc.ContainerNode {
+		return checkPair(sc.ContainerNode.Parent, dc.ContainerNode) ||
+			checkPair(sc.ContainerNode, mappings.Src()[sc.ContainerNode])
+	}
+	if dc.ContainerNode.Parent != nil && mappings.Dst()[dc.ContainerNode.Parent] == sc.ContainerNode {
+		return checkPair(sc.ContainerNode, dc.ContainerNode.Parent) ||
+			checkPair(mappings.Dst()[dc.ContainerNode], dc.ContainerNode)
 	}
 	return false
 }
