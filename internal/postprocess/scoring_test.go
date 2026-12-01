@@ -210,9 +210,9 @@ func TestMoveStructuralScore(t *testing.T) {
 		fullMs.Add(id2Src, id2Dst)
 		fullMs.Add(id3Src, id3Dst)
 		scoreFull := moveStructuralScore(block, r, fullMs)
-		expectedScore := block.Size() + 2*subtreeHeight(block) + 10
-		if scoreFull > expectedScore {
-			t.Errorf("expected scoreFull (%d) not to exceed undiscounted score (%d)", scoreFull, expectedScore)
+		expectedScore := block.Size() + 2*subtreeHeight(block) + 3*int(subtreeLines(block)) + 10
+		if scoreFull != expectedScore {
+			t.Errorf("expected scoreFull (%d) to equal undiscounted score (%d)", scoreFull, expectedScore)
 		}
 	})
 }
@@ -261,7 +261,7 @@ func TestRequiredMoveThreshold(t *testing.T) {
 		ms.Add(srcFunc, dstFunc)
 		ms.Add(parentSrc, parentDst)
 
-		threshold := requiredMoveThreshold(srcA, dstB, ms, r)
+		threshold := requiredMoveThreshold(srcA, dstB, ms, r, nil)
 		if threshold != 1 {
 			t.Errorf("expected threshold 1 for intra-container reorder, got %d", threshold)
 		}
@@ -288,7 +288,7 @@ func TestRequiredMoveThreshold(t *testing.T) {
 			t.Fatalf("find dst func: %v", err)
 		}
 
-		threshold := requiredMoveThreshold(srcFunc, dstFunc, ms, r)
+		threshold := requiredMoveThreshold(srcFunc, dstFunc, ms, r, nil)
 		if threshold != 20 {
 			t.Errorf("expected threshold 20 for top-level declaration, got %d", threshold)
 		}
@@ -317,7 +317,7 @@ func TestRequiredMoveThreshold(t *testing.T) {
 			t.Fatalf("find dstVal: %v", err)
 		}
 
-		threshold := requiredMoveThreshold(srcVal, dstVal, ms, r)
+		threshold := requiredMoveThreshold(srcVal, dstVal, ms, r, nil)
 		if threshold < 5 {
 			t.Errorf("expected threshold >= 5 for cross-key bare literal, got %d (a clamped S=1 token would survive as a Move)", threshold)
 		}
@@ -355,9 +355,59 @@ func TestRequiredMoveThreshold(t *testing.T) {
 			t.Fatalf("find dstStmt: %v", err)
 		}
 
-		threshold := requiredMoveThreshold(srcStmt, dstStmt, ms, r)
+		threshold := requiredMoveThreshold(srcStmt, dstStmt, ms, r, nil)
 		if threshold != 1 {
 			t.Errorf("requiredMoveThreshold() = %d, want 1", threshold)
+		}
+	})
+
+	t.Run("evicted parent removes intra-container threshold shortcut", func(t *testing.T) {
+		ms := engine.NewMapping()
+		srcBytes := []byte("package main\nfunc f() {\n\tif cond {\n\t\tfoo()\n\t}\n}\n")
+		dstBytes := []byte("package main\nfunc f() {\n\tif cond {\n" + strings.Repeat("\n", 30) + "\t\tfoo()\n\t}\n}\n")
+		srcTree, err := treesitter.Parse(srcBytes, "src.go")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstTree, err := treesitter.Parse(dstBytes, "dst.go")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+
+		srcFunc, err := testutil.FindNodeByText(srcTree, srcBytes, "func f()", "function_declaration")
+		if err != nil {
+			t.Fatalf("find src func: %v", err)
+		}
+		dstFunc, err := testutil.FindNodeByText(dstTree, dstBytes, "func f()", "function_declaration")
+		if err != nil {
+			t.Fatalf("find dst func: %v", err)
+		}
+		srcBlock, err := testutil.FindNodeByText(srcTree, srcBytes, "{\n\t\tfoo()\n\t}", "block")
+		if err != nil {
+			t.Fatalf("find src block: %v", err)
+		}
+		dstBlock, err := testutil.FindNodeByText(dstTree, dstBytes, "{\n"+strings.Repeat("\n", 30)+"\t\tfoo()\n\t}", "block")
+		if err != nil {
+			t.Fatalf("find dst block: %v", err)
+		}
+		srcStmt, err := testutil.FindNodeByText(srcTree, srcBytes, "foo()", "expression_statement")
+		if err != nil {
+			t.Fatalf("find srcStmt: %v", err)
+		}
+		dstStmt, err := testutil.FindNodeByText(dstTree, dstBytes, "foo()", "expression_statement")
+		if err != nil {
+			t.Fatalf("find dstStmt: %v", err)
+		}
+
+		ms.Add(srcFunc, dstFunc)
+		ms.Add(srcBlock, dstBlock)
+
+		if got := requiredMoveThreshold(srcStmt, dstStmt, ms, r, nil); got != 1 {
+			t.Fatalf("without eviction expected threshold 1, got %d", got)
+		}
+		evicted := map[*treesitter.ASTNode]struct{}{srcBlock: {}}
+		if got := requiredMoveThreshold(srcStmt, dstStmt, ms, r, evicted); got <= 1 {
+			t.Fatalf("with evicted parent block expected threshold > 1, got %d", got)
 		}
 	})
 
@@ -386,7 +436,7 @@ func TestRequiredMoveThreshold(t *testing.T) {
 		msDrift := engine.NewMapping()
 		msDrift.Add(srcTree, dstTree)
 
-		threshold := requiredMoveThreshold(srcIf, dstIf, msDrift, r)
+		threshold := requiredMoveThreshold(srcIf, dstIf, msDrift, r, nil)
 		if threshold <= 1 {
 			t.Errorf("expected threshold > 1 for distant statement 200 lines away, got %d", threshold)
 		}
@@ -437,7 +487,7 @@ func TestRequiredMoveThreshold(t *testing.T) {
 		ms.Add(srcFunc, dstFunc)
 		ms.Add(srcBody, dstBody)
 
-		threshold := requiredMoveThreshold(srcInit, dstAssign, ms, r)
+		threshold := requiredMoveThreshold(srcInit, dstAssign, ms, r, nil)
 		// Distance is 5 lines (row 2 to row 7). With 4 + lineDist/5, threshold should be 5, not 20.
 		if threshold >= 20 {
 			t.Errorf("expected threshold < 20 for moving initializer statement, got %d", threshold)
@@ -543,6 +593,13 @@ func TestIsPayloadLeaf(t *testing.T) {
 		}
 		if isPayloadLeaf(op, r) {
 			t.Errorf("expected operator to not be payload leaf")
+		}
+		emptyParams, err := testutil.FindNodeByText(tree, src, "()", "parameter_list")
+		if err != nil {
+			t.Fatalf("find empty parameter_list: %v", err)
+		}
+		if isPayloadLeaf(emptyParams, r) {
+			t.Errorf("expected empty parameter_list to not be payload leaf")
 		}
 	})
 

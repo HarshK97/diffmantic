@@ -28,6 +28,11 @@ func isPayloadLeaf(d *treesitter.ASTNode, r *rules.Rules) bool {
 	if d == nil || len(d.Children) > 0 {
 		return false
 	}
+	if d.Label == "" && (isDelimitedOrBlockContainer(d, r) ||
+		(r != nil && r.IsScaffolding(d.Type)) ||
+		(r == nil && rules.IsScaffolding(d.Type))) {
+		return false
+	}
 	if (r != nil && (r.IsPunctuation(d.Type) || r.IsOperatorLiteral(d.Type))) ||
 		(r == nil && (rules.IsPunctuation(d.Type) || rules.IsOperatorLiteral(d.Type))) {
 		return false
@@ -488,7 +493,7 @@ func isInnerStatementBlock(b *treesitter.ASTNode, r *rules.Rules) bool {
 
 // requiredMoveThreshold computes the dynamic threshold T for a Move action
 // based on construct mobility, scope preservation, and line distance.
-func requiredMoveThreshold(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules) int {
+func requiredMoveThreshold(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, evicted map[*treesitter.ASTNode]struct{}) int {
 	if src == nil || dst == nil || ms == nil || r == nil {
 		return 50
 	}
@@ -501,7 +506,9 @@ func requiredMoveThreshold(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *
 
 	// Intra-container reorder: src.Parent mapped to dst.Parent within the same enclosing declaration.
 	if src.Parent != nil && dst.Parent != nil && ms.Src()[src.Parent] == dst.Parent && sameScopeDeclaration(src, dst, ms, r) {
-		return 1
+		if _, parentEvicted := evicted[src.Parent]; !parentEvicted {
+			return 1
+		}
 	}
 
 	lineDist := int(src.StartRow) - int(dst.StartRow)
@@ -664,7 +671,7 @@ func buildCohortProtected(es *actions.EditScript, ms *engine.Mapping) map[*trees
 		hasAnchor := slices.ContainsFunc(nodes, func(n *treesitter.ASTNode) bool {
 			dst := ms.Src()[n]
 			r := rules.Get(n.GetLanguage())
-			return moveStructuralScore(n, r, ms) >= requiredMoveThreshold(n, dst, ms, r)
+			return moveStructuralScore(n, r, ms) >= requiredMoveThreshold(n, dst, ms, r, nil)
 		})
 		if !hasAnchor {
 			continue

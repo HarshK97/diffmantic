@@ -5478,3 +5478,81 @@ end)
 		testutil.AssertUnmappedTextQuery(t, srcAST, oldSrc, m.Src(), testutil.TextQuery{Text: "p(val[2])", Occurrence: 2})
 	})
 }
+
+func TestBottomUp_AnonymousClosureNotStolenByDistantNamedDecl(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		pad := strings.Repeat("\n", 100)
+		oldSrc := []byte("local helpers = require('test.gs_helpers')\n" + pad + `describe('revision buffers', function()
+  it('keeps the encoding when writing', function()
+    local expected = 'encoded'
+    helpers.expectf(function()
+      eq(
+        expected,
+        exec_lua(function(root)
+          return vim.system({ 'git', '-C', root, 'show', ':dummy.txt' }, { text = false }):wait().stdout
+        end, helpers.scratch)
+      )
+      eq(false, exec_lua('return vim.bo.modified'))
+    end)
+  end)
+end)
+`)
+		newSrc := []byte(`local helpers = require('test.gs_helpers')
+
+local function index_text()
+  return exec_lua(function(root)
+    local result = vim.system({ 'git', '-C', root, 'show', ':dummy.txt' }, { text = false }):wait()
+    assert(result.code == 0, result.stderr)
+    return result.stdout
+  end, helpers.scratch)
+end
+` + pad + `describe('revision buffers', function()
+  it('keeps the encoding when writing', function()
+    local expected = 'encoded'
+    helpers.expectf(function()
+      eq(expected, index_text())
+    end)
+  end)
+end)
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.lua")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.lua")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// 1. Key context anchors map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"describe('revision buffers'", "describe('revision buffers'")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"local expected = 'encoded'", "local expected = 'encoded'")
+
+		// 2. Target invariant: the anonymous callback inside helpers.expectf must NOT be stolen
+		// by the distant named declaration `local function index_text()`.
+		oldExpectfClosure, err := testutil.FindNodeByText(srcAST, oldSrc, "function()\n      eq(", "function_definition")
+		if err != nil {
+			t.Fatalf("find old expectf closure: %v", err)
+		}
+		newIndexTextDecl, err := testutil.FindNodeByText(dstAST, newSrc, "local function index_text()", "function_declaration")
+		if err != nil {
+			t.Fatalf("find new index_text decl: %v", err)
+		}
+		if got := m.Src()[oldExpectfClosure]; got == newIndexTextDecl {
+			t.Fatalf("anonymous function_definition inside helpers.expectf was falsely paired with distant function_declaration index_text")
+		}
+	})
+}

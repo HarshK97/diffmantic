@@ -383,8 +383,11 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 	}
 
 	// Sibling relocation: src.Parent mapped to dst.Parent within the same enclosing declaration.
+	// Skip if an earlier round already marked src.Parent for demotion.
 	if src.Parent != nil && dst.Parent != nil && ms.Src()[src.Parent] == dst.Parent && sameScopeDeclaration(src, dst, ms, r) {
-		return false
+		if _, parentEvicted := evicted[src.Parent]; !parentEvicted {
+			return false
+		}
 	}
 
 	// Case clause body wrapped in or unwrapped from a block under the same mapped case clause.
@@ -471,17 +474,17 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 		}
 	}
 
-	// If an enclosing demotion evicted all mapped tokens here, or if this expression
-	// only mapped hollow wrappers with no surviving payload leaves, drop it so we
-	// don't leave an empty move shell behind.
-	if !isDecl && len(src.Children) > 0 && hasPayloadLeaves(src, r) && hasMappedDescendantIn(src, dst, ms) {
+	// If an enclosing demotion wiped out every real token here, or only hollow keywords
+	// and wrappers matched (no surviving payload leaves), drop the move so we don't
+	// leave an empty shell behind.
+	if len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)) && hasMappedDescendantIn(src, dst, ms) {
 		if !hasSurvivingMappedLeaves(src, dst, ms.Src(), evicted, r) {
 			return true
 		}
 	}
 
 	score := moveStructuralScore(src, r, ms)
-	threshold := requiredMoveThreshold(src, dst, ms, r)
+	threshold := requiredMoveThreshold(src, dst, ms, r, evicted)
 	// When moving across functions or scopes, require the destination to have
 	// enough mass on its own so a tiny snippet doesn't match a deleted block.
 	if !sameScopeDeclaration(src, dst, ms, r) && !r.IsDeclaration(src.Type) {
@@ -557,7 +560,7 @@ func promoteDecomposedChildMoves(
 				continue
 			}
 			score := moveStructuralScore(childSrc, r, ms)
-			thresh := requiredMoveThreshold(childSrc, childDst, ms, r)
+			thresh := requiredMoveThreshold(childSrc, childDst, ms, r, nil)
 			if score < thresh {
 				continue
 			}
