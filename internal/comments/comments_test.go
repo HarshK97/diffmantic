@@ -3040,27 +3040,6 @@ end
 		}
 	})
 
-	parseAndMatch := func(t *testing.T, oldName, newName string, oldSrc, newSrc []byte) (*treesitter.ASTNode, *treesitter.ASTNode, *engine.MatchResult) {
-		t.Helper()
-		oldAST, err := treesitter.Parse(oldSrc, oldName)
-		if err != nil {
-			t.Fatalf("parse old: %v", err)
-		}
-		newAST, err := treesitter.Parse(newSrc, newName)
-		if err != nil {
-			t.Fatalf("parse new: %v", err)
-		}
-		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
-			t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
-		}
-		part := engine.NewLinePartition(oldSrc, newSrc)
-		mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
-		if mr == nil || mr.Mappings == nil {
-			t.Fatal("Match returned nil")
-		}
-		return oldAST, newAST, mr
-	}
-
 	t.Run("FullEngine_RootImportCommentContinuity_Zig", func(t *testing.T) {
 		r := rules.Get("zig")
 		if r == nil {
@@ -4205,5 +4184,329 @@ const MAX_RETRIES: usize = 3;
 				t.Errorf("expected Delete+Insert when field inserted beneath Javadoc, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
 			}
 		})
+	})
+}
+
+func parseAndMatch(t *testing.T, oldName, newName string, oldSrc, newSrc []byte) (*treesitter.ASTNode, *treesitter.ASTNode, *engine.MatchResult) {
+	t.Helper()
+	oldAST, err := treesitter.Parse(oldSrc, oldName)
+	if err != nil {
+		t.Fatalf("parse old: %v", err)
+	}
+	newAST, err := treesitter.Parse(newSrc, newName)
+	if err != nil {
+		t.Fatalf("parse new: %v", err)
+	}
+	if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+		t.Fatalf("expected 0 parse errors, got old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+	}
+	part := engine.NewLinePartition(oldSrc, newSrc)
+	mr := engine.Match(oldAST, newAST, oldSrc, newSrc, part)
+	if mr == nil || mr.Mappings == nil {
+		t.Fatal("Match returned nil")
+	}
+	return oldAST, newAST, mr
+}
+
+func TestDiffCommentsReplacedAndControlStructureContinuity(t *testing.T) {
+	t.Run("FullEngine_ReplacedForLoopWithAssignment_Lua", func(t *testing.T) {
+		oldSrc := []byte(`local function add_function(fn)
+  if fn.has_arena then
+    fn.receives_arena = true
+  end
+  -- opts and every parameter following it are optional
+  for k = 1, #fn.parameters do
+    if fn.parameters[k][2] == 'opts' then
+      fn.opts_idx = k
+      break
+    end
+  end
+  if fn.opts_idx then
+    return fn.opts_idx
+  end
+end
+`)
+		newSrc := []byte(`local function add_function(fn)
+  if fn.has_arena then
+    fn.receives_arena = true
+  end
+  -- opts and every parameter following it are optional
+  fn.opts_idx = c_grammar.opts_index(fn.parameters)
+  if fn.opts_idx then
+    return fn.opts_idx
+  end
+end
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", oldSrc, newSrc)
+
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "fn.receives_arena = true", "fn.receives_arena = true")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "return fn.opts_idx", "return fn.opts_idx")
+		testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "for k = 1, #fn.parameters do", "for_statement")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping when for loop replaced under comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_ReplacedForLoopWithAssignment_Go", func(t *testing.T) {
+		oldSrc := []byte(`package main
+
+func addFunction(params []string) int {
+	var optsIdx int
+	// opts and every parameter following it are optional
+	for k := 0; k < len(params); k++ {
+		if params[k] == "opts" {
+			optsIdx = k
+			break
+		}
+	}
+	return optsIdx
+}
+`)
+		newSrc := []byte(`package main
+
+func addFunction(params []string) int {
+	var optsIdx int
+	// opts and every parameter following it are optional
+	optsIdx = optsIndex(params)
+	return optsIdx
+}
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "var optsIdx int", "var optsIdx int")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "return optsIdx", "return optsIdx")
+		testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "for k := 0; k < len(params); k++", "for_statement")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping when Go for loop replaced under comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_DeleteAndInsertForLoopAtBlockEnd_Lua", func(t *testing.T) {
+		withLoop := []byte(`local function process(items)
+  local n = #items
+  -- handle items
+  for i = 1, n do
+    items[i] = items[i] + 1
+  end
+end
+`)
+		withoutLoop := []byte(`local function process(items)
+  local n = #items
+  -- handle items
+end
+`)
+		t.Run("DeleteForAtEnd", func(t *testing.T) {
+			oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", withLoop, withoutLoop)
+			testutil.AssertMappedText(t, oldAST, newAST, withLoop, withoutLoop, mr.Mappings.Src(), "local n = #items", "local n = #items")
+			testutil.AssertUnmappedText(t, oldAST, withLoop, mr.Mappings.Src(), "for i = 1, n do", "for_statement")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping when for loop deleted at end of block, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("InsertForAtEnd", func(t *testing.T) {
+			oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", withoutLoop, withLoop)
+			testutil.AssertMappedText(t, oldAST, newAST, withoutLoop, withLoop, mr.Mappings.Src(), "local n = #items", "local n = #items")
+			testutil.AssertUnmappedText(t, newAST, withLoop, mr.Mappings.Dst(), "for i = 1, n do", "for_statement")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping when for loop inserted at end of block, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_WrapAndUnwrapStatementUnderComment_Lua", func(t *testing.T) {
+		wrapped := []byte(`local function sync_state(cfg, flag)
+  local ready = cfg.enabled
+  -- apply pending updates
+  if flag then
+    apply_updates(cfg)
+  end
+  return ready
+end
+`)
+		unwrapped := []byte(`local function sync_state(cfg, flag)
+  local ready = cfg.enabled
+  -- apply pending updates
+  apply_updates(cfg)
+  return ready
+end
+`)
+		t.Run("UnwrapStatement", func(t *testing.T) {
+			oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", wrapped, unwrapped)
+			testutil.AssertMappedText(t, oldAST, newAST, wrapped, unwrapped, mr.Mappings.Src(), "apply_updates(cfg)", "apply_updates(cfg)")
+			testutil.AssertUnmappedText(t, oldAST, wrapped, mr.Mappings.Src(), "if flag then", "if_statement")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping when statement unwrapped under comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+
+		t.Run("WrapStatement", func(t *testing.T) {
+			oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", unwrapped, wrapped)
+			testutil.AssertMappedText(t, oldAST, newAST, unwrapped, wrapped, mr.Mappings.Src(), "apply_updates(cfg)", "apply_updates(cfg)")
+			testutil.AssertUnmappedText(t, newAST, wrapped, mr.Mappings.Dst(), "if flag then", "if_statement")
+
+			diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+			if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+				t.Errorf("expected 0 actions and 1 line mapping when statement wrapped under comment, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+			}
+		})
+	})
+
+	t.Run("FullEngine_DeleteForLoopAtIfBlockEnd_Python", func(t *testing.T) {
+		oldSrc := []byte(`def process(items):
+    total = 0
+    if items:
+        total = len(items)
+        # handle items
+        for x in items:
+            total += x
+    return total
+`)
+		newSrc := []byte(`def process(items):
+    total = 0
+    if items:
+        total = len(items)
+        # handle items
+    return total
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "total = len(items)", "total = len(items)")
+		testutil.AssertUnmappedText(t, oldAST, oldSrc, mr.Mappings.Src(), "for x in items:", "for_statement")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 {
+			t.Errorf("expected 0 actions and 1 line mapping when for loop deleted at Python if-block end, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_CrossingSiblingBlindSpots_Negative", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			oldFile    string
+			newFile    string
+			mappedText string
+			oldSrc     string
+			newSrc     string
+		}{
+			{
+				name:       "LuaDanglingWrappedSibling",
+				oldFile:    "old.lua",
+				newFile:    "new.lua",
+				mappedText: "local x = 1",
+				oldSrc: `local function process(items)
+  local x = 1
+  -- handle items
+end
+`,
+				newSrc: `local function process(items)
+  -- handle items
+  if #items > 0 then
+    local x = 1
+  end
+end
+`,
+			},
+			{
+				name:       "GoHoistedNestedSibling",
+				oldFile:    "old.go",
+				newFile:    "new.go",
+				mappedText: "keepMe(items[0])",
+				oldSrc: `package main
+
+func run(items []int) {
+	// handle x
+	for i := 0; i < len(items); i++ {
+		keepMe(items[0])
+	}
+}
+`,
+				newSrc: `package main
+
+func run(items []int) {
+	keepMe(items[0])
+	// handle x
+	logDone()
+}
+`,
+			},
+			{
+				name:       "LuaDanglingAcrossElseSibling",
+				oldFile:    "old.lua",
+				newFile:    "new.lua",
+				mappedText: "return 0",
+				oldSrc: `local function check(cond, items)
+  if cond then
+    local x = 1
+    -- note
+    for i = 1, #items do
+      x = x + i
+    end
+  else
+    return 0
+  end
+end
+`,
+				newSrc: `local function check(cond, items)
+  if cond then
+    local x = 1
+  else
+    return 0
+    -- note
+  end
+end
+`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				oldSrc := []byte(tc.oldSrc)
+				newSrc := []byte(tc.newSrc)
+				oldAST, newAST, mr := parseAndMatch(t, tc.oldFile, tc.newFile, oldSrc, newSrc)
+				testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), tc.mappedText, tc.mappedText)
+				diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+				if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+					t.Errorf("expected Delete+Insert when comment crosses surviving sibling, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+				}
+			})
+		}
+	})
+
+	t.Run("FullEngine_ReplacedForLoop_NegativeCrossingMappedSibling_Lua", func(t *testing.T) {
+		oldSrc := []byte(`local function process(items)
+  -- section note
+  for i = 1, #items do
+    items[i] = items[i] + 1
+  end
+  local kept = #items
+  return kept
+end
+`)
+		newSrc := []byte(`local function process(items)
+  local kept = #items
+  -- section note
+  if #items > 0 then
+    items[1] = 0
+  end
+  return kept
+end
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.lua", "new.lua", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "local kept = #items", "local kept = #items")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert when comment crosses surviving mapped sibling, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
 	})
 }
