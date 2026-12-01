@@ -1860,7 +1860,7 @@ func TestNormalizeStationaryMove_CrossScopeCoordinateCollision(t *testing.T) {
 			t.Fatalf("expected Move action preserved across unmapped scopes, got %d actions", result.Size())
 		}
 
-		threshold := requiredMoveThreshold(srcStmt, dstStmt, ms, r)
+		threshold := requiredMoveThreshold(srcStmt, dstStmt, ms, r, nil)
 		if threshold < 50 {
 			t.Errorf("expected cross-scope threshold >= 50, got %d", threshold)
 		}
@@ -1907,7 +1907,7 @@ func TestNormalizeStationaryMove_CrossScopeCoordinateCollision(t *testing.T) {
 			t.Fatalf("expected stationary move dropped within mapped scopes, got %d actions", result.Size())
 		}
 
-		threshold := requiredMoveThreshold(srcStmt, dstStmt, ms, r)
+		threshold := requiredMoveThreshold(srcStmt, dstStmt, ms, r, nil)
 		if threshold != 1 {
 			t.Errorf("expected same-line shift threshold 1 within same scope, got %d", threshold)
 		}

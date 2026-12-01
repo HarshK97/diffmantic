@@ -416,16 +416,9 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 		}
 	}
 
-	// Require at least 60% similarity to match two declarations with different names.
-	isDecl := (r != nil && r.IsDeclaration(t1.Type)) || (r == nil && rules.IsDeclaration(t1.Type))
-	if isDecl {
-		name1 := getDeclarationName(t1)
-		name2 := getDeclarationName(c)
-		if name1 != "" && name2 != "" && name1 != name2 {
-			if m.DiceSrc(t1, c) < 0.60 && ChawatheSimilarity(t1, c, m.Src()) < 0.60 {
-				return -1.0
-			}
-		}
+	// Keep anonymous callbacks from matching unrelated named functions (and vice versa).
+	if hasMismatchedDeclOrClosurePairing(t1, c, m, r, true /* checkChawathe */) {
+		return -1.0
 	}
 
 	// Markup elements and tags with different tag names must not match across different tags.
@@ -518,6 +511,56 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 	}
 
 	return (w.Sim * sim) + (w.Dice * dice) + (w.Scope * scopeScore) + (w.Pos * posScore) + (w.Label * lblScore) + keyBonus + opScore - depthPenalty
+}
+
+// isAnonymousClosureVsNamedContainer reports whether one node is an unnamed closure
+// and the other is a named container declaration.
+func isAnonymousClosureVsNamedContainer(t1, t2 *treesitter.ASTNode, r *rules.Rules) bool {
+	if t1 == nil || t2 == nil {
+		return false
+	}
+	isClosure1 := (r != nil && r.IsClosure(t1.Type)) || (r == nil && rules.IsClosure(t1.Type))
+	isClosure2 := (r != nil && r.IsClosure(t2.Type)) || (r == nil && rules.IsClosure(t2.Type))
+	isContDecl1 := (r != nil && r.IsContainerDeclaration(t1.Type)) || (r == nil && rules.IsContainerDeclaration(t1.Type))
+	isContDecl2 := (r != nil && r.IsContainerDeclaration(t2.Type)) || (r == nil && rules.IsContainerDeclaration(t2.Type))
+	name1 := getDeclarationName(t1)
+	name2 := getDeclarationName(t2)
+	return (isClosure1 && name1 == "" && isContDecl2 && name2 != "") ||
+		(isClosure2 && name2 == "" && isContDecl1 && name1 != "")
+}
+
+// hasMismatchedDeclOrClosurePairing blocks matching an anonymous closure with a
+// named container declaration, and rejects renamed declarations or closures below 60% similarity.
+func hasMismatchedDeclOrClosurePairing(
+	t1, t2 *treesitter.ASTNode,
+	m *Mapping,
+	r *rules.Rules,
+	checkChawathe bool,
+) bool {
+	if t1 == nil || t2 == nil || m == nil {
+		return false
+	}
+	if isAnonymousClosureVsNamedContainer(t1, t2, r) {
+		return true
+	}
+	const minSim = 0.60
+	isClosure1 := (r != nil && r.IsClosure(t1.Type)) || (r == nil && rules.IsClosure(t1.Type))
+	isClosure2 := (r != nil && r.IsClosure(t2.Type)) || (r == nil && rules.IsClosure(t2.Type))
+	isDecl1 := (r != nil && r.IsDeclaration(t1.Type)) || (r == nil && rules.IsDeclaration(t1.Type))
+	isDecl2 := (r != nil && r.IsDeclaration(t2.Type)) || (r == nil && rules.IsDeclaration(t2.Type))
+	if !isClosure1 && !isClosure2 && !isDecl1 && !isDecl2 {
+		return false
+	}
+	name1 := getDeclarationName(t1)
+	name2 := getDeclarationName(t2)
+	hasMismatch := name1 != name2 &&
+		((name1 != "" && name2 != "") || (isClosure1 && isDecl2) || (isClosure2 && isDecl1))
+	if hasMismatch {
+		if m.DiceSrc(t1, t2) < minSim && (!checkChawathe || ChawatheSimilarity(t1, t2, m.Src()) < minSim) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasForeignBodyOwner reports whether t1 or c belongs to an enclosing construct
@@ -1016,15 +1059,11 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 				}
 			}
 
-			if isDecl {
-				name1 := getDeclarationName(t1)
-				name2 := getDeclarationName(bestParent)
-				if name1 != "" && name2 != "" && name1 != name2 && m.DiceSrc(t1, bestParent) < 0.60 {
-					continue
-				}
-				if m.DiceSrc(t1, bestParent) < 0.30 {
-					continue
-				}
+			if hasMismatchedDeclOrClosurePairing(t1, bestParent, m, r, false /* checkChawathe */) {
+				continue
+			}
+			if isDecl && m.DiceSrc(t1, bestParent) < 0.30 {
+				continue
 			}
 
 			// Require 40% Dice so hollow attribute shells do not roll up across unrelated declarations.

@@ -2376,3 +2376,118 @@ func TestNormalizeMoves_ZigTypeDoesNotMoveAcrossParameters(t *testing.T) {
 		}
 	})
 }
+
+func TestNormalizeMoves_DemotesHollowKeywordOnlyDeclAndClosure(t *testing.T) {
+	t.Run("FullEngine_JS_HollowClosureBlock", func(t *testing.T) {
+		pad := strings.Repeat("\n", 100)
+		src := []byte("const helpers = require('h');\n" + pad + `describe('suite', function() {
+  it('test', function() {
+    const expected = 'x';
+    helpers.expectf(function() {
+      eq(expected, exec(function(root) {
+        return system(['git', '-C', root, 'show', ':dummy.txt'], { text: false }).wait().stdout;
+      }, helpers.scratch));
+      eq(false, exec('return modified'));
+    });
+  });
+});
+`)
+		dst := []byte(`const helpers = require('h');
+function indexText() {
+  return exec(function(root) {
+    const result = system(['git', '-C', root, 'show', ':dummy.txt'], { text: false }).wait();
+    assert(result.code === 0, result.stderr);
+    return result.stdout;
+  }, helpers.scratch);
+}
+` + pad + `describe('suite', function() {
+  it('test', function() {
+    const expected = 'x';
+    helpers.expectf(function() {
+      eq(expected, indexText());
+    });
+  });
+});
+`)
+
+		srcAST, err := treesitter.Parse(src, "test.js")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.js")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		r := rules.Get("javascript")
+		part := engine.NewLinePartition(src, dst)
+		mr := engine.Match(srcAST, dstAST, src, dst, part)
+		script := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		normalized := Run(script, mr.Mappings, srcAST, dstAST)
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"const expected = 'x';", "const expected = 'x';",
+		)
+
+		for _, a := range normalized.Actions() {
+			if a.Type == actions.Move && a.Node != nil && (r.IsBlock(a.Node.Type) || r.IsClosure(a.Node.Type) || r.IsDeclaration(a.Node.Type)) {
+				dstNode := mr.Mappings.Src()[a.Node]
+				if dstNode != nil && !hasSurvivingMappedLeaves(a.Node, dstNode, mr.Mappings.Src(), nil, r) {
+					t.Fatalf("unexpected hollow Move on %s [%d..%d] -> [%d..%d] with zero surviving payload leaves",
+						a.Node.Type, a.Node.StartByte, a.Node.EndByte, dstNode.StartByte, dstNode.EndByte)
+				}
+			}
+		}
+	})
+
+	t.Run("FullEngine_Go_NamedMovedFuncPreserved", func(t *testing.T) {
+		pad := strings.Repeat("\n", 100)
+		src := []byte("package main\nfunc keep1() { println(1) }\n" + pad + `func alpha() {
+	oldOne()
+	oldTwo()
+	oldThree()
+}
+func keep2() { println(2) }
+`)
+		dst := []byte(`package main
+func alpha() {
+	newOne()
+	newTwo()
+	newThree()
+}
+func keep1() { println(1) }
+` + pad + "func keep2() { println(2) }\n")
+
+		srcAST, err := treesitter.Parse(src, "test.go")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.go")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		alphaSrc, err := testutil.FindNodeByText(srcAST, src, "func alpha()", "function_declaration")
+		if err != nil {
+			t.Fatalf("find alphaSrc: %v", err)
+		}
+
+		part := engine.NewLinePartition(src, dst)
+		mr := engine.Match(srcAST, dstAST, src, dst, part)
+		script := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		normalized := Run(script, mr.Mappings, srcAST, dstAST)
+
+		hasAlphaMove := slices.ContainsFunc(normalized.Actions(), func(a actions.Action) bool {
+			return a.Type == actions.Move && a.Node == alphaSrc
+		})
+		if !hasAlphaMove {
+			t.Fatalf("expected named moved function alpha to preserve its Move")
+		}
+	})
+}

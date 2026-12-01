@@ -507,6 +507,16 @@ func promoteOrphanedChildren(
 	return actionPtrs
 }
 
+func isStmtOrDecl(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil {
+		return false
+	}
+	if r != nil {
+		return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+	}
+	return rules.IsStatement(n.Type) || rules.IsDeclaration(n.Type)
+}
+
 // isHollowBlockMove checks if a container block move is hollow, meaning the
 // surrounding statement header was rewritten or deleted, and fewer than 2
 // statements (or under 50% of the block) survived.
@@ -536,17 +546,17 @@ func isHollowBlockMove(
 		return false
 	}
 
-	isStmtOrDecl := func(n *treesitter.ASTNode) bool {
+	isClosure := func(n *treesitter.ASTNode) bool {
 		if n == nil {
 			return false
 		}
 		if r != nil {
-			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+			return r.IsClosure(n.Type)
 		}
-		return rules.IsStatement(n.Type) || rules.IsDeclaration(n.Type)
+		return rules.IsClosure(n.Type)
 	}
 
-	if !isStmtOrDecl(src.Parent) && !isStmtOrDecl(dst.Parent) {
+	if !isStmtOrDecl(src.Parent, r) && !isStmtOrDecl(dst.Parent, r) && !isClosure(src.Parent) && !isClosure(dst.Parent) {
 		return false
 	}
 
@@ -565,12 +575,12 @@ func isHollowBlockMove(
 
 	var sSrc, sDst []*treesitter.ASTNode
 	for _, c := range src.Children {
-		if isStmtOrDecl(c) {
+		if isStmtOrDecl(c, r) {
 			sSrc = append(sSrc, c)
 		}
 	}
 	for _, c := range dst.Children {
-		if isStmtOrDecl(c) {
+		if isStmtOrDecl(c, r) {
 			sDst = append(sDst, c)
 		}
 	}
@@ -736,16 +746,6 @@ func collapseNearAtomicContainers(
 ) {
 	if ms == nil || srcRoot == nil || dstRoot == nil {
 		return
-	}
-
-	isStmtOrDecl := func(n *treesitter.ASTNode, r *rules.Rules) bool {
-		if n == nil {
-			return false
-		}
-		if r != nil {
-			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
-		}
-		return rules.IsStatement(n.Type) || rules.IsDeclaration(n.Type)
 	}
 
 	for _, parent := range srcRoot.PostOrder() {

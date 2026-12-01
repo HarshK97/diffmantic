@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/HarshK97/diffmantic/internal/serialize"
@@ -4126,4 +4127,85 @@ func verifyPaths(val []string) {
 `
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), dst)
+}
+
+func TestPipeline_Lua_NoHollowKeywordMove(t *testing.T) {
+	pad := strings.Repeat("\n", 100)
+	src := "local helpers = require('test.gs_helpers')\n" + pad + `describe('revision buffers', function()
+  it('keeps the encoding when writing', function()
+    local expected = 'encoded'
+    helpers.expectf(function()
+      eq(
+        expected,
+        exec_lua(function(root)
+          return vim.system({ 'git', '-C', root, 'show', ':dummy.txt' }, { text = false }):wait().stdout
+        end, helpers.scratch)
+      )
+      eq(false, exec_lua('return vim.bo.modified'))
+    end)
+  end)
+end)
+`
+	dst := `local helpers = require('test.gs_helpers')
+
+local function index_text()
+  return exec_lua(function(root)
+    local result = vim.system({ 'git', '-C', root, 'show', ':dummy.txt' }, { text = false }):wait()
+    assert(result.code == 0, result.stderr)
+    return result.stdout
+  end, helpers.scratch)
+end
+` + pad + `describe('revision buffers', function()
+  it('keeps the encoding when writing', function()
+    local expected = 'encoded'
+    helpers.expectf(function()
+      eq(expected, index_text())
+    end)
+  end)
+end)
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.lua", "test.lua", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := "local helpers = require('test.gs_helpers')\n" + pad + `describe('revision buffers', function()
+  it('keeps the encoding when writing', function()
+    local expected = 'encoded'
+    helpers.expectf(<del>function()</del>
+<del>      eq(</del>
+<del>        expected,</del>
+<del>        exec_lua(function(root)</del>
+<del>          return vim.system({ 'git', '-C', root, 'show', ':dummy.txt' }, { text = false }):wait().stdout</del>
+<del>        end, helpers.scratch)</del>
+<del>      )</del>
+<del>      eq(false, exec_lua('return vim.bo.modified'))</del>
+<del>    end</del>)
+  end)
+end)
+`
+	expectedRight := `local helpers = require('test.gs_helpers')
+
+<ins>local function index_text()</ins>
+<ins>  return exec_lua(function(root)</ins>
+<ins>    local result = vim.system({ 'git', '-C', root, 'show', ':dummy.txt' }, { text = false }):wait()</ins>
+<ins>    assert(result.code == 0, result.stderr)</ins>
+<ins>    return result.stdout</ins>
+<ins>  end, helpers.scratch)</ins>
+<ins>end</ins>
+` + pad + `describe('revision buffers', function()
+  it('keeps the encoding when writing', function()
+    local expected = 'encoded'
+    helpers.expectf(<ins>function()</ins>
+<ins>      eq(expected, index_text())</ins>
+<ins>    end</ins>)
+  end)
+end)
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }

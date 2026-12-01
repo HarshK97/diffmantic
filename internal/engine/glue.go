@@ -50,6 +50,9 @@ func RecoverGlueAnchors(m *Mapping) {
 
 			// Matched body block in a control-flow statement or declaration.
 			if m.Src()[body1] == body2 {
+				if isAnonymousClosureVsNamedContainer(p1, p2, r) {
+					continue
+				}
 				if isDecl {
 					if m.DiceSrc(p1, p2) < 0.30 {
 						continue
