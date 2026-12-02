@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-e2e lint fmt coverage grammars-native clean install uninstall
+.PHONY: build manual test test-unit test-e2e lint fmt coverage grammars-native clean install uninstall
 
 ifeq ($(OS),Windows_NT)
     EXE_EXT := .exe
@@ -40,6 +40,9 @@ uninstall: ## Remove installed binary
 
 clean: ## Remove built binaries and coverage files
 	rm -rf diffm diffm$(EXE_EXT) dist coverage.out coverage.html
+
+manual: ## Build static HTML manual into dist/manual
+	cd manual && go run . -in . -out ../dist/manual
 
 test: lint test-unit test-e2e ## Run everything
 
