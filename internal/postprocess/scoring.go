@@ -341,6 +341,18 @@ func isTokenNode(n *treesitter.ASTNode, r *rules.Rules) bool {
 		n.IsKeyword || r.IsKeyword(n.Type, n.Label)
 }
 
+// isTypeOnlySpecifier reports whether node is a bodyless struct/enum/union specifier
+// acting as a type reference inside a declaration or parameter rather than defining a type.
+func isTypeOnlySpecifier(node *treesitter.ASTNode, r *rules.Rules) bool {
+	if node == nil || r == nil || node.Parent == nil {
+		return false
+	}
+	if !r.IsContainerDeclaration(node.Type) || findBodyBlock(node, r) != nil {
+		return false
+	}
+	return r.IsLocalVarDeclaration(node.Parent.Type) || r.IsDeclaration(node.Parent.Type)
+}
+
 // isParentConstructMoving reports whether any parent or enclosing construct of src is moving.
 func isParentConstructMoving(src *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, explicitMoves map[*treesitter.ASTNode]bool) bool {
 	if src == nil || ms == nil || r == nil {
@@ -391,8 +403,9 @@ func moveStructuralScore(node *treesitter.ASTNode, r *rules.Rules, ms *engine.Ma
 		return 0
 	}
 
-	// Token clamp: bare tokens, operators, punctuation, keywords, separators, types, identifiers.
-	if isTokenNode(node, r) || r.IsType(node.Type) || r.IsIdentifier(node.Type) {
+	// Token clamp: bare tokens, operators, punctuation, keywords, separators, types, identifiers,
+	// and bodyless type-specifier references inside declarations/parameters (e.g. `struct Config *x`).
+	if isTokenNode(node, r) || r.IsType(node.Type) || r.IsIdentifier(node.Type) || isTypeOnlySpecifier(node, r) {
 		return 1
 	}
 

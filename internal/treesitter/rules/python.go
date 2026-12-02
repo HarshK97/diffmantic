@@ -357,5 +357,6 @@ var pythonRules = &Rules{
 		"left":      RoleAssignTarget,
 		"key":       RolePairKey,
 		"name":      RoleAssignTarget | RolePairKey,
+		"type":      RoleType,
 	},
 }

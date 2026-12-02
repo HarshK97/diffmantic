@@ -1925,3 +1925,169 @@ func TestPipeline_Postprocess_BinaryExprChainExpansion_Zig_Visual(t *testing.T) 
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_Postprocess_LocalVarMoveRename_Option1_Visual(t *testing.T) {
+	src := `package main
+
+func process(items []string) {
+	var oldCfg Config = loadConfig(items)
+	step1()
+	step2()
+	step3()
+	use(oldCfg)
+}
+`
+	dst := `package main
+
+func process(items []string) {
+	step1()
+	step2()
+	step3()
+	var newCfg Config = loadConfig(items)
+	use(newCfg)
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "old.go", "new.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package main
+
+func process(items []string) {
+	<mov>var </mov><mUpd>oldCfg</mUpd><mov> Config = loadConfig(items)</mov>
+	step1()
+	step2()
+	step3()
+	use(<upd>oldCfg</upd>)
+}
+`
+	expectedRight := `package main
+
+func process(items []string) {
+	step1()
+	step2()
+	step3()
+	<mov>var </mov><mUpd>newCfg</mUpd><mov> Config = loadConfig(items)</mov>
+	use(<upd>newCfg</upd>)
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
+
+func TestPipeline_Postprocess_LocalVarDeletedRHS_NoHeaderMove_Visual(t *testing.T) {
+	t.Run("Go_RHSMovedElsewhere_NoHeaderMove", func(t *testing.T) {
+		src := `package main
+
+func process(items []string) {
+	var alpha Config = loadConfig(items, buildOpts(defaultOpts, retryPolicy, timeout))
+	step1()
+	step2()
+	step3()
+	use(alpha)
+}
+`
+		dst := `package main
+
+func process(items []string) {
+	step1()
+	other := loadConfig(items, buildOpts(defaultOpts, retryPolicy, timeout))
+	step2()
+	step3()
+	var beta Config = nil
+	use(other, beta)
+}
+`
+
+		res, err := Run([]byte(src), []byte(dst), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		expectedLeft := `package main
+
+func process(items []string) {
+	<del>var alpha Config =</del> <mov>loadConfig(items, buildOpts(defaultOpts, retryPolicy, timeout))</mov>
+	step1()
+	step2()
+	step3()
+	use(<del>alpha</del>)
+}
+`
+		expectedRight := `package main
+
+func process(items []string) {
+	step1()
+	<ins>other :=</ins> <mov>loadConfig(items, buildOpts(defaultOpts, retryPolicy, timeout))</mov>
+	step2()
+	step3()
+	<ins>var beta Config = nil</ins>
+	use(<ins>other, beta</ins>)
+}
+`
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+	})
+
+	t.Run("Rust_CrossFn_GenericTypeReplacedRHS_NoHeaderMove", func(t *testing.T) {
+		src := `fn fn1(items: &[String]) {
+    let alpha: Vec<Config> = load_config(items);
+    step1();
+    step2();
+}
+
+fn fn2() {
+    step3();
+}
+`
+		dst := `fn fn1(items: &[String]) {
+    step1();
+    step2();
+}
+
+fn fn2() {
+    let beta: Vec<Config> = Vec::new();
+    step3();
+}
+`
+
+		res, err := Run([]byte(src), []byte(dst), "old.rs", "new.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		expectedLeft := `fn fn1(items: &[String]) {
+    <del>let alpha: Vec<Config> = load_config(items);</del>
+    step1();
+    step2();
+}
+
+fn fn2() {
+    step3();
+}
+`
+		expectedRight := `fn fn1(items: &[String]) {
+    step1();
+    step2();
+}
+
+fn fn2() {
+    <ins>let beta: Vec<Config> = Vec::new();</ins>
+    step3();
+}
+`
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+	})
+}

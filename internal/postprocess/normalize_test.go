@@ -2561,3 +2561,258 @@ func keep1() { println(1) }
 		}
 	})
 }
+
+func TestNormalizeMoves_HeaderOnlyVarMoves(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("Rust_CrossFn_GenericTypeDeletedRHS_DemotesHeaderMove", func(t *testing.T) {
+			src := []byte(`fn fn1(items: &[String]) {
+    let alpha: Vec<Config> = load_config(items);
+    step1();
+    step2();
+}
+
+fn fn2() {
+    step3();
+}
+`)
+			dst := []byte(`fn fn1(items: &[String]) {
+    step1();
+    step2();
+}
+
+fn fn2() {
+    let beta: Vec<Config> = Vec::new();
+    step3();
+}
+`)
+			srcAST, err := treesitter.Parse(src, "old.rs")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.rs")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+				"let alpha: Vec<Config> = load_config(items);", "let_declaration")
+			testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+				"let beta: Vec<Config> = Vec::new();", "let_declaration")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move actions when renamed let_declaration RHS was replaced, got %+v", a)
+				}
+			}
+		})
+
+		t.Run("Cpp_TemplateTypeDeletedRHS_DemotesHeaderMove", func(t *testing.T) {
+			src := []byte(`void process(int items) {
+    std::vector<Config> alpha = loadConfig(items);
+    step1();
+    step2();
+    step3();
+    useCfg(alpha);
+}
+`)
+			dst := []byte(`void process(int items) {
+    step1();
+    step2();
+    step3();
+    std::vector<Config> beta = {};
+    useCfg(beta);
+}
+`)
+			srcAST, err := treesitter.Parse(src, "old.cpp")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.cpp")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+				"std::vector<Config> alpha = loadConfig(items);", "declaration")
+			testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+				"std::vector<Config> beta = {};", "declaration")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move actions when renamed declaration RHS was replaced, got %+v", a)
+				}
+			}
+		})
+
+		t.Run("C_StructSpecifierTypeRefDeletedRHS_NoStructMove", func(t *testing.T) {
+			src := []byte(`void process(int items) {
+    struct Config *alpha = loadConfig(items);
+    step1();
+    step2();
+    step3();
+    useCfg(alpha);
+}
+`)
+			dst := []byte(`void process(int items) {
+    step1();
+    step2();
+    step3();
+    struct Config *beta = NULL;
+    useCfg(beta);
+}
+`)
+			srcAST, err := treesitter.Parse(src, "old.c")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.c")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "struct Config", "struct_specifier")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move on bodyless struct_specifier type reference, got %+v", a)
+				}
+			}
+		})
+
+		t.Run("TypeScript_GenericTypeDeletedRHS_DemotesHeaderMove", func(t *testing.T) {
+			src := []byte(`function processItems(items: string[]) {
+    const alpha: Array<Config> = loadConfig(items);
+    step1();
+    step2();
+    step3();
+    useCfg(alpha);
+}
+`)
+			dst := []byte(`function processItems(items: string[]) {
+    step1();
+    step2();
+    step3();
+    const beta: Array<Config> = [];
+    useCfg(beta);
+}
+`)
+			srcAST, err := treesitter.Parse(src, "old.ts")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.ts")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+				"const alpha: Array<Config> = loadConfig(items);", "lexical_declaration")
+			testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+				"const beta: Array<Config> = [];", "lexical_declaration")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move actions when renamed lexical_declaration RHS was replaced, got %+v", a)
+				}
+			}
+		})
+
+		t.Run("Python_AnnotatedAssignDeletedRHS_DemotesHeaderMove", func(t *testing.T) {
+			src := []byte(`def process(items: list[str]):
+    alpha: list[Config] = load_config(items)
+    step1()
+    step2()
+    step3()
+    use_cfg(alpha)
+`)
+			dst := []byte(`def process(items: list[str]):
+    step1()
+    step2()
+    step3()
+    beta: list[Config] = []
+    use_cfg(beta)
+`)
+			srcAST, err := treesitter.Parse(src, "old.py")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.py")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+				"alpha: list[Config] = load_config(items)", "assignment")
+			testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+				"beta: list[Config] = []", "assignment")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move actions when renamed assignment RHS was replaced, got %+v", a)
+				}
+			}
+		})
+
+		t.Run("Zig_SliceTypeDeletedRHS_DemotesHeaderMove", func(t *testing.T) {
+			src := []byte(`fn process(items: []const u8) void {
+    const alpha: []const Config = loadConfig(items);
+    step1();
+    step2();
+    step3();
+    useCfg(alpha);
+}
+`)
+			dst := []byte(`fn process(items: []const u8) void {
+    step1();
+    step2();
+    step3();
+    const beta: []const Config = &.{};
+    useCfg(beta);
+}
+`)
+			srcAST, err := treesitter.Parse(src, "old.zig")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.zig")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+				"const alpha: []const Config = loadConfig(items);", "variable_declaration")
+			testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+				"const beta: []const Config = &.{};", "variable_declaration")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move actions when renamed variable_declaration RHS was replaced, got %+v", a)
+				}
+			}
+		})
+	})
+}
