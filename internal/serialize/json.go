@@ -637,7 +637,7 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 
 	for actIdx := range actionsList {
 		ja := &actionsList[actIdx]
-		if ja.Action != "move" && ja.Action != "move_update" {
+		if ja.Action != "move" {
 			continue
 		}
 
@@ -668,7 +668,7 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 	}
 
 	hasMoves := slices.ContainsFunc(actionsList, func(a Action) bool {
-		return a.Action == "move" || a.Action == "move_update"
+		return a.Action == "move"
 	})
 	var offsetsSrc, offsetsDst []int
 	if hasMoves {
@@ -676,7 +676,7 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 		offsetsDst = BuildLineIndex(dstBytes)
 		for i := range actionsList {
 			a := &actionsList[i]
-			if a.Action == "move" || a.Action == "move_update" {
+			if a.Action == "move" {
 				a.SrcLineCount = actionLineCount(a, offsetsSrc, srcBytes, "left")
 				a.DstLineCount = actionLineCount(a, offsetsDst, dstBytes, "right")
 			}
@@ -721,7 +721,7 @@ func AssignMoveColors(actions []Action, srcOffsets, dstOffsets []int) {
 	var moves []moveInterval
 	for i := range actions {
 		a := &actions[i]
-		if a.Action != "move" && a.Action != "move_update" {
+		if a.Action != "move" {
 			continue
 		}
 		var sStart, sEnd, dStart, dEnd int

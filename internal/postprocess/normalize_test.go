@@ -2561,3 +2561,300 @@ func keep1() { println(1) }
 		}
 	})
 }
+
+func runSplitMovedUpdatesFullEngine(t *testing.T, src, dst []byte, oldName, newName string) (*treesitter.ASTNode, *treesitter.ASTNode, *engine.Mapping, *actions.EditScript) {
+	t.Helper()
+	srcAST, err := treesitter.Parse(src, oldName)
+	if err != nil {
+		t.Fatalf("parse src: %v", err)
+	}
+	if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+		t.Fatalf("parse src had %d syntax errors", srcAST.ParseErrorCount)
+	}
+	dstAST, err := treesitter.Parse(dst, newName)
+	if err != nil {
+		t.Fatalf("parse dst: %v", err)
+	}
+	if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+		t.Fatalf("parse dst had %d syntax errors", dstAST.ParseErrorCount)
+	}
+
+	part := engine.NewLinePartition(src, dst)
+	mr := engine.Match(srcAST, dstAST, src, dst, part)
+	es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+	normalized := Run(es, mr.Mappings, srcAST, dstAST)
+	return srcAST, dstAST, mr.Mappings, normalized
+}
+
+func TestNormalizeMoves_SplitMovedUpdates(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("Go_SameRHS_MovedRenamedVarSplitsIdentifier", func(t *testing.T) {
+			src := []byte(`package main
+
+func process(items []string) {
+	var oldCfg Config = loadConfig(items)
+	step1()
+	step2()
+	step3()
+	use(oldCfg)
+}
+`)
+			dst := []byte(`package main
+
+func process(items []string) {
+	step1()
+	step2()
+	step3()
+	var newCfg Config = loadConfig(items)
+	use(newCfg)
+}
+`)
+			srcAST, dstAST, ms, normalized := runSplitMovedUpdatesFullEngine(t, src, dst, "old.go", "new.go")
+
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, ms.Src(),
+				"func process(items []string)", "func process(items []string)")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, ms.Src(),
+				"var oldCfg Config = loadConfig(items)", "var newCfg Config = loadConfig(items)", "var_declaration")
+
+			oldIdent, err := testutil.FindNodeByTextQuery(srcAST, src, testutil.TextQuery{Text: "oldCfg", Type: "identifier", Occurrence: 1})
+			if err != nil {
+				t.Fatalf("find oldCfg: %v", err)
+			}
+			newIdent, err := testutil.FindNodeByTextQuery(dstAST, dst, testutil.TextQuery{Text: "newCfg", Type: "identifier", Occurrence: 1})
+			if err != nil {
+				t.Fatalf("find newCfg: %v", err)
+			}
+			if ms.Has(oldIdent) {
+				t.Fatalf("expected moved declaration identifier oldCfg to be unmapped, got %+v", ms.Src()[oldIdent])
+			}
+			if ms.HasDst(newIdent) {
+				t.Fatalf("expected moved declaration identifier newCfg to be unmapped, got %+v", ms.Dst()[newIdent])
+			}
+			var hasDeclMove, hasOldDelete, hasNewInsert bool
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move && a.Node != nil && a.Node.Type == "var_declaration" {
+					hasDeclMove = true
+				}
+				if a.Type == actions.Update && a.Node == oldIdent {
+					t.Fatalf("unexpected Update on moved variable declaration name oldCfg -> %q", a.Value)
+				}
+				if a.Type == actions.Delete && a.Node == oldIdent {
+					hasOldDelete = true
+				}
+				if a.Type == actions.Insert && a.Node == newIdent {
+					hasNewInsert = true
+				}
+			}
+			if !hasDeclMove || !hasOldDelete || !hasNewInsert {
+				t.Fatalf("expected var_declaration Move + Delete(oldCfg) + Insert(newCfg), got move=%v del=%v ins=%v", hasDeclMove, hasOldDelete, hasNewInsert)
+			}
+		})
+
+		t.Run("Go_InPlaceVarRename_PreservesUpdate", func(t *testing.T) {
+			src := []byte(`package main
+
+func process(items []string) {
+	var oldCfg Config = loadConfig(items)
+	step1()
+	step2()
+	use(oldCfg)
+}
+`)
+			dst := []byte(`package main
+
+func process(items []string) {
+	var newCfg Config = loadConfig(items)
+	step1()
+	step2()
+	use(newCfg)
+}
+`)
+			srcAST, _, _, normalized := runSplitMovedUpdatesFullEngine(t, src, dst, "old.go", "new.go")
+
+			oldIdent, err := testutil.FindNodeByTextQuery(srcAST, src, testutil.TextQuery{Text: "oldCfg", Type: "identifier", Occurrence: 1})
+			if err != nil {
+				t.Fatalf("find oldCfg: %v", err)
+			}
+			hasUpdate := slices.ContainsFunc(normalized.Actions(), func(a actions.Action) bool {
+				return a.Type == actions.Update && a.Node == oldIdent && a.Value == "newCfg"
+			})
+			if !hasUpdate {
+				t.Fatalf("expected in-place variable rename oldCfg -> newCfg to preserve Update, got %+v", normalized.Actions())
+			}
+		})
+
+		t.Run("Go_MovedCallCalleeAndString_SplitsCodeAndPreservesStringUpdate", func(t *testing.T) {
+			src := []byte(`package main
+
+func run() {
+	if cond {
+		step1()
+		logOld(ctx, "status ok", 10)
+		step2()
+	}
+	keep1()
+	keep2()
+	keep3()
+	keep4()
+	keep5()
+}
+`)
+			dst := []byte(`package main
+
+func run() {
+	keep1()
+	keep2()
+	keep3()
+	keep4()
+	keep5()
+	if cond {
+		step1()
+		logNew(ctx, "status err", 20)
+		step2()
+	}
+}
+`)
+			srcAST, dstAST, ms, normalized := runSplitMovedUpdatesFullEngine(t, src, dst, "old.go", "new.go")
+
+			oldCallee, err := testutil.FindNodeByText(srcAST, src, "logOld", "identifier")
+			if err != nil {
+				t.Fatalf("find logOld: %v", err)
+			}
+			newCallee, err := testutil.FindNodeByText(dstAST, dst, "logNew", "identifier")
+			if err != nil {
+				t.Fatalf("find logNew: %v", err)
+			}
+			oldNum, err := testutil.FindNodeByText(srcAST, src, "10", "int_literal")
+			if err != nil {
+				t.Fatalf("find 10: %v", err)
+			}
+			newNum, err := testutil.FindNodeByText(dstAST, dst, "20", "int_literal")
+			if err != nil {
+				t.Fatalf("find 20: %v", err)
+			}
+			oldStr, err := testutil.FindNodeByText(srcAST, src, `"status ok"`, "interpreted_string_literal")
+			if err != nil {
+				t.Fatalf("find old string: %v", err)
+			}
+
+			if ms.Has(oldCallee) || ms.Has(oldNum) {
+				t.Fatalf("expected moved callee and int_literal updates to be unmapped")
+			}
+
+			var hasCalleeDel, hasCalleeIns, hasNumDel, hasNumIns, hasStrUpd bool
+			for _, a := range normalized.Actions() {
+				switch {
+				case a.Type == actions.Delete && a.Node == oldCallee:
+					hasCalleeDel = true
+				case a.Type == actions.Insert && a.Node == newCallee:
+					hasCalleeIns = true
+				case a.Type == actions.Delete && a.Node == oldNum:
+					hasNumDel = true
+				case a.Type == actions.Insert && a.Node == newNum:
+					hasNumIns = true
+				case a.Type == actions.Update && a.Node == oldStr:
+					hasStrUpd = true
+				}
+			}
+			if !hasCalleeDel || !hasCalleeIns || !hasNumDel || !hasNumIns {
+				t.Fatalf("expected callee/int_literal inside move to split into Delete+Insert, got callee(%v,%v) num(%v,%v)",
+					hasCalleeDel, hasCalleeIns, hasNumDel, hasNumIns)
+			}
+			if !hasStrUpd {
+				t.Fatalf("expected moved leaf string literal Update to remain intact for word-level diffing")
+			}
+		})
+
+		t.Run("JS_ReorderedTemplateString_DropsSelfMoveAndSplits", func(t *testing.T) {
+			src := []byte("function run(a, stay1, stay2) {\n  return foo(`hello ${a} ok`, stay1, stay2);\n}\n")
+			dst := []byte("function run(a, stay1, stay2) {\n  return foo(stay1, stay2, `hello ${a} err`);\n}\n")
+			srcAST, dstAST, ms, normalized := runSplitMovedUpdatesFullEngine(t, src, dst, "old.js", "new.js")
+
+			oldTmpl, err := testutil.FindNodeByText(srcAST, src, "`hello ${a} ok`", "template_string")
+			if err != nil {
+				t.Fatalf("find old template_string: %v", err)
+			}
+			newTmpl, err := testutil.FindNodeByText(dstAST, dst, "`hello ${a} err`", "template_string")
+			if err != nil {
+				t.Fatalf("find new template_string: %v", err)
+			}
+			if ms.Has(oldTmpl) || ms.HasDst(newTmpl) {
+				t.Fatalf("expected reordered updated template_string to be unmapped")
+			}
+
+			var hasDel, hasIns bool
+			for _, a := range normalized.Actions() {
+				if a.Node == oldTmpl && (a.Type == actions.Move || a.Type == actions.Update) {
+					t.Fatalf("unexpected %s action on split self-move template_string", a.Type)
+				}
+				if a.Type == actions.Delete && a.Node == oldTmpl && a.Subtree {
+					hasDel = true
+				}
+				if a.Type == actions.Insert && a.Node == newTmpl && a.Subtree {
+					hasIns = true
+				}
+			}
+			if !hasDel || !hasIns {
+				t.Fatalf("expected Subtree Delete+Insert on template_string, got del=%v ins=%v", hasDel, hasIns)
+			}
+		})
+
+		t.Run("JS_MovedTemplateStringWithUpdatedInterpolation_CollapsesChildActions", func(t *testing.T) {
+			src := []byte(`function run(cond, oldUser, newUser) {
+  if (cond) {
+    step1();
+    logSame(` + "`hello ${oldUser} ok`" + `);
+    step2();
+  }
+  keep1();
+  keep2();
+  keep3();
+  keep4();
+  keep5();
+}
+`)
+			dst := []byte(`function run(cond, oldUser, newUser) {
+  keep1();
+  keep2();
+  keep3();
+  keep4();
+  keep5();
+  if (cond) {
+    step1();
+    logSame(` + "`hello ${newUser} err`" + `);
+    step2();
+  }
+}
+`)
+			srcAST, dstAST, _, normalized := runSplitMovedUpdatesFullEngine(t, src, dst, "old.js", "new.js")
+
+			oldTmpl, err := testutil.FindNodeByText(srcAST, src, "`hello ${oldUser} ok`", "template_string")
+			if err != nil {
+				t.Fatalf("find old template_string: %v", err)
+			}
+			newTmpl, err := testutil.FindNodeByText(dstAST, dst, "`hello ${newUser} err`", "template_string")
+			if err != nil {
+				t.Fatalf("find new template_string: %v", err)
+			}
+
+			var hasDel, hasIns bool
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Delete && a.Node == oldTmpl && a.Subtree {
+					hasDel = true
+				}
+				if a.Type == actions.Insert && a.Node == newTmpl && a.Subtree {
+					hasIns = true
+				}
+				if a.Node != nil && a.Node != oldTmpl && oldTmpl.Contains(a.Node) {
+					t.Fatalf("unexpected uncollapsed src descendant action %s on %s", a.Type, a.Node.Type)
+				}
+				if a.Node != nil && a.Node != newTmpl && newTmpl.Contains(a.Node) {
+					t.Fatalf("unexpected uncollapsed dst descendant action %s on %s", a.Type, a.Node.Type)
+				}
+			}
+			if !hasDel || !hasIns {
+				t.Fatalf("expected Subtree Delete+Insert on template_string, got del=%v ins=%v", hasDel, hasIns)
+			}
+		})
+	})
+}

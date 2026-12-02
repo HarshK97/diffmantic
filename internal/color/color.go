@@ -10,7 +10,6 @@ const (
 	ActionInsert
 	ActionUpdate
 	ActionMove
-	ActionMoveUpdate
 	ActionMove1
 )
 
@@ -27,18 +26,13 @@ func (k ActionKind) String() string {
 		return "update"
 	case ActionMove, ActionMove1:
 		return "move"
-	case ActionMoveUpdate:
-		return "move_update"
 	default:
 		return "unknown"
 	}
 }
 
-// MoveActionKindForSlot maps a slot index (0, 1) and update flag to an ActionKind.
-func MoveActionKindForSlot(slot int, isUpdate bool) ActionKind {
-	if isUpdate {
-		return ActionMoveUpdate
-	}
+// MoveActionKindForSlot maps a slot index (0, 1) to an ActionKind.
+func MoveActionKindForSlot(slot int) ActionKind {
 	if max(0, slot)%2 == 1 {
 		return ActionMove1
 	}

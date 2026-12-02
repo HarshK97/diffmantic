@@ -44,9 +44,7 @@ func parseActionKind(action string, colorIndex int) color.ActionKind {
 	case "update", "UPDATE":
 		return color.ActionUpdate
 	case "move", "MOVE":
-		return color.MoveActionKindForSlot(colorIndex, false)
-	case "move_update", "MOVE_UPDATE":
-		return color.MoveActionKindForSlot(colorIndex, true)
+		return color.MoveActionKindForSlot(colorIndex)
 	default:
 		return color.ActionNone
 	}
