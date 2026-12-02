@@ -5780,3 +5780,112 @@ func TestBottomUp_AssignToLocalVarDeclPairing_FullEngine(t *testing.T) {
 		})
 	})
 }
+
+func TestHasForeignHeaderOwner_ExtractedControlFlowInitStatement(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package main
+
+func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bool) error {
+	if !entering {
+		return nil
+	}
+	n := node.(*FencedCodeBlock)
+
+	label := "code"
+	if n.Info != nil {
+		if info := strings.TrimSpace(string(n.Info.Segment.Value(source))); info != "" {
+			label = info
+		}
+	}
+
+	var raw bytesBuffer
+	lines := n.Lines()
+	for i := range lines.Len() {
+		seg := lines.At(i)
+		raw.Write(seg.Value(source))
+	}
+	rawStr := raw.String()
+	copyPayload := strings.TrimRight(rawStr, "\r\n")
+	w.WriteString(label + copyPayload)
+	return nil
+}
+`)
+		newSrc := []byte(`package main
+
+func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bool) error {
+	if !entering {
+		return nil
+	}
+	n := node.(*FencedCodeBlock)
+
+	info := ""
+	if n.Info != nil {
+		info = strings.TrimSpace(string(n.Info.Segment.Value(source)))
+	}
+
+	var raw bytesBuffer
+	lines := n.Lines()
+	for i := range lines.Len() {
+		seg := lines.At(i)
+		raw.Write(seg.Value(source))
+	}
+	rawStr := raw.String()
+
+	if isDiffmFence(info) {
+		rendered, err := renderDiffmBlock(info, rawStr)
+		if err != nil {
+			return err
+		}
+		w.WriteString(rendered)
+		return nil
+	}
+
+	label := "code"
+	if info != "" {
+		label = info
+	}
+	copyPayload := strings.TrimRight(rawStr, "\r\n")
+	w.WriteString(label + copyPayload)
+	return nil
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"func renderFencedCodeBlock", "func renderFencedCodeBlock")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if n.Info != nil", "if n.Info != nil", "if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"info := strings.TrimSpace(string(n.Info.Segment.Value(source)))",
+			"info = strings.TrimSpace(string(n.Info.Segment.Value(source)))")
+
+		// Pulling the init statement out of the if header shouldn't stop the moved
+		// if_statement and its block from matching.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if info := strings.TrimSpace(string(n.Info.Segment.Value(source))); info != \"\" {\n\t\t\tlabel = info\n\t\t}",
+			"if info != \"\" {\n\t\tlabel = info\n\t}",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"{\n\t\t\tlabel = info\n\t\t}",
+			"{\n\t\tlabel = info\n\t}",
+			"block")
+	})
+}

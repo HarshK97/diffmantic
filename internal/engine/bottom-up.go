@@ -623,21 +623,9 @@ func hasForeignBodyOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) 
 		return rules.IsBlock(n.Type)
 	}
 
-	// Allow control-flow init statements (local declarations and assignments) to decouple
-	// from their enclosing construct's body block when matched against an unnested statement.
-	isInitOrVarAssignStmt := func(n *treesitter.ASTNode) bool {
-		if n == nil {
-			return false
-		}
-		if r != nil {
-			return r.IsLocalVarDeclaration(n.Type) || r.IsAssignment(n.Type)
-		}
-		return rules.IsLocalVarDeclaration(n.Type) || rules.IsAssignment(n.Type)
-	}
-
 	// Check if c's enclosing body is mapped to a source construct that doesn't contain t1.
 	for curr := c; curr != nil && curr.Parent != nil; curr = curr.Parent {
-		if isBlock(curr) || isInitOrVarAssignStmt(curr) {
+		if isBlock(curr) || isInitOrVarAssignStmt(curr, r) {
 			continue
 		}
 		p := curr.Parent
@@ -665,7 +653,7 @@ func hasForeignBodyOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) 
 
 	// Same check in reverse: ensure t1's enclosing body doesn't point outside c.
 	for curr := t1; curr != nil && curr.Parent != nil; curr = curr.Parent {
-		if isBlock(curr) || isInitOrVarAssignStmt(curr) {
+		if isBlock(curr) || isInitOrVarAssignStmt(curr, r) {
 			continue
 		}
 		p := curr.Parent
@@ -827,12 +815,13 @@ func hasForeignHeaderOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules
 		hasLogicalHeader := headerHasLogicalOperator(constr, body, r)
 		shared, foreign, sibling := 0, 0, 0
 
-		checkNode := func(n *treesitter.ASTNode) {
+		checkNode := func(n *treesitter.ASTNode, isInit bool) {
 			if mappedNode, ok := mapped[n]; ok {
 				if target.Contains(mappedNode) || target == mappedNode {
 					shared++
-				} else if hasLogicalHeader && isAdjacentSiblingGuardClause(target, mappedNode, r) {
-					// Don't treat sibling conditions as foreign when they merge into a compound header.
+				} else if isInit || (hasLogicalHeader && isAdjacentSiblingGuardClause(target, mappedNode, r)) {
+					// Don't treat sibling conditions or extracted control-flow init statements
+					// as hard foreign owners when the remaining header shares tokens with target.
 					sibling++
 				} else {
 					foreign++
@@ -848,9 +837,10 @@ func hasForeignHeaderOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules
 			if isClause {
 				continue
 			}
-			checkNode(child)
+			isInit := isInitOrVarAssignStmt(child, r)
+			checkNode(child, isInit)
 			for _, d := range child.Descendants() {
-				checkNode(d)
+				checkNode(d, isInit)
 			}
 		}
 		effectiveForeign := foreign
@@ -868,6 +858,18 @@ func hasForeignHeaderOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules
 	}
 
 	return false
+}
+
+// isInitOrVarAssignStmt reports whether n is a local variable declaration or assignment,
+// such as a control-flow init statement that can move independently of its enclosing construct.
+func isInitOrVarAssignStmt(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil {
+		return false
+	}
+	if r != nil {
+		return r.IsLocalVarDeclaration(n.Type) || r.IsAssignment(n.Type)
+	}
+	return rules.IsLocalVarDeclaration(n.Type) || rules.IsAssignment(n.Type)
 }
 
 // headerHasLogicalOperator reports whether the condition header of constr contains a logical operator (&&, ||, and, or).
