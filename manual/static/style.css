@@ -673,6 +673,54 @@ button:focus-visible {
   border-radius: var(--radius);
 }
 
+/* Reusable Embedded Diffm Blocks in Manual Chapters */
+.diffm-block {
+  margin: 20px 0 24px;
+  background: #000000;
+  color: #c8c8c8;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.diffm-block ::selection {
+  background: #e6e6e6;
+  color: #000000;
+}
+
+.diffm-cmd {
+  padding: 14px 20px 6px;
+  background: #000000;
+  color: #c8c8c8;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.diffm-prompt {
+  color: var(--primary);
+  user-select: none;
+}
+
+.prose .diffm-pre {
+  margin: 0;
+  padding: 0 20px 16px;
+  overflow-x: auto;
+  background: #000000;
+  color: #c8c8c8;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  tab-size: 4;
+  font-variant-ligatures: none;
+}
+
+.prose .diffm-pre code {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
 /* Blockquote & Tables */
 .prose blockquote {
   padding: 8px 16px;

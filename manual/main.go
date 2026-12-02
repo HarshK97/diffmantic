@@ -15,10 +15,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -102,7 +100,10 @@ type templateData struct {
 	Next        *pageLink
 }
 
-type codeBlockRenderer struct{}
+type codeBlockRenderer struct {
+	absIn string
+	opts  buildOptions
+}
 
 func (r *codeBlockRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindFencedCodeBlock, r.renderFencedCodeBlock)
@@ -119,11 +120,9 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(
 	}
 	n := node.(*ast.FencedCodeBlock)
 
-	label := "code"
+	info := ""
 	if n.Info != nil {
-		if info := strings.TrimSpace(string(n.Info.Segment.Value(source))); info != "" {
-			label = info
-		}
+		info = strings.TrimSpace(string(n.Info.Segment.Value(source)))
 	}
 
 	var raw bytes.Buffer
@@ -133,6 +132,20 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(
 		raw.Write(seg.Value(source))
 	}
 	rawStr := raw.String()
+
+	if isDiffmFence(info) {
+		rendered, err := renderDiffmBlock(r.absIn, r.opts, info, rawStr)
+		if err != nil {
+			return ast.WalkStop, err
+		}
+		_, _ = w.WriteString(rendered)
+		return ast.WalkSkipChildren, nil
+	}
+
+	label := "code"
+	if info != "" {
+		label = info
+	}
 	copyPayload := strings.TrimRight(rawStr, "\r\n")
 
 	_, _ = w.WriteString(`<div class="code-block">`)
@@ -207,7 +220,7 @@ func build(inDir, outDir string, opts buildOptions) error {
 		return err
 	}
 
-	md := newMarkdownEngine()
+	md := newMarkdownEngine(absIn, opts)
 	pages := make(map[string]*pageMeta, len(orderedSlugs))
 	for _, slug := range orderedSlugs {
 		page, err := loadAndRenderPage(md, filepath.Join(absIn, "content"), slug)
@@ -306,13 +319,13 @@ func checkOrphanPages(contentDir string, slugs []string) error {
 	})
 }
 
-func newMarkdownEngine() goldmark.Markdown {
+func newMarkdownEngine(absIn string, opts buildOptions) goldmark.Markdown {
 	return goldmark.New(
 		goldmark.WithExtensions(extension.GFM),
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithRendererOptions(
 			gmhtml.WithUnsafe(),
-			renderer.WithNodeRenderers(util.Prioritized(&codeBlockRenderer{}, 100)),
+			renderer.WithNodeRenderers(util.Prioritized(&codeBlockRenderer{absIn: absIn, opts: opts}, 100)),
 		),
 	)
 }
@@ -446,87 +459,6 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug s
 		return fmt.Errorf("close %s: %w", outPath, err)
 	}
 	return nil
-}
-
-const defaultHeroWidth = 128
-
-func renderHeroDiff(absIn string, opts buildOptions) (template.HTML, error) {
-	heroDir := filepath.Join(absIn, "testdata", "hero")
-	oldPath := filepath.Join(heroDir, "before.go")
-	newPath := filepath.Join(heroDir, "after.go")
-	if _, err := os.Stat(oldPath); errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if _, err := os.Stat(newPath); err != nil {
-		return "", fmt.Errorf("hero diff pair incomplete: %w", err)
-	}
-
-	bin, err := resolveDiffmBinary(absIn, opts.DiffmBin)
-	if err != nil {
-		return "", err
-	}
-
-	width := opts.HeroWidth
-	if width <= 0 {
-		width = defaultHeroWidth
-	}
-
-	cmd := exec.Command(bin, "-f", "side-by-side", "--color=always", oldPath, newPath)
-	cmd.Env = cleanDiffmEnv(width)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("run diffm for hero preview: %w (%s)", err, strings.TrimSpace(stderr.String()))
-	}
-
-	rendered := strings.TrimRight(stdout.String(), "\n")
-	return template.HTML(ansiToHTML(rendered)), nil
-}
-
-func resolveDiffmBinary(absIn, explicit string) (string, error) {
-	if explicit != "" {
-		if filepath.IsAbs(explicit) {
-			return explicit, nil
-		}
-		if _, err := os.Stat(explicit); err == nil {
-			return filepath.Abs(explicit)
-		}
-		return filepath.Join(absIn, explicit), nil
-	}
-
-	exeName := "diffm"
-	if runtime.GOOS == "windows" {
-		exeName = "diffm.exe"
-	}
-	localBin := filepath.Join(filepath.Dir(absIn), exeName)
-	if info, err := os.Stat(localBin); err == nil && !info.IsDir() {
-		return localBin, nil
-	}
-	if pathBin, err := exec.LookPath("diffm"); err == nil {
-		return pathBin, nil
-	}
-	return "", errors.New("diffm binary not found; run 'make build' or pass -diffm")
-}
-
-func cleanDiffmEnv(columns int) []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		if strings.HasPrefix(k, "DIFFM_") {
-			continue
-		}
-		switch k {
-		case "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "COLUMNS", "PAGER", "GIT_PAGER":
-			continue
-		}
-		env = append(env, kv)
-	}
-	return append(env, "COLUMNS="+strconv.Itoa(columns))
 }
 
 func writePage(

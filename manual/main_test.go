@@ -320,3 +320,98 @@ func TestBuildWithHeroDiff(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestParseDiffmBlock(t *testing.T) {
+	fileSpec, err := parseDiffmBlock("diffm", "old: testdata/hero/before.go\nnew: testdata/hero/after.go\nformat: unified\nwidth: 84\ncmd: diffm -u a.go b.go\n")
+	if err != nil {
+		t.Fatalf("parseDiffmBlock file pair failed: %v", err)
+	}
+	if fileSpec.OldPath != "testdata/hero/before.go" || fileSpec.NewPath != "testdata/hero/after.go" ||
+		fileSpec.Format != "unified" || fileSpec.Width != 84 || fileSpec.Cmd != "diffm -u a.go b.go" {
+		t.Fatalf("unexpected fileSpec: %+v", fileSpec)
+	}
+
+	inlineSpec, err := parseDiffmBlock(`diffm lang=go format=unified cmd="diffm -u old.go new.go"`, "func a() {}\n===\nfunc b() {}\n")
+	if err != nil {
+		t.Fatalf("parseDiffmBlock inline failed: %v", err)
+	}
+	if inlineSpec.Ext != "go" || inlineSpec.Format != "unified" || inlineSpec.Cmd != "diffm -u old.go new.go" {
+		t.Fatalf("unexpected inlineSpec: %+v", inlineSpec)
+	}
+	if inlineSpec.Before != "func a() {}" || inlineSpec.After != "func b() {}\n" {
+		t.Fatalf("unexpected inline snippets: %q / %q", inlineSpec.Before, inlineSpec.After)
+	}
+
+	if _, err := parseDiffmBlock("diffm", "func a() {}\n===\nfunc b() {}\n"); err == nil {
+		t.Fatal("expected error when inline diffm block omits lang")
+	}
+	if _, err := parseDiffmBlock("diffm", "old: a.go\nformat: json\n"); err == nil {
+		t.Fatal("expected error for unsupported diffm format")
+	}
+}
+
+func TestBuildMarkdownDiffmBlocks(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+	binPath := filepath.Join(tmp, "fake-diffm.sh")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "testdata", "pair"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(inDir, "nav.json"), `{"sections":[{"title":"Manual","pages":["index"]}]}`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<main>{{.Content}}</main>`, 0o644)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "pair", "old.go"), "package p\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "pair", "new.go"), "package p\n", 0o644)
+	mustWrite(binPath, "#!/bin/sh\nprintf '\\033[36mMOVED %s -> %s (%s)\\033[0m\\n' \"$2\" \"$(basename \"$4\")\" \"$(basename \"$5\")\"\n", 0o755)
+	mustWrite(filepath.Join(inDir, "content", "index.md"), `# Examples
+
+`+"```diffm"+`
+old: testdata/pair/old.go
+new: testdata/pair/new.go
+`+"```"+`
+
+`+"```diffm lang=go format=unified cmd=\"diffm -u ex.go\""+`
+func oldName() {}
+===
+func newName() {}
+`+"```"+`
+`, 0o644)
+
+	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	for _, want := range []string{
+		`<div class="diffm-block">`,
+		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm old.go new.go</div>`,
+		`<pre class="diffm-pre"><code><span class="diff-move">MOVED side-by-side -&gt; old.go (new.go)</span></code></pre>`,
+		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -u ex.go</div>`,
+		`<pre class="diffm-pre"><code><span class="diff-move">MOVED unified -&gt; before.go (after.go)</span></code></pre>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("index.html missing %q\ngot:\n%s", want, got)
+		}
+	}
+}
