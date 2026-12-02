@@ -126,7 +126,7 @@ func appendTransition(b []byte, targetStyle, activeStyle color.ActionKind) []byt
 	case color.ActionMove1:
 		return append(b, color.Bold+color.Move1Fg...)
 	case color.ActionMoveUpdate:
-		return append(b, color.Bold+color.Underline+color.UpdateFg...)
+		return append(b, color.Bold+color.Italic+color.UpdateFg...)
 	default: // stylePlain
 		return append(b, color.TextFg...)
 	}
@@ -305,7 +305,7 @@ func (s *Slicer) SliceLineToChunks(
 			activeStyle = styleUnset
 		}
 
-		// Dim italics keeps badges subtle so they don't look like code or clash with underlined move-updates.
+		// Dim italics keeps badges subtle so they don't look like code or clash with italicized move-updates.
 		if cfg.ColorMode {
 			curChunk = append(curChunk, color.Dim+color.Italic+color.MoveFgForSlot(cfg.BadgeColor)+badgeText+color.Reset...)
 		} else {

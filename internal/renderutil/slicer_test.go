@@ -392,7 +392,7 @@ func TestSlicer_MoveUpdate_Styling(t *testing.T) {
 		{name: "slot 1", colorIndex: 1},
 	}
 
-	wantPrefix := color.Bold + color.Underline + color.UpdateFg
+	wantPrefix := color.Bold + color.Italic + color.UpdateFg
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
