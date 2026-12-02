@@ -320,5 +320,6 @@ var cRules = &Rules{
 		"left":       RoleAssignTarget,
 		"name":       RoleAssignTarget | RolePairKey,
 		"designator": RolePairKey,
+		"type":       RoleType,
 	},
 }

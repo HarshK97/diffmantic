@@ -281,6 +281,9 @@ var tsxRules = &Rules{
 		"variable_declaration",
 		"lexical_declaration",
 	},
+	Declarators: []string{
+		"variable_declarator",
+	},
 	Assignments: []string{
 		"assignment_expression",
 		"augmented_assignment_expression",
@@ -326,6 +329,7 @@ var tsxRules = &Rules{
 		"template_type",
 		"this_type",
 		"tuple_type",
+		"type_annotation",
 		"type_identifier",
 		"type_query",
 		"union_type",
@@ -460,5 +464,6 @@ var tsxRules = &Rules{
 		"left":     RoleAssignTarget,
 		"key":      RolePairKey,
 		"name":     RoleAssignTarget | RolePairKey,
+		"type":     RoleType,
 	},
 }

@@ -315,5 +315,6 @@ var golangRules = &Rules{
 		"left":     RoleAssignTarget,
 		"key":      RolePairKey,
 		"name":     RoleAssignTarget | RolePairKey,
+		"type":     RoleType,
 	},
 }

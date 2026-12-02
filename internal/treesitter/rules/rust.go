@@ -408,5 +408,7 @@ var rustRules = &Rules{
 		"field":    RoleMember | RolePairKey,
 		"left":     RoleAssignTarget,
 		"name":     RoleAssignTarget | RolePairKey,
+		"pattern":  RoleAssignTarget,
+		"type":     RoleType,
 	},
 }

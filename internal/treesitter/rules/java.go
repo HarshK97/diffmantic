@@ -384,5 +384,6 @@ var javaRules = &Rules{
 		"value":       RoleAssignedValue,
 		"left":        RoleAssignTarget,
 		"key":         RolePairKey,
+		"type":        RoleType,
 	},
 }

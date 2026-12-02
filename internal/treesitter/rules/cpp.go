@@ -432,5 +432,6 @@ var cppRules = &Rules{
 		"left":       RoleAssignTarget,
 		"name":       RoleAssignTarget | RolePairKey,
 		"designator": RolePairKey,
+		"type":       RoleType,
 	},
 }

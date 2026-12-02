@@ -22,6 +22,8 @@ const (
 	RoleAssignTarget FieldRole = 1 << 4
 	// RolePairKey is a key, name, or designator in a pair or struct initializer.
 	RolePairKey FieldRole = 1 << 5
+	// RoleType is a type annotation or type specifier edge.
+	RoleType FieldRole = 1 << 6
 )
 
 // DocCommentRole classifies how a CST symbol participates in doc-comment scoping.
@@ -251,6 +253,11 @@ func (r *Rules) IsAssignTargetField(f string) bool {
 // IsPairKeyField reports if f is a key, name, or field identifier in a pair or struct initializer.
 func (r *Rules) IsPairKeyField(f string) bool {
 	return r.FieldRole(f)&RolePairKey != 0
+}
+
+// IsTypeField reports if f is a type annotation or type specifier edge.
+func (r *Rules) IsTypeField(f string) bool {
+	return r.FieldRole(f)&RoleType != 0
 }
 
 // IsCall reports whether nodeType is a function, method, or macro invocation.

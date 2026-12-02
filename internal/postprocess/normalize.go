@@ -2,6 +2,7 @@ package postprocess
 
 import (
 	"cmp"
+	"slices"
 
 	"github.com/HarshK97/diffmantic/internal/actions"
 	"github.com/HarshK97/diffmantic/internal/engine"
@@ -369,6 +370,11 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 		return true
 	}
 
+	// Don't move a renamed local variable declaration or assignment when its RHS was deleted or replaced.
+	if isRenamedVarWithoutMovedRHS(src, dst, ms, r, evicted) {
+		return true
+	}
+
 	// When an expression is split across statements, demote the outer container
 	// if some of its clauses stayed behind in the original statement.
 	if isDecomposedExpressionMove(src, dst, ms, r) {
@@ -516,6 +522,146 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 	}
 
 	return score < threshold
+}
+
+// isRenamedVarWithoutMovedRHS reports whether src and dst are local variable declarations
+// or assignments whose target variable names differ and whose RHS did not survive into dst.
+func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, evicted map[*treesitter.ASTNode]struct{}) bool {
+	if src == nil || dst == nil || ms == nil || r == nil {
+		return false
+	}
+	srcTargets := assignmentTargetNodes(src, r)
+	dstTargets := assignmentTargetNodes(dst, r)
+	if len(srcTargets) == 0 || len(dstTargets) == 0 {
+		return false
+	}
+	for _, st := range srcTargets {
+		for _, dt := range dstTargets {
+			if st.Label != "" && st.Label == dt.Label {
+				return false
+			}
+		}
+	}
+	srcVals := assignedValueNodes(unwrapDeclOrAssign(src, r), r)
+	dstVals := assignedValueNodes(unwrapDeclOrAssign(dst, r), r)
+	if len(srcVals) == 0 || len(dstVals) == 0 {
+		return true
+	}
+	for _, sv := range srcVals {
+		for _, dv := range dstVals {
+			if sv == nil || dv == nil {
+				continue
+			}
+			if engine.Isomorphic(sv, dv) {
+				return false
+			}
+			if _, isEv := evicted[sv]; !isEv && isPayloadLeaf(sv, r) {
+				if partner, ok := ms.Src()[sv]; ok && (partner == dv || dv.Contains(partner)) {
+					if _, pEv := evicted[partner]; !pEv {
+						return false
+					}
+				}
+			}
+			if hasSurvivingMappedLeaves(sv, dv, ms.Src(), evicted, r) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isAssignmentOperator assumes container was already constrained by unwrapDeclOrAssign.
+func isAssignmentOperator(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil || r == nil || len(n.Children) > 0 || r.IsType(n.Type) {
+		return false
+	}
+	return r.IsOperatorLiteral(n.Type)
+}
+
+func unwrapDeclOrAssign(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil || r == nil {
+		return nil
+	}
+	if r.IsAssignment(n.Type) || r.IsLocalVarDeclaration(n.Type) {
+		return n
+	}
+	if len(n.Children) == 1 {
+		child := n.Children[0]
+		if r.IsAssignment(child.Type) || r.IsLocalVarDeclaration(child.Type) {
+			return child
+		}
+	}
+	return nil
+}
+
+// assignmentTargetNodes extracts LHS target identifier nodes of an assignment or local
+// variable declaration, skipping type annotations and assigned RHS values.
+func assignmentTargetNodes(n *treesitter.ASTNode, r *rules.Rules) []*treesitter.ASTNode {
+	n = unwrapDeclOrAssign(n, r)
+	if n == nil {
+		return nil
+	}
+
+	var collectIDs func(*treesitter.ASTNode, *[]*treesitter.ASTNode)
+	collectIDs = func(node *treesitter.ASTNode, out *[]*treesitter.ASTNode) {
+		if node == nil || r.IsType(node.Type) || r.IsTypeField(node.FieldName()) || r.IsAssignedValueField(node.FieldName()) {
+			return
+		}
+		if r.IsIdentifier(node.Type) && node.Label != "" {
+			*out = append(*out, node)
+		}
+		for _, ch := range node.Children {
+			collectIDs(ch, out)
+		}
+	}
+
+	var targetNodes []*treesitter.ASTNode
+	for _, child := range n.Children {
+		if fld := child.FieldName(); fld != "" && r.IsAssignTargetField(fld) {
+			collectIDs(child, &targetNodes)
+		} else if r.IsDeclarator(child.Type) || r.IsLocalVarDeclaration(child.Type) || r.IsAssignment(child.Type) {
+			for _, gc := range child.Children {
+				if gf := gc.FieldName(); gf != "" && r.IsAssignTargetField(gf) {
+					collectIDs(gc, &targetNodes)
+				}
+			}
+		}
+	}
+	if len(targetNodes) > 0 {
+		return targetNodes
+	}
+
+	collectTargetsBeforeOp(n, r, collectIDs, &targetNodes)
+	if len(targetNodes) > 0 {
+		return targetNodes
+	}
+
+	for _, child := range n.Children {
+		if r.IsDeclarator(child.Type) || r.IsLocalVarDeclaration(child.Type) || r.IsAssignment(child.Type) {
+			collectTargetsBeforeOp(child, r, collectIDs, &targetNodes)
+		}
+	}
+	return targetNodes
+}
+
+func collectTargetsBeforeOp(
+	container *treesitter.ASTNode,
+	r *rules.Rules,
+	collectIDs func(*treesitter.ASTNode, *[]*treesitter.ASTNode),
+	out *[]*treesitter.ASTNode,
+) {
+	opIdx := slices.IndexFunc(container.Children, func(c *treesitter.ASTNode) bool {
+		return isAssignmentOperator(c, r)
+	})
+	if opIdx < 0 {
+		return
+	}
+	for _, child := range container.Children[:opIdx] {
+		if child.Label == ":" {
+			break
+		}
+		collectIDs(child, out)
+	}
 }
 
 // promoteDecomposedChildMoves turns extracted sub-expressions into standalone

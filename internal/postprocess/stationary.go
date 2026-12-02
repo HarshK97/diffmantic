@@ -583,6 +583,14 @@ func primaryStatementExpression(stmt *treesitter.ASTNode, r *rules.Rules) *trees
 
 // Across tree-sitter grammars, the RHS value usually sits on the "value" or "right" field.
 func primaryAssignedExpression(stmt *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	rhs := assignedValueNodes(stmt, r)
+	if len(rhs) != 1 {
+		return nil
+	}
+	return unwrapSingleChildWrapper(rhs[0], r)
+}
+
+func assignedValueNodes(stmt *treesitter.ASTNode, r *rules.Rules) []*treesitter.ASTNode {
 	if stmt == nil || r == nil {
 		return nil
 	}
@@ -591,7 +599,7 @@ func primaryAssignedExpression(stmt *treesitter.ASTNode, r *rules.Rules) *treesi
 		if r.IsAssignedValueField(child.FieldName()) {
 			reflectedRHS = append(reflectedRHS, child)
 		}
-		if r.IsDeclarator(child.Type) || r.IsLocalVarDeclaration(child.Type) {
+		if r.IsDeclarator(child.Type) || r.IsLocalVarDeclaration(child.Type) || r.IsAssignment(child.Type) {
 			for _, gc := range child.Children {
 				if r.IsAssignedValueField(gc.FieldName()) {
 					reflectedRHS = append(reflectedRHS, gc)
@@ -599,11 +607,8 @@ func primaryAssignedExpression(stmt *treesitter.ASTNode, r *rules.Rules) *treesi
 			}
 		}
 	}
-	if len(reflectedRHS) == 1 {
-		return unwrapSingleChildWrapper(reflectedRHS[0], r)
-	}
-	if len(reflectedRHS) > 1 {
-		return nil
+	if len(reflectedRHS) > 0 {
+		return reflectedRHS
 	}
 
 	assignContext := findAssignmentOperatorContext(stmt, r)
@@ -623,10 +628,7 @@ func primaryAssignedExpression(stmt *treesitter.ASTNode, r *rules.Rules) *treesi
 		}
 		rhsCandidates = append(rhsCandidates, child)
 	}
-	if len(rhsCandidates) != 1 {
-		return nil
-	}
-	return unwrapSingleChildWrapper(rhsCandidates[0], r)
+	return rhsCandidates
 }
 
 // findAssignmentOperatorContext finds the AST node directly containing the assignment operator
