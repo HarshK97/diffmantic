@@ -184,7 +184,7 @@ func TestRender_TokenLevelHighlighting(t *testing.T) {
 
 	got := Render("a.go", "b.go", src, dst, dr.Envelope, RenderOptions{Color: true, ContextLines: 3, LineNumbers: true})
 
-	// Check ANSI escape codes for move and update token highlights.
+	// Check ANSI escape codes for move, update, and move_update token highlights.
 	if !strings.Contains(got, color.MoveFg) && !strings.Contains(got, color.UpdateFg) {
 		t.Errorf("expected token-level highlight colors in output:\n%q", got)
 	}

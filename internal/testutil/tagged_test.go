@@ -30,16 +30,19 @@ func TestFormatTagged_MoveColorIndices(t *testing.T) {
 	src := `stmtA()
 stmtB()
 stmtC()
+stmtD()
 `
 	spans := []Span{
 		{Line: 0, StartCol: 0, EndCol: 7, Action: "move", ColorIndex: 0},
 		{Line: 1, StartCol: 0, EndCol: 7, Action: "move", ColorIndex: 1},
-		{Line: 2, StartCol: 0, EndCol: 7, Action: "move", ColorIndex: 2},
+		{Line: 2, StartCol: 0, EndCol: 7, Action: "move_update", ColorIndex: 0},
+		{Line: 3, StartCol: 0, EndCol: 7, Action: "move_update", ColorIndex: 2},
 	}
 
 	expected := `<mov>stmtA()</mov>
 <mov1>stmtB()</mov1>
-<mov2>stmtC()</mov2>
+<mUpd>stmtC()</mUpd>
+<mUpd2>stmtD()</mUpd2>
 `
 	AssertTagged(t, src, spans, expected)
 }
