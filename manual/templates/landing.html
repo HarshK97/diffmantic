@@ -7,39 +7,11 @@
   <meta name="description" content="A structural, semantic AST diff engine powered by Tree-sitter.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
   <div class="shell">
-    <header class="topbar">
-      <div class="topbar-inner">
-        <a class="brand" href="index.html">
-          <svg width="32" height="24" viewBox="0 0 32 24" fill="none" aria-hidden="true">
-            <path d="M6 19V6L16 16" stroke="#EDEDED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
-            <circle cx="6" cy="19" r="2.6" fill="#EDEDED"></circle>
-            <circle cx="6" cy="6" r="2.6" fill="#EDEDED"></circle>
-            <circle cx="16" cy="16" r="3" fill="#EDEDED"></circle>
-            <path d="M26 19V6L16 16" stroke="#F05032" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
-            <circle cx="26" cy="19" r="2.6" fill="#F05032"></circle>
-            <circle cx="26" cy="6" r="2.6" fill="#F05032"></circle>
-            <circle cx="16" cy="16" r="2.6" fill="#F05032" stroke="#000000" stroke-width="1"></circle>
-          </svg>
-          <span class="brand-name">diffm</span>
-          {{if .Version}}<span class="version-badge">{{.Version}}</span>{{end}}
-        </a>
-
-        <div class="topbar-actions">
-          {{if .RepoURL}}
-          <a class="star-btn" href="{{.RepoURL}}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5z"></path></svg>
-            <span>Star on GitHub</span>
-          </a>
-          {{end}}
-        </div>
-      </div>
-    </header>
-
     <main class="hero-main">
       <section class="hero" id="install">
         <div class="hero-inner">
@@ -60,7 +32,7 @@
               </div>
 
               <div class="hero-ctas">
-                <a class="btn-primary" href="{{.ManualHref}}">Get started</a>
+                <a class="btn-primary" href="{{.ManualHref}}">Manual</a>
                 {{if .RepoURL}}
                 <a class="btn-secondary" href="{{.RepoURL}}">View on GitHub</a>
                 {{end}}
@@ -68,7 +40,19 @@
             </div>
           </div>
 
-          <div class="hero-diff" aria-label="Terminal diff preview"></div>
+          <div class="hero-diff" aria-label="Terminal diff preview">
+            <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> diffm before.go after.go</div>
+            <pre class="hero-diff-pre"><code>{{.HeroDiff}}</code></pre>
+          </div>
+          <p class="hero-diff-legend" aria-label="Diff color legend">
+            <span class="hero-diff-legend-item"><span class="diff-insert" aria-hidden="true">▌</span>insert</span>
+            <span class="hero-diff-legend-sep" aria-hidden="true">·</span>
+            <span class="hero-diff-legend-item"><span class="diff-delete" aria-hidden="true">▌</span>delete</span>
+            <span class="hero-diff-legend-sep" aria-hidden="true">·</span>
+            <span class="hero-diff-legend-item"><span class="diff-move" aria-hidden="true">▌</span>move</span>
+            <span class="hero-diff-legend-sep" aria-hidden="true">·</span>
+            <span class="hero-diff-legend-item"><span class="diff-update" aria-hidden="true">▌</span>update</span>
+          </p>
         </div>
       </section>
     </main>

@@ -9,10 +9,10 @@
   --on-surface-muted: #8A8A8A;
   --outline: #1F1F1F;
   --outline-strong: #333333;
-  --diff-insert: #A6E3A1;
-  --diff-delete: #F38BA8;
-  --diff-move: #89B4FA;
-  --diff-update: #F9E2AF;
+  --diff-insert: #89d287;
+  --diff-delete: #e74669;
+  --diff-move: #65aaaf;
+  --diff-update: #dab853;
   --radius: 2px;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -88,10 +88,10 @@ button:focus-visible {
 }
 
 .topbar-inner {
-  max-width: 1280px;
+  max-width: 1440px;
   height: 64px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -170,7 +170,7 @@ button:focus-visible {
 }
 
 .hero-inner {
-  max-width: 1280px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 64px 24px;
 }
@@ -223,8 +223,9 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  height: 48px;
   min-width: 288px;
-  padding: 8px 16px;
+  padding: 0 16px;
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius);
@@ -294,7 +295,8 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 16px;
+  height: 48px;
+  padding: 0 20px;
   border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -329,29 +331,139 @@ button:focus-visible {
 }
 
 .hero-diff {
-  margin-top: 48px;
-  min-height: 360px;
-  background: var(--surface);
+  width: 100%;
+  max-width: 1200px;
+  margin: 48px auto 0;
+  background: #000000;
+  color: #c8c8c8;
   border: 1px solid var(--outline);
   border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.hero-diff ::selection {
+  background: #e6e6e6;
+  color: #000000;
+}
+
+.hero-diff-cmd {
+  padding: 18px 24px 8px;
+  background: #000000;
+  color: #c8c8c8;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.hero-diff-prompt {
+  color: var(--primary);
+  user-select: none;
+}
+
+.hero-diff-pre {
+  margin: 0;
+  padding: 0 24px 20px;
+  overflow-x: auto;
+  background: #000000;
+  color: #c8c8c8;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 22px;
+  tab-size: 4;
+  font-variant-ligatures: none;
+}
+
+.hero-diff-pre code {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.hero-diff-legend {
+  margin: 12px auto 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-muted);
+}
+
+.hero-diff-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.hero-diff-legend-sep {
+  color: var(--outline-strong);
+  user-select: none;
+}
+
+.diff-insert {
+  color: var(--diff-insert);
+}
+
+.diff-delete {
+  color: var(--diff-delete);
+}
+
+.diff-move {
+  color: var(--diff-move);
+}
+
+.diff-move-alt {
+  color: #da62dc;
+}
+
+.diff-update {
+  color: var(--diff-update);
+}
+
+.diff-hdr {
+  color: #6fbce2;
+}
+
+.diff-muted {
+  color: #535353;
+}
+
+.diff-bold {
+  font-weight: 700;
+}
+
+.diff-dim {
+  opacity: 0.72;
+}
+
+.diff-italic {
+  font-style: italic;
+}
+
+.diff-underline {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
 }
 
 /* 3-Column Documentation Layout */
 .columns {
   flex: 1;
   width: 100%;
-  max-width: 1280px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 32px;
   display: flex;
   flex-direction: row;
 }
 
 .sidebar {
-  width: 240px;
+  width: 248px;
   flex-shrink: 0;
   border-right: 1px solid var(--outline);
-  padding: 32px 24px 32px 0;
+  padding: 40px 24px 32px 0;
 }
 
 .nav-group {
@@ -404,7 +516,7 @@ button:focus-visible {
 .content {
   flex: 1;
   min-width: 0;
-  padding: 32px 48px 64px;
+  padding: 40px 56px 72px;
 }
 
 .prose h1 {
@@ -449,7 +561,7 @@ button:focus-visible {
 .prose ol,
 .prose blockquote {
   margin: 0 0 16px;
-  max-width: 65ch;
+  max-width: 72ch;
   color: var(--on-surface-muted);
 }
 
@@ -653,9 +765,9 @@ button:focus-visible {
 
 /* Right-hand On This Page */
 .toc {
-  width: 208px;
+  width: 224px;
   flex-shrink: 0;
-  padding: 32px 0 32px 24px;
+  padding: 40px 0 32px 28px;
   border-left: 1px solid var(--outline);
 }
 

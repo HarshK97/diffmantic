@@ -86,7 +86,7 @@ func TestBuildEndToEnd(t *testing.T) {
 	mustWrite("content/index.md", "---\ntitle: Overview\n---\n\n# Overview\n\n## Why AST Diffs\n\n```shell\ndiffm old.go new.go\n```\n")
 	mustWrite("content/guides/git.md", "# Git Setup\n\n## Pager Mode\n\nUse `diffm`.\n")
 
-	if err := build(inDir, outDir); err != nil {
+	if err := build(inDir, outDir, buildOptions{}); err != nil {
 		t.Fatalf("build failed: %v", err)
 	}
 
@@ -148,7 +148,7 @@ func TestBuildRejectsOrphanMarkdown(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(inDir, "content", "index.md"), []byte(`# Hi`), 0o644)
 	_ = os.WriteFile(filepath.Join(inDir, "content", "orphan.md"), []byte(`# Forgotten`), 0o644)
 
-	err := build(inDir, outDir)
+	err := build(inDir, outDir, buildOptions{})
 	if err == nil || !strings.Contains(err.Error(), "orphan.md") {
 		t.Fatalf("expected orphan error, got %v", err)
 	}
@@ -195,7 +195,7 @@ var rootCmd = &cobra.Command{
 	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n")
 	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
 
-	if err := build(inDir, outDir); err != nil {
+	if err := build(inDir, outDir, buildOptions{}); err != nil {
 		t.Fatalf("build failed: %v", err)
 	}
 
@@ -243,5 +243,80 @@ var rootCmd = &cobra.Command{
 		if !strings.Contains(gitHTML, want) {
 			t.Errorf("dist/manual/guides/git.html missing %q\ngot:\n%s", want, gitHTML)
 		}
+	}
+}
+
+func TestAnsiToHTML(t *testing.T) {
+	in := "\x1b[1;94m@@ -5,9 +5,16 @@\x1b[0m\n" +
+		"\x1b[90m 8 \x1b[0m\x1b[1m\x1b[36mfunc f() <T> {\x1b[0m\x1b[2m\x1b[3m\x1b[36m ↳ L22\x1b[0m\n" +
+		"\x1b[1m\x1b[33m30\x1b[0m \x1b[32m+added\x1b[39m \x1b[31m-del\x1b[0m \x1b[1m\x1b[4m\x1b[33mupd\x1b[0m \x1b[35mswap\x1b[0m"
+
+	got := ansiToHTML(in)
+	for _, want := range []string{
+		`<span class="diff-hdr diff-bold">@@ -5,9 +5,16 @@</span>`,
+		`<span class="diff-muted"> 8 </span>`,
+		`<span class="diff-move diff-bold">func f() &lt;T&gt; {</span>`,
+		`<span class="diff-move diff-dim diff-italic"> ↳ L22</span>`,
+		`<span class="diff-update diff-bold">30</span>`,
+		`<span class="diff-insert">+added</span>`,
+		`<span class="diff-delete">-del</span>`,
+		`<span class="diff-update diff-bold diff-underline">upd</span>`,
+		`<span class="diff-move-alt">swap</span>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ansiToHTML output missing %q\ngot:\n%s", want, got)
+		}
+	}
+
+	if strings.Count(got, "<span ") != strings.Count(got, "</span>") {
+		t.Fatalf("unbalanced span tags in:\n%s", got)
+	}
+}
+
+func TestBuildWithHeroDiff(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+	binPath := filepath.Join(tmp, "fake-diffm.sh")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "testdata", "hero"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(inDir, "nav.json"), `{"sections":[{"title":"Manual","pages":["index"]}]}`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<main>{{.Content}}</main>`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<pre><code>{{.HeroDiff}}</code></pre>`, 0o644)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
+	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Start\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "before.go"), "package p\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "after.go"), "package p\n", 0o644)
+	mustWrite(binPath, "#!/bin/sh\nprintf '\\033[1;94m@@ -1 +1 @@\\033[0m\\n\\033[32m+ok\\033[0m\\n'\n", 0o755)
+
+	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	want := `<pre><code><span class="diff-hdr diff-bold">@@ -1 +1 @@</span>` + "\n" + `<span class="diff-insert">+ok</span></code></pre>`
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

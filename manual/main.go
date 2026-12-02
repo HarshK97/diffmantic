@@ -15,8 +15,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -78,6 +80,12 @@ type landingData struct {
 	RepoURL    string
 	ManualHref string
 	InstallCmd string
+	HeroDiff   template.HTML
+}
+
+type buildOptions struct {
+	DiffmBin  string
+	HeroWidth int
 }
 
 type templateData struct {
@@ -149,15 +157,16 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(
 func main() {
 	inDir := flag.String("in", ".", "input directory containing nav.json, content/, templates/, static/")
 	outDir := flag.String("out", "../dist", "output directory for generated HTML")
+	diffmBin := flag.String("diffm", "", "path to diffm binary for rendering the landing hero diff")
 	flag.Parse()
 
-	if err := build(*inDir, *outDir); err != nil {
+	if err := build(*inDir, *outDir, buildOptions{DiffmBin: *diffmBin}); err != nil {
 		fmt.Fprintf(os.Stderr, "manual build failed: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func build(inDir, outDir string) error {
+func build(inDir, outDir string, opts buildOptions) error {
 	absIn, err := filepath.Abs(inDir)
 	if err != nil {
 		return fmt.Errorf("resolve input dir: %w", err)
@@ -225,7 +234,11 @@ func build(inDir, outDir string) error {
 	pagePrefix := ""
 	if landingTmpl != nil {
 		pagePrefix = "manual/"
-		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], absOut); err != nil {
+		heroDiff, err := renderHeroDiff(absIn, opts)
+		if err != nil {
+			return err
+		}
+		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], heroDiff, absOut); err != nil {
 			return err
 		}
 	}
@@ -412,7 +425,7 @@ func extractNodeText(n ast.Node, src []byte) string {
 	return buf.String()
 }
 
-func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug, outDir string) error {
+func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff template.HTML, outDir string) error {
 	outPath := filepath.Join(outDir, "index.html")
 	f, err := os.Create(outPath)
 	if err != nil {
@@ -423,6 +436,7 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug, 
 		RepoURL:    manifest.RepoURL,
 		ManualHref: "manual/" + firstSlug + ".html",
 		InstallCmd: "brew install HarshK97/tap/diffmantic",
+		HeroDiff:   heroDiff,
 	}
 	if err := tmpl.Execute(f, data); err != nil {
 		_ = f.Close()
@@ -432,6 +446,87 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug, 
 		return fmt.Errorf("close %s: %w", outPath, err)
 	}
 	return nil
+}
+
+const defaultHeroWidth = 128
+
+func renderHeroDiff(absIn string, opts buildOptions) (template.HTML, error) {
+	heroDir := filepath.Join(absIn, "testdata", "hero")
+	oldPath := filepath.Join(heroDir, "before.go")
+	newPath := filepath.Join(heroDir, "after.go")
+	if _, err := os.Stat(oldPath); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if _, err := os.Stat(newPath); err != nil {
+		return "", fmt.Errorf("hero diff pair incomplete: %w", err)
+	}
+
+	bin, err := resolveDiffmBinary(absIn, opts.DiffmBin)
+	if err != nil {
+		return "", err
+	}
+
+	width := opts.HeroWidth
+	if width <= 0 {
+		width = defaultHeroWidth
+	}
+
+	cmd := exec.Command(bin, "-f", "side-by-side", "--color=always", oldPath, newPath)
+	cmd.Env = cleanDiffmEnv(width)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("run diffm for hero preview: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+
+	rendered := strings.TrimRight(stdout.String(), "\n")
+	return template.HTML(ansiToHTML(rendered)), nil
+}
+
+func resolveDiffmBinary(absIn, explicit string) (string, error) {
+	if explicit != "" {
+		if filepath.IsAbs(explicit) {
+			return explicit, nil
+		}
+		if _, err := os.Stat(explicit); err == nil {
+			return filepath.Abs(explicit)
+		}
+		return filepath.Join(absIn, explicit), nil
+	}
+
+	exeName := "diffm"
+	if runtime.GOOS == "windows" {
+		exeName = "diffm.exe"
+	}
+	localBin := filepath.Join(filepath.Dir(absIn), exeName)
+	if info, err := os.Stat(localBin); err == nil && !info.IsDir() {
+		return localBin, nil
+	}
+	if pathBin, err := exec.LookPath("diffm"); err == nil {
+		return pathBin, nil
+	}
+	return "", errors.New("diffm binary not found; run 'make build' or pass -diffm")
+}
+
+func cleanDiffmEnv(columns int) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(k, "DIFFM_") {
+			continue
+		}
+		switch k {
+		case "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "COLUMNS", "PAGER", "GIT_PAGER":
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "COLUMNS="+strconv.Itoa(columns))
 }
 
 func writePage(
