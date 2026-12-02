@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -546,5 +547,98 @@ func f() {
 	}
 	if moveCount != 1 {
 		t.Fatalf("expected 1 move action for list element reorder, got %d", moveCount)
+	}
+}
+
+func TestPipeline_SiblingAbsorptionIntoParenthesizedDisjunction(t *testing.T) {
+	src := []byte(`package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if isDecl {
+		return false
+	}
+	if !isDecl && len(src.Children) > 0 && hasPayloadLeaves(src, r) && hasMappedDescendantIn(src, dst, ms) {
+		if !hasSurvivingMappedLeaves(src, dst, ms, r) {
+			return true
+		}
+	}
+	return false
+}
+`)
+	dst := []byte(`package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if isDecl {
+		return false
+	}
+	if len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)) && hasMappedDescendantIn(src, dst, ms) {
+		if !hasSurvivingMappedLeaves(src, dst, ms, r) {
+			return true
+		}
+	}
+	return false
+}
+`)
+
+	res, err := Run(src, dst, "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	testutil.AssertTagged(t, string(src), toTestSpans(res.Envelope.LeftHighlights), `package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if isDecl {
+		return false
+	}
+	if <del>!isDecl &&</del> len(src.Children) > 0 && hasPayloadLeaves(src, r) && hasMappedDescendantIn(src, dst, ms) {
+		if !hasSurvivingMappedLeaves(src, dst, ms, r) {
+			return true
+		}
+	}
+	return false
+}
+`)
+	testutil.AssertTagged(t, string(dst), toTestSpans(res.Envelope.RightHighlights), `package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if isDecl {
+		return false
+	}
+	if len(src.Children) > 0 && <ins>(</ins>hasPayloadLeaves(src, r) <ins>|| hasPayloadLeaves(dst, r))</ins> && hasMappedDescendantIn(src, dst, ms) {
+		if !hasSurvivingMappedLeaves(src, dst, ms, r) {
+			return true
+		}
+	}
+	return false
+}
+`)
+
+	if idx := slices.IndexFunc(res.Envelope.Actions, func(a serialize.Action) bool {
+		return a.Action == "move"
+	}); idx >= 0 {
+		t.Fatalf("unexpected move action in condition rewrite: %+v", res.Envelope.Actions[idx])
 	}
 }

@@ -405,6 +405,9 @@ func recoverTransparentWrappers(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules
 		return
 	}
 
+	t1Block := isBlockLikeContainer(t1)
+	t2Block := isBlockLikeContainer(t2)
+
 	for _, u1 := range uc1 {
 		if m.Has(u1) {
 			continue
@@ -431,19 +434,33 @@ func recoverTransparentWrappers(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules
 			if !TypesMatch(w1.Type, w2.Type, r) {
 				continue
 			}
-
-			sim := substantiveLeafSimilarity(w1, w2, r)
-			var dice float64
-			if m != nil {
-				dice = m.DiceSrc(w1, w2)
+			if hasCrossSideOperatorMismatch(w1, w2, m, r) {
+				continue
 			}
 
-			if sim > 0 || dice > 0 {
-				score := sim + dice
-				if score > bestScore {
-					bestScore = score
-					bestW2 = w2
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			dice := m.DiceSrc(w1, w2)
+			if dice == 0 {
+				// In non-block containers like binary expressions, don't pair wrappers when
+				// one side already holds a mapped child from another sibling.
+				if (!t1Block && hasForeignSiblingDescendant(u2, t1, u1, m.Dst())) ||
+					(!t2Block && hasForeignSiblingDescendant(u1, t2, u2, m.Src())) {
+					continue
 				}
+				if sim < 0.25 {
+					continue
+				}
+				op1 := getOperatorNode(w1, r)
+				op2 := getOperatorNode(w2, r)
+				if op1 != nil && op2 != nil && op1.Label != op2.Label && sim < 0.50 {
+					continue
+				}
+			}
+
+			score := sim + dice
+			if score > bestScore {
+				bestScore = score
+				bestW2 = w2
 			}
 		}
 
@@ -456,6 +473,24 @@ func recoverTransparentWrappers(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules
 			}
 		}
 	}
+}
+
+// hasForeignSiblingDescendant reports whether any descendant of sub already maps
+// to a node inside container outside ownSibling.
+func hasForeignSiblingDescendant(sub, container, ownSibling *treesitter.ASTNode, mapping map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+	if sub == nil || container == nil || mapping == nil {
+		return false
+	}
+	var nodes []*treesitter.ASTNode
+	if sub.Index != nil && sub.PreSize > 0 {
+		nodes = sub.Index.Nodes[sub.ID+1 : sub.ID+sub.PreSize]
+	} else {
+		nodes = sub.Descendants()
+	}
+	return slices.ContainsFunc(nodes, func(d *treesitter.ASTNode) bool {
+		partner := mapping[d]
+		return partner != nil && container.Contains(partner) && !ownSibling.Contains(partner) && partner != ownSibling
+	})
 }
 
 func isSubstantiveChild(c *treesitter.ASTNode, r *rules.Rules) bool {
@@ -552,23 +587,9 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 		return false, 0.0
 	}
 	p1, p2 := u1.Parent, u2.Parent
-	if m != nil && p1 != nil {
-		hasConflict := slices.ContainsFunc(u2.Descendants(), func(d2 *treesitter.ASTNode) bool {
-			src := m.Dst()[d2]
-			return src != nil && p1.Contains(src) && !u1.Contains(src)
-		})
-		if hasConflict {
-			return false, 0.0
-		}
-	}
-	if m != nil && p2 != nil {
-		hasConflict := slices.ContainsFunc(u1.Descendants(), func(d1 *treesitter.ASTNode) bool {
-			dst := m.Src()[d1]
-			return dst != nil && p2.Contains(dst) && !u2.Contains(dst)
-		})
-		if hasConflict {
-			return false, 0.0
-		}
+	if m != nil && (hasForeignSiblingDescendant(u2, p1, u1, m.Dst()) ||
+		hasForeignSiblingDescendant(u1, p2, u2, m.Src())) {
+		return false, 0.0
 	}
 
 	isCall1 := (r != nil && r.IsCall(u1.Type)) || (r == nil && rules.IsCall(u1.Type))
@@ -1094,17 +1115,9 @@ func uniqueTypePairs(
 				}
 			}
 
-			hasSiblingConflict := m != nil && p1 != nil && !isBlockLikeContainer(p1) &&
-				slices.ContainsFunc(n2.Descendants(), func(d2 *treesitter.ASTNode) bool {
-					src := m.Dst()[d2]
-					return src != nil && p1.Contains(src) && !nodes1[0].Contains(src) && src != nodes1[0]
-				})
-			if !hasSiblingConflict && m != nil && p2 != nil && !isBlockLikeContainer(p2) {
-				hasSiblingConflict = slices.ContainsFunc(n1.Descendants(), func(d1 *treesitter.ASTNode) bool {
-					dst := m.Src()[d1]
-					return dst != nil && p2.Contains(dst) && !nodes2[0].Contains(dst) && dst != nodes2[0]
-				})
-			}
+			hasSiblingConflict := m != nil &&
+				((p1 != nil && !isBlockLikeContainer(p1) && hasForeignSiblingDescendant(n2, p1, nodes1[0], m.Dst())) ||
+					(p2 != nil && !isBlockLikeContainer(p2) && hasForeignSiblingDescendant(n1, p2, nodes2[0], m.Src())))
 			if hasSiblingConflict {
 				continue
 			}

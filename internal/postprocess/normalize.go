@@ -374,6 +374,18 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 	if isDecomposedExpressionMove(src, dst, ms, r) {
 		return true
 	}
+
+	// Drop moves with no surviving payload leaves in dst before the reparent rules
+	// below can shield an empty shell (whether from cascade evictions, hollow
+	// keyword matches, or children mapped elsewhere).
+	if len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)) &&
+		!hasSurvivingMappedLeaves(src, dst, ms.Src(), evicted, r) &&
+		(hasMappedDescendantIn(src, dst, ms) ||
+			hasMappedDescendantOutside(src, dst, ms.Src()) ||
+			hasMappedDescendantOutside(dst, src, ms.Dst())) {
+		return true
+	}
+
 	// Keep the move when an intermediate wrapper around src was removed
 	// and src now sits directly inside the same matched outer container.
 	if src.Parent != nil && dst.Parent != nil && src.Parent.Parent != nil && sameScopeDeclaration(src, dst, ms, r) {
@@ -471,15 +483,6 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 			if retention < 0.25 {
 				return true
 			}
-		}
-	}
-
-	// If an enclosing demotion wiped out every real token here, or only hollow keywords
-	// and wrappers matched (no surviving payload leaves), drop the move so we don't
-	// leave an empty shell behind.
-	if len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)) && hasMappedDescendantIn(src, dst, ms) {
-		if !hasSurvivingMappedLeaves(src, dst, ms.Src(), evicted, r) {
-			return true
 		}
 	}
 
