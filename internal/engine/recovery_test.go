@@ -4216,3 +4216,173 @@ func setWidths(opt *Opts, config *Config) {
 		})
 	})
 }
+
+func TestRecoverTransparentWrappers_RejectsSiblingAbsorption(t *testing.T) {
+	runMatch := func(t *testing.T, filename, oldSrc, newSrc string) (*treesitter.ASTNode, *treesitter.ASTNode, []byte, []byte, *MatchResult) {
+		t.Helper()
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		srcAST, err := treesitter.Parse(srcBytes, filename)
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src snippet must parse cleanly: hasError=%v errors=%d", srcAST.HasError, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dstBytes, filename)
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst snippet must parse cleanly: hasError=%v errors=%d", dstAST.HasError, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(srcBytes, dstBytes)
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		return srcAST, dstAST, srcBytes, dstBytes, mr
+	}
+
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := `package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if isDecl {
+		return false
+	}
+	if !isDecl && len(src.Children) > 0 && hasPayloadLeaves(src, r) && hasMappedDescendantIn(src, dst, ms) {
+		if !hasSurvivingMappedLeaves(src, dst, ms, r) {
+			return true
+		}
+	}
+	return false
+}
+`
+		newSrc := `package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if isDecl {
+		return false
+	}
+	if len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)) && hasMappedDescendantIn(src, dst, ms) {
+		if !hasSurvivingMappedLeaves(src, dst, ms, r) {
+			return true
+		}
+	}
+	return false
+}
+`
+		srcAST, dstAST, srcBytes, dstBytes, mr := runMatch(t, "test.go", oldSrc, newSrc)
+
+		// Make sure the deleted "!isDecl && len(src.Children) > 0" clause doesn't map
+		// onto the new "(hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r))" wrapper.
+		testutil.AssertNotMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"!isDecl && len(src.Children) > 0",
+			"hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)",
+		)
+		testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(),
+			"!isDecl && len(src.Children) > 0", "binary_expression",
+		)
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(),
+			"(hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r))", "parenthesized_expression",
+		)
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(),
+			"hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)", "binary_expression",
+		)
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(),
+			"hasPayloadLeaves(dst, r)", "call_expression",
+		)
+
+		// The function header and surviving condition clauses should still match in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"func check(isDecl bool, src, dst *Node, r, ms any) bool",
+			"func check(isDecl bool, src, dst *Node, r, ms any) bool",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"len(src.Children) > 0", "len(src.Children) > 0", "binary_expression",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"hasPayloadLeaves(src, r)", "hasPayloadLeaves(src, r)", "call_expression",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"hasMappedDescendantIn(src, dst, ms)", "hasMappedDescendantIn(src, dst, ms)", "call_expression",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"if !hasSurvivingMappedLeaves(src, dst, ms, r)",
+			"if !hasSurvivingMappedLeaves(src, dst, ms, r)", "if_statement",
+		)
+	})
+
+	t.Run("FullEngine_Python", func(t *testing.T) {
+		oldSrc := `class Node:
+    def __init__(self, children):
+        self.children = children
+
+
+def check(is_decl, src, dst, r, ms):
+    if is_decl:
+        return False
+    if not is_decl and len(src.children) > 0 and has_payload_leaves(src, r) and has_mapped_descendant_in(src, dst, ms):
+        if not has_surviving_mapped_leaves(src, dst, ms, r):
+            return True
+    return False
+`
+		newSrc := `class Node:
+    def __init__(self, children):
+        self.children = children
+
+
+def check(is_decl, src, dst, r, ms):
+    if is_decl:
+        return False
+    if len(src.children) > 0 and (has_payload_leaves(src, r) or has_payload_leaves(dst, r)) and has_mapped_descendant_in(src, dst, ms):
+        if not has_surviving_mapped_leaves(src, dst, ms, r):
+            return True
+    return False
+`
+		srcAST, dstAST, srcBytes, dstBytes, mr := runMatch(t, "test.py", oldSrc, newSrc)
+
+		testutil.AssertNotMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"not is_decl and len(src.children) > 0",
+			"has_payload_leaves(src, r) or has_payload_leaves(dst, r)",
+		)
+		testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(),
+			"not is_decl and len(src.children) > 0", "boolean_operator",
+		)
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(),
+			"(has_payload_leaves(src, r) or has_payload_leaves(dst, r))", "parenthesized_expression",
+		)
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(),
+			"has_payload_leaves(src, r) or has_payload_leaves(dst, r)", "boolean_operator",
+		)
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(),
+			"has_payload_leaves(dst, r)", "call",
+		)
+
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"def check(is_decl, src, dst, r, ms):",
+			"def check(is_decl, src, dst, r, ms):", "function_definition",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"len(src.children) > 0", "len(src.children) > 0", "comparison_operator",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"has_payload_leaves(src, r)", "has_payload_leaves(src, r)", "call",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"if not has_surviving_mapped_leaves(src, dst, ms, r):",
+			"if not has_surviving_mapped_leaves(src, dst, ms, r):", "if_statement",
+		)
+	})
+}

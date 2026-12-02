@@ -1090,6 +1090,76 @@ func TestShouldDemoteMove(t *testing.T) {
 			t.Error("expected move below threshold without cascade degradation to be demoted")
 		}
 	})
+
+	t.Run("demotes hollow one-hop wrapper reparent with zero surviving payload leaves", func(t *testing.T) {
+		oldSrc := []byte(`package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if !isDecl && len(src.Children) > 0 && hasPayloadLeaves(src, r) && hasMappedDescendantIn(src, dst, ms) {
+		return true
+	}
+	return false
+}
+`)
+		newSrc := []byte(`package main
+
+type Node struct {
+	Children []*Node
+}
+
+func check(isDecl bool, src, dst *Node, r, ms any) bool {
+	if len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)) && hasMappedDescendantIn(src, dst, ms) {
+		return true
+	}
+	return false
+}
+`)
+		srcTree, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil || srcTree.HasError || srcTree.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcTree.ParseErrorCount)
+		}
+		dstTree, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil || dstTree.HasError || dstTree.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstTree.ParseErrorCount)
+		}
+
+		mustFind := func(tree *treesitter.ASTNode, src []byte, text, typ string) *treesitter.ASTNode {
+			t.Helper()
+			n, err := testutil.FindNodeByText(tree, src, text, typ)
+			if err != nil {
+				t.Fatalf("find %s (%s): %v", text, typ, err)
+			}
+			return n
+		}
+
+		srcFunc := mustFind(srcTree, oldSrc, "func check(isDecl bool, src, dst *Node, r, ms any) bool", "function_declaration")
+		dstFunc := mustFind(dstTree, newSrc, "func check(isDecl bool, src, dst *Node, r, ms any) bool", "function_declaration")
+		srcParent := mustFind(srcTree, oldSrc, "!isDecl && len(src.Children) > 0 && hasPayloadLeaves(src, r)", "binary_expression")
+		dstParent := mustFind(dstTree, newSrc, "len(src.Children) > 0 && (hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r))", "binary_expression")
+		srcLeft := mustFind(srcTree, oldSrc, "!isDecl && len(src.Children) > 0", "binary_expression")
+		dstInnerOr := mustFind(dstTree, newSrc, "hasPayloadLeaves(src, r) || hasPayloadLeaves(dst, r)", "binary_expression")
+		srcLen := mustFind(srcTree, oldSrc, "len(src.Children) > 0", "binary_expression")
+		dstLen := mustFind(dstTree, newSrc, "len(src.Children) > 0", "binary_expression")
+		srcPayload := mustFind(srcTree, oldSrc, "hasPayloadLeaves(src, r)", "call_expression")
+		dstPayload := mustFind(dstTree, newSrc, "hasPayloadLeaves(src, r)", "call_expression")
+
+		ms := engine.NewMapping()
+		ms.Add(srcTree.Root(), dstTree.Root())
+		ms.Add(srcFunc, dstFunc)
+		ms.Add(srcParent, dstParent)
+		ms.Add(srcLeft, dstInnerOr)
+		ms.Add(srcLen, dstLen)
+		ms.Add(srcPayload, dstPayload)
+
+		if !shouldDemoteMove(srcLeft, dstInnerOr, ms, r) {
+			t.Fatalf("expected hollow one-hop wrapper reparent move (%s -> %s) with zero surviving payload leaves to be demoted",
+				srcLeft.Type, dstInnerOr.Type)
+		}
+	})
 }
 
 func TestNormalizeMovesByStructure_ScopedEviction(t *testing.T) {

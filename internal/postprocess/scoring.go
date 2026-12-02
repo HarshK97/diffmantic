@@ -144,6 +144,23 @@ func hasMappedDescendantIn(src, dst *treesitter.ASTNode, ms *engine.Mapping) boo
 	return false
 }
 
+// hasMappedDescendantOutside reports whether any descendant of from is mapped outside to.
+func hasMappedDescendantOutside(from, to *treesitter.ASTNode, mapping map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+	if from == nil || to == nil || mapping == nil {
+		return false
+	}
+	var nodes []*treesitter.ASTNode
+	if from.Index != nil && from.PreSize > 0 {
+		nodes = from.Index.Nodes[from.ID+1 : from.ID+from.PreSize]
+	} else {
+		nodes = from.Descendants()
+	}
+	return slices.ContainsFunc(nodes, func(d *treesitter.ASTNode) bool {
+		partner, ok := mapping[d]
+		return ok && !to.Contains(partner)
+	})
+}
+
 // computeMoveRetention returns the fraction of payload leaves preserved between
 // src and dst in [0.0, 1.0], counting updated leaves at half weight.
 func computeMoveRetention(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, evicted map[*treesitter.ASTNode]struct{}) float64 {
