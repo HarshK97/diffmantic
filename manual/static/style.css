@@ -164,6 +164,178 @@ button:focus-visible {
   text-decoration: none;
 }
 
+/* Landing Page */
+.hero-main {
+  flex: 1;
+}
+
+.hero-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 64px 24px;
+}
+
+.hero-copy {
+  max-width: 768px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 24px;
+}
+
+.hero-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-style: italic;
+  font-size: 52px;
+  line-height: 58px;
+  letter-spacing: -1.5px;
+  font-weight: 700;
+  color: var(--on-surface);
+}
+
+.hero-title .accent {
+  color: var(--primary);
+}
+
+.hero-subtitle {
+  margin: 0;
+  max-width: 672px;
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 26px;
+  color: var(--on-surface-muted);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.install-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 288px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.install-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface);
+  white-space: nowrap;
+}
+
+.install-cmd code {
+  font-family: var(--font-mono);
+}
+
+.install-prompt {
+  color: var(--primary);
+  user-select: none;
+}
+
+.install-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  background: transparent;
+  color: var(--on-surface-muted);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: color 100ms ease-out, background-color 100ms ease-out;
+}
+
+.install-copy-btn:hover {
+  color: var(--on-surface);
+  background: var(--surface-hover);
+}
+
+.install-copy-btn .icon-check {
+  display: none;
+  color: var(--primary);
+}
+
+.install-copy-btn.is-copied .icon-copy {
+  display: none;
+}
+
+.install-copy-btn.is-copied .icon-check {
+  display: block;
+}
+
+.hero-ctas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.btn-primary,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 100ms ease-out, border-color 100ms ease-out;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 1px solid var(--primary);
+}
+
+.btn-primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  text-decoration: none;
+}
+
+.btn-secondary {
+  background: var(--surface);
+  color: var(--on-surface);
+  border: 1px solid var(--outline);
+}
+
+.btn-secondary:hover {
+  background: var(--surface-hover);
+  border-color: var(--outline-strong);
+  text-decoration: none;
+}
+
+.hero-diff {
+  margin-top: 48px;
+  min-height: 360px;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+}
+
 /* 3-Column Documentation Layout */
 .columns {
   flex: 1;
@@ -543,6 +715,25 @@ button:focus-visible {
 }
 
 @media (max-width: 767px) {
+  .hero-inner {
+    padding: 48px 24px;
+  }
+
+  .hero-title {
+    font-size: 32px;
+    line-height: 38px;
+    letter-spacing: -0.75px;
+  }
+
+  .install-box {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .install-cmd {
+    overflow-x: auto;
+  }
+
   .prose h1 {
     font-size: 26px;
     line-height: 32px;

@@ -41,8 +41,8 @@ uninstall: ## Remove installed binary
 clean: ## Remove built binaries and coverage files
 	rm -rf diffm diffm$(EXE_EXT) dist coverage.out coverage.html
 
-manual: ## Build static HTML manual into dist/manual
-	cd manual && go run . -in . -out ../dist/manual
+manual: ## Build static HTML landing page and manual into dist
+	cd manual && go run . -in . -out ../dist
 
 test: lint test-unit test-e2e ## Run everything
 

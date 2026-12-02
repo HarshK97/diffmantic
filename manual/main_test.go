@@ -153,3 +153,95 @@ func TestBuildRejectsOrphanMarkdown(t *testing.T) {
 		t.Fatalf("expected orphan error, got %v", err)
 	}
 }
+
+func TestBuildLandingAndVersion(t *testing.T) {
+	tmp := t.TempDir()
+	cmdDir := filepath.Join(tmp, "cmd")
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+
+	for _, dir := range []string{
+		cmdDir,
+		filepath.Join(inDir, "content", "guides"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(cmdDir, "root.go"), `package cmd
+var rootCmd = &cobra.Command{
+	Use: "diffm",
+	Version: "0.18.0",
+}
+`)
+	mustWrite(filepath.Join(inDir, "nav.json"), `{
+		"title": "diffm manual",
+		"repoUrl": "https://github.com/HarshK97/diffmantic",
+		"sections": [{"title": "Manual", "pages": ["index", "guides/git"]}]
+	}`)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
+	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n")
+	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
+
+	if err := build(inDir, outDir); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	landingRaw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	landing := string(landingRaw)
+	for _, want := range []string{
+		`<span class="v">v0.18.0</span>`,
+		`<code>brew install HarshK97/tap/diffmantic</code>`,
+		`href="manual/index.html"`,
+	} {
+		if !strings.Contains(landing, want) {
+			t.Errorf("dist/index.html missing %q\ngot:\n%s", want, landing)
+		}
+	}
+
+	manualRaw, err := os.ReadFile(filepath.Join(outDir, "manual", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manualHTML := string(manualRaw)
+	for _, want := range []string{
+		`href="../static/style.css"`,
+		`href="../index.html"`,
+		`<span class="v">v0.18.0</span>`,
+		`href="guides/git.html"`,
+	} {
+		if !strings.Contains(manualHTML, want) {
+			t.Errorf("dist/manual/index.html missing %q\ngot:\n%s", want, manualHTML)
+		}
+	}
+
+	gitRaw, err := os.ReadFile(filepath.Join(outDir, "manual", "guides", "git.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitHTML := string(gitRaw)
+	for _, want := range []string{
+		`href="../../static/style.css"`,
+		`href="../../index.html"`,
+		`href="../index.html"`,
+	} {
+		if !strings.Contains(gitHTML, want) {
+			t.Errorf("dist/manual/guides/git.html missing %q\ngot:\n%s", want, gitHTML)
+		}
+	}
+}

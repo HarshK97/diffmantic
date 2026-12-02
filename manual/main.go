@@ -7,6 +7,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	goast "go/ast"
+	goparser "go/parser"
+	"go/token"
 	"html"
 	"html/template"
 	"io"
@@ -14,6 +17,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -67,6 +71,13 @@ type sidebarItem struct {
 type pageLink struct {
 	Title string
 	Href  string
+}
+
+type landingData struct {
+	Version    string
+	RepoURL    string
+	ManualHref string
+	InstallCmd string
 }
 
 type templateData struct {
@@ -137,7 +148,7 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(
 
 func main() {
 	inDir := flag.String("in", ".", "input directory containing nav.json, content/, templates/, static/")
-	outDir := flag.String("out", "../dist/manual", "output directory for generated HTML")
+	outDir := flag.String("out", "../dist", "output directory for generated HTML")
 	flag.Parse()
 
 	if err := build(*inDir, *outDir); err != nil {
@@ -163,10 +174,20 @@ func build(inDir, outDir string) error {
 	if err != nil {
 		return err
 	}
+	manifest.Version = resolveVersion(absIn, manifest.Version)
 
 	tmpl, err := template.ParseFiles(filepath.Join(absIn, "templates", "layout.html"))
 	if err != nil {
 		return fmt.Errorf("parse layout template: %w", err)
+	}
+
+	landingPath := filepath.Join(absIn, "templates", "landing.html")
+	var landingTmpl *template.Template
+	if _, statErr := os.Stat(landingPath); statErr == nil {
+		landingTmpl, err = template.ParseFiles(landingPath)
+		if err != nil {
+			return fmt.Errorf("parse landing template: %w", err)
+		}
 	}
 
 	orderedSlugs := collectSlugs(manifest)
@@ -201,8 +222,16 @@ func build(inDir, outDir string) error {
 		}
 	}
 
+	pagePrefix := ""
+	if landingTmpl != nil {
+		pagePrefix = "manual/"
+		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], absOut); err != nil {
+			return err
+		}
+	}
+
 	for idx, slug := range orderedSlugs {
-		if err := writePage(tmpl, manifest, orderedSlugs, pages, idx, slug, absOut); err != nil {
+		if err := writePage(tmpl, manifest, orderedSlugs, pages, idx, slug, pagePrefix, absOut); err != nil {
 			return err
 		}
 	}
@@ -383,6 +412,28 @@ func extractNodeText(n ast.Node, src []byte) string {
 	return buf.String()
 }
 
+func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug, outDir string) error {
+	outPath := filepath.Join(outDir, "index.html")
+	f, err := os.Create(outPath)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", outPath, err)
+	}
+	data := landingData{
+		Version:    manifest.Version,
+		RepoURL:    manifest.RepoURL,
+		ManualHref: "manual/" + firstSlug + ".html",
+		InstallCmd: "brew install HarshK97/tap/diffmantic",
+	}
+	if err := tmpl.Execute(f, data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("execute landing template: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", outPath, err)
+	}
+	return nil
+}
+
 func writePage(
 	tmpl *template.Template,
 	manifest navManifest,
@@ -390,9 +441,12 @@ func writePage(
 	pages map[string]*pageMeta,
 	idx int,
 	slug string,
+	pagePrefix string,
 	outDir string,
 ) error {
-	relRoot := relativeRoot(slug)
+	relManual := relativeRoot(slug)
+	fullSlug := pagePrefix + slug
+	relRoot := relativeRoot(fullSlug)
 	page := pages[slug]
 
 	sidebar := make([]sidebarSection, 0, len(manifest.Sections))
@@ -406,7 +460,7 @@ func writePage(
 			items = append(items, sidebarItem{
 				Slug:   s,
 				Title:  p.Title,
-				Href:   relRoot + s + ".html",
+				Href:   relManual + s + ".html",
 				Active: s == slug,
 			})
 		}
@@ -419,11 +473,11 @@ func writePage(
 	var prev, next *pageLink
 	if idx > 0 {
 		p := pages[orderedSlugs[idx-1]]
-		prev = &pageLink{Title: p.Title, Href: relRoot + p.Slug + ".html"}
+		prev = &pageLink{Title: p.Title, Href: relManual + p.Slug + ".html"}
 	}
 	if idx+1 < len(orderedSlugs) {
 		p := pages[orderedSlugs[idx+1]]
-		next = &pageLink{Title: p.Title, Href: relRoot + p.Slug + ".html"}
+		next = &pageLink{Title: p.Title, Href: relManual + p.Slug + ".html"}
 	}
 
 	data := templateData{
@@ -440,7 +494,7 @@ func writePage(
 		Next:        next,
 	}
 
-	outPath := filepath.Join(outDir, filepath.FromSlash(slug)+".html")
+	outPath := filepath.Join(outDir, filepath.FromSlash(fullSlug)+".html")
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return fmt.Errorf("create dir for %s: %w", outPath, err)
 	}
@@ -457,6 +511,82 @@ func writePage(
 		return fmt.Errorf("close %s: %w", outPath, err)
 	}
 	return nil
+}
+
+func resolveVersion(absIn, fallback string) string {
+	if fallback != "" {
+		return formatVersion(fallback)
+	}
+	rootGo := filepath.Join(filepath.Dir(absIn), "cmd", "root.go")
+	v, err := readRootCmdVersion(rootGo)
+	if err != nil {
+		return ""
+	}
+	return formatVersion(v)
+}
+
+func formatVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if strings.HasPrefix(v, "v") {
+		return v
+	}
+	return "v" + v
+}
+
+func readRootCmdVersion(path string) (string, error) {
+	fset := token.NewFileSet()
+	file, err := goparser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		return "", err
+	}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*goast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*goast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if name.Name != "rootCmd" || i >= len(vs.Values) {
+					continue
+				}
+				lit := unwrapCompositeLit(vs.Values[i])
+				if lit == nil {
+					continue
+				}
+				for _, elt := range lit.Elts {
+					kv, ok := elt.(*goast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					key, ok := kv.Key.(*goast.Ident)
+					if !ok || key.Name != "Version" {
+						continue
+					}
+					val, ok := kv.Value.(*goast.BasicLit)
+					if !ok || val.Kind != token.STRING {
+						continue
+					}
+					return strconv.Unquote(val.Value)
+				}
+			}
+		}
+	}
+	return "", errors.New("rootCmd Version not found")
+}
+
+func unwrapCompositeLit(expr goast.Expr) *goast.CompositeLit {
+	if unary, ok := expr.(*goast.UnaryExpr); ok && unary.Op == token.AND {
+		expr = unary.X
+	}
+	lit, _ := expr.(*goast.CompositeLit)
+	return lit
 }
 
 func relativeRoot(slug string) string {

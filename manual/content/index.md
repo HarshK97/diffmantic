@@ -8,7 +8,7 @@ description: Structural, semantic AST diffing powered by Tree-sitter.
 Placeholder page for the `diffm` manual. Chapters will live in `manual/content/*.md` and are ordered via `manual/nav.json`.
 
 ```shell
-# Build static manual into dist/manual
+# Build static landing page and manual into dist
 make manual
 ```
 
