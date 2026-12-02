@@ -221,6 +221,146 @@ func normalizeMovesByStructure(es *actions.EditScript, ms *engine.Mapping) *acti
 	return result
 }
 
+// splitMovedUpdates turns code Update actions inside a surviving Move into Delete + Insert
+// and unmaps them. Waiting until the end of Collapse lets matching and subtree checks use
+// those pairs first, then splits moved code edits so they render as red/green changes.
+func splitMovedUpdates(es *actions.EditScript, ms *engine.Mapping) *actions.EditScript {
+	if es == nil || ms == nil {
+		return es
+	}
+	activeMoves := make(map[*treesitter.ASTNode]*treesitter.ASTNode)
+	hasUpdates := false
+	for _, a := range es.Actions() {
+		if a.Type == actions.Move && a.Node != nil {
+			if dst := cmp.Or(a.DestNode, ms.Src()[a.Node]); dst != nil {
+				activeMoves[a.Node] = dst
+			}
+		} else if a.Type == actions.Update && a.Node != nil {
+			hasUpdates = true
+		}
+	}
+	if len(activeMoves) == 0 || !hasUpdates {
+		return es
+	}
+
+	isInsideActiveMove := func(src, dst *treesitter.ASTNode) bool {
+		for curr := src; curr != nil; curr = curr.Parent {
+			if dstAnc, ok := activeMoves[curr]; ok {
+				if dstAnc == dst || dstAnc.Contains(dst) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	toUnmap := make(map[*treesitter.ASTNode]struct{})
+	splitUpdates := make(map[*treesitter.ASTNode]*treesitter.ASTNode)
+	var splitSrcSubtrees, splitDstSubtrees map[*treesitter.ASTNode]struct{}
+	for _, a := range es.Actions() {
+		if a.Type != actions.Update || a.Node == nil {
+			continue
+		}
+		dstNode := cmp.Or(a.DestNode, ms.Src()[a.Node])
+		if dstNode == nil || !isInsideActiveMove(a.Node, dstNode) || isMovedTextUpdate(a.Node, dstNode) {
+			continue
+		}
+		splitUpdates[a.Node] = dstNode
+		toUnmap[a.Node] = struct{}{}
+		if len(a.Node.Children) > 0 {
+			if splitSrcSubtrees == nil {
+				splitSrcSubtrees = make(map[*treesitter.ASTNode]struct{})
+			}
+			splitSrcSubtrees[a.Node] = struct{}{}
+			for _, desc := range a.Node.PostOrder() {
+				if desc != a.Node && ms.Has(desc) {
+					toUnmap[desc] = struct{}{}
+				}
+			}
+		}
+		if len(dstNode.Children) > 0 {
+			if splitDstSubtrees == nil {
+				splitDstSubtrees = make(map[*treesitter.ASTNode]struct{})
+			}
+			splitDstSubtrees[dstNode] = struct{}{}
+		}
+	}
+	if len(splitUpdates) == 0 {
+		return es
+	}
+
+	out := actions.NewEditScript()
+	for _, a := range es.Actions() {
+		if a.Type == actions.Update && a.Node != nil {
+			if dstNode, ok := splitUpdates[a.Node]; ok {
+				if hasAncestorIn(a.Node, splitSrcSubtrees) {
+					continue
+				}
+				out.Add(actions.Action{
+					Type:    actions.Delete,
+					Node:    a.Node,
+					Parent:  a.Node.Parent,
+					Subtree: len(a.Node.Children) > 0,
+				})
+				out.Add(actions.Action{
+					Type:     actions.Insert,
+					Node:     dstNode,
+					Parent:   dstNode.Parent,
+					Position: dstNode.ChildIndex(),
+					Subtree:  len(dstNode.Children) > 0,
+				})
+				continue
+			}
+		}
+		if a.Node != nil {
+			if a.Type == actions.Move {
+				if _, unmapped := toUnmap[a.Node]; unmapped {
+					continue
+				}
+			}
+			if a.Type == actions.Insert {
+				if hasAncestorIn(a.Node, splitDstSubtrees) {
+					continue
+				}
+			} else if hasAncestorIn(a.Node, splitSrcSubtrees) {
+				continue
+			}
+		}
+		out.Add(a)
+	}
+	ms.RemoveSet(toUnmap)
+	return out
+}
+
+func hasAncestorIn(n *treesitter.ASTNode, set map[*treesitter.ASTNode]struct{}) bool {
+	if len(set) == 0 || n == nil {
+		return false
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if _, ok := set[p]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// isMovedTextUpdate reports whether src and dst are a comment or leaf string literal
+// that should stay Update inside a move so word-level diffing can run.
+// DiffComments uses synthetic parents, so AST comments only hit this in direct calls.
+func isMovedTextUpdate(src, dst *treesitter.ASTNode) bool {
+	if src == nil || dst == nil {
+		return false
+	}
+	if src.IsComment() {
+		return true
+	}
+	r := rules.Get(src.GetLanguage())
+	if r == nil {
+		return false
+	}
+	return r.IsString(src.Type) && r.IsString(dst.Type) && len(src.Children) == 0 && len(dst.Children) == 0
+}
+
 // isSubtreeDemotion checks whether demoting this move replaces the entire subtree,
 // or just re-frames delimiters like () or {}.
 func isSubtreeDemotion(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, evicted map[*treesitter.ASTNode]struct{}) (deleteSubtree, insertSubtree bool) {

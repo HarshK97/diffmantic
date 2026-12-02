@@ -2333,7 +2333,7 @@ func run() {
 func run() {
 	<mov>if cond {</mov>
 <mov>		step1()</mov>
-<mov>		println("status </mov><mUpd>ok</mUpd><mov>")</mov>
+<mov>		println("status </mov><del>ok</del><mov>")</mov>
 <mov>		step2()</mov>
 <mov>	}</mov>
 	keep1()
@@ -2353,7 +2353,7 @@ func run() {
 	keep5()
 	<mov>if cond {</mov>
 <mov>		step1()</mov>
-<mov>		println("status </mov><mUpd>error</mUpd><mov>")</mov>
+<mov>		println("status </mov><ins>error</ins><mov>")</mov>
 <mov>		step2()</mov>
 <mov>	}</mov>
 }
