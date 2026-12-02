@@ -597,9 +597,11 @@ func spanASTLength(sp internalSpan, side string) int {
 }
 
 // parseSpanActionPriority assigns tiebreaker priorities when two spans have identical AST lengths.
-// Higher values win: update (4) > move (3) > insert (2) > delete (1).
+// Higher values win: move_update (5) > update (4) > move (3) > insert (2) > delete (1).
 func parseSpanActionPriority(act string) int {
 	switch act {
+	case "move_update":
+		return 5
 	case "update":
 		return 4
 	case "move":
@@ -720,11 +722,8 @@ checkOverlap:
 			if action == "move" {
 				colorIdx = resolveMoveColor(winner.actRef)
 			} else if action == "update" && moveSpan != nil {
-				if side == "right" {
-					action = "insert"
-				} else {
-					action = "delete"
-				}
+				action = "move_update"
+				colorIdx = resolveMoveColor(moveSpan.actRef)
 			}
 			segments = append(segments, internalSpan{
 				startCol:       segStart,
@@ -743,7 +742,7 @@ checkOverlap:
 	cur := segments[0]
 	for i := 1; i < len(segments); i++ {
 		canCoalesce := segments[i].action == cur.action && segments[i].startCol == cur.endCol
-		if canCoalesce && cur.action == "move" {
+		if canCoalesce && (cur.action == "move" || cur.action == "move_update") {
 			// Don't merge move segments across different actions or color slots.
 			if cur.actRef != segments[i].actRef || cur.moveColorIndex != segments[i].moveColorIndex {
 				canCoalesce = false

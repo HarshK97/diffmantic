@@ -151,7 +151,7 @@ func Collapse(
 			result.Add(*a)
 		}
 	}
-	return splitMovedUpdates(result, ms)
+	return result
 }
 
 // KillChildren marks all descendant actions as suppressed under a collapsed subtree.

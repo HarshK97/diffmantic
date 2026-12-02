@@ -16,13 +16,13 @@ type Span struct {
 	Line       int    // 0-based line index matching Diffmantic HighlightSpan.Line
 	StartCol   int    // 0-based byte offset within line
 	EndCol     int    // 0-based byte offset within line
-	Action     string // "delete", "insert", "update", "move"
-	ColorIndex int    // 0: default (<mov>), 1: (<mov1>), 2: (<mov2>)
+	Action     string // "delete", "insert", "update", "move", "move_update"
+	ColorIndex int    // 0: default (<mov>/<mUpd>), 1: (<mov1>/<mUpd1>), 2: (<mov2>/<mUpd2>)
 }
 
 // Matches tag vocabulary tokens that must be escaped if found literally in source text.
 // Matches either literal \<tag or literal <tag (or closing \</tag or </tag).
-var tagVocabEscRegex = regexp.MustCompile(`(\\?)(</?(?:del|ins|upd|mov\d*)(?:[\s>]|$))`)
+var tagVocabEscRegex = regexp.MustCompile(`(\\?)(</?(?:del|ins|upd|mov\d*|mUpd\d*)(?:[\s>]|$))`)
 
 func escapeTagVocabulary(text string) string {
 	return tagVocabEscRegex.ReplaceAllStringFunc(text, func(m string) string {
@@ -49,13 +49,18 @@ func actionTagName(action string, colorIndex int) string {
 			return "mov"
 		}
 		return fmt.Sprintf("mov%d", colorIndex)
+	case "move_update":
+		if colorIndex == 0 {
+			return "mUpd"
+		}
+		return fmt.Sprintf("mUpd%d", colorIndex)
 	default:
 		return act
 	}
 }
 
 // FormatTagged renders the source string with highlight spans converted into inline semantic tags
-// (<del>, <ins>, <upd>, <mov>), while leaving unchanged context completely silent.
+// (<del>, <ins>, <upd>, <mov>, <mUpd>), while leaving unchanged context completely silent.
 //
 // Rules enforced:
 //  1. Overlap: Spans on the same line must be strictly disjoint. Overlapping spans trigger a fatal error.

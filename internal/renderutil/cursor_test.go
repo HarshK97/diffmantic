@@ -13,6 +13,7 @@ func TestSpanCursor_DisjointMapping(t *testing.T) {
 		{StartCol: 12, EndCol: 16, Action: "move"},
 		{StartCol: 20, EndCol: 22, Action: "delete"},
 		{StartCol: 25, EndCol: 30, Action: "insert"},
+		{StartCol: 35, EndCol: 40, Action: "move_update"},
 	}
 
 	cursor := NewSpanCursor(spans)
@@ -56,8 +57,13 @@ func TestSpanCursor_DisjointMapping(t *testing.T) {
 		{col: 29, want: color.ActionInsert},
 		{col: 30, want: color.ActionNone},
 
+		// Fifth span: [35, 40) move_update
+		{col: 35, want: color.ActionMoveUpdate},
+		{col: 39, want: color.ActionMoveUpdate},
+		{col: 40, want: color.ActionNone},
+
 		// Past end of all spans
-		{col: 31, want: color.ActionNone},
+		{col: 41, want: color.ActionNone},
 		{col: 100, want: color.ActionNone},
 	}
 

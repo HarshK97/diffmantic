@@ -872,27 +872,25 @@ func f() {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
+	// Initializer statement moves out with := updated to =.
 	foundMove := slices.ContainsFunc(res.Envelope.Actions, func(a serialize.Action) bool {
 		return a.Action == "move" && a.Node.Type == "short_var_declaration"
 	})
-	foundDelete := slices.ContainsFunc(res.Envelope.Actions, func(a serialize.Action) bool {
-		return a.Action == "delete" && a.Node.Type == "assignment_operator_literal"
-	})
-	foundInsert := slices.ContainsFunc(res.Envelope.Actions, func(a serialize.Action) bool {
-		return a.Action == "insert" && a.Node.Type == "assignment_operator_literal"
+	foundUpdate := slices.ContainsFunc(res.Envelope.Actions, func(a serialize.Action) bool {
+		return a.Action == "update" && a.Node.Type == "assignment_operator_literal"
 	})
 	if !foundMove {
 		t.Error("expected move action on short_var_declaration when moving out of if statement")
 	}
-	if !foundDelete || !foundInsert {
-		t.Errorf("expected delete+insert actions on assignment operator (:= -> =) inside move, got del=%v ins=%v", foundDelete, foundInsert)
+	if !foundUpdate {
+		t.Error("expected update action on assignment operator (:= -> =)")
 	}
 
 	// The now-redundant semicolon in the if header should be highlighted as deleted.
 	testutil.AssertTagged(t, string(src), toTestSpans(res.Envelope.LeftHighlights), `package main
 
 func f() {
-	if <mov>body </mov><del>:=</del><mov> findBodyBlock(node, r)</mov><del>;</del> body != nil && isTrivialJumpBody(body, r) {
+	if <mov>body </mov><mUpd>:=</mUpd><mov> findBodyBlock(node, r)</mov><del>;</del> body != nil && isTrivialJumpBody(body, r) {
 		score -= 20
 	}
 }
@@ -902,33 +900,13 @@ func f() {
 func f() {
 	<ins>body := node</ins>
 	<ins>if !r.IsBlock(node.Type) {</ins>
-		<mov>body </mov><ins>=</ins><mov> findBodyBlock(node, r)</mov>
+		<mov>body </mov><mUpd>=</mUpd><mov> findBodyBlock(node, r)</mov>
 	<ins>}</ins>
 	if body != nil && isTrivialJumpBody(body, r) {
 		score -= 20
 	}
 }
 `)
-}
-
-func TestPipeline_ReorderedTemplateStringDropsSelfMoveAndSplits(t *testing.T) {
-	src := []byte("function run(a, stay1, stay2) {\n  return foo(`hello ${a} ok`, stay1, stay2);\n}\n")
-	dst := []byte("function run(a, stay1, stay2) {\n  return foo(stay1, stay2, `hello ${a} err`);\n}\n")
-
-	res, err := Run(src, dst, "old.js", "new.js", DiffOptions{
-		EnvelopeOpts: serialize.EnvelopeOptions{
-			IncludeActions:    true,
-			IncludeHighlights: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	testutil.AssertTagged(t, string(src), toTestSpans(res.Envelope.LeftHighlights),
-		"function run(a, stay1, stay2) {\n  return foo(<del>`hello ${a} ok`,</del> stay1, stay2);\n}\n")
-	testutil.AssertTagged(t, string(dst), toTestSpans(res.Envelope.RightHighlights),
-		"function run(a, stay1, stay2) {\n  return foo(stay1, stay2<ins>, `hello ${a} err`</ins>);\n}\n")
 }
 
 func TestPipeline_ShortenedCompoundIdentifierImports(t *testing.T) {

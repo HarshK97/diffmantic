@@ -550,26 +550,27 @@ func TestPartitionDisjointSpans_CoextensiveDuplicates(t *testing.T) {
 
 func TestPartitionDisjointSpans_UpdateInsideMove(t *testing.T) {
 	fileBytes := []byte("abcdef\n")
-	// An update inside a move becomes delete on the left, keeping the outer move segments.
+	// An update inside a move promotes to move_update, flanked by the outer move segments.
+	// [0,2) move, [2,4) move_update, [4,6) move.
 	actions := []Action{
 		{Action: "move", Node: &NodeRef{Type: "stmt", StartByte: 0, EndByte: 6}},
 		{Action: "update", Node: &NodeRef{Type: "id", StartByte: 2, EndByte: 4}},
 	}
 	spans := BuildHighlightSpans(fileBytes, actions, "left")
-	testutil.AssertTagged(t, string(fileBytes), toTestSpans(spans), "<mov>ab</mov><del>cd</del><mov>ef</mov>\n")
+	testutil.AssertTagged(t, string(fileBytes), toTestSpans(spans), "<mov>ab</mov><mUpd>cd</mUpd><mov>ef</mov>\n")
 }
 
 func TestPartitionDisjointSpans_ThreeWayNesting(t *testing.T) {
 	fileBytes := []byte("0123456789abcdef\n")
 	// Three-way conflict: delete [0,16), move [0,16), and nested update [2,5).
-	// Move beats delete on tiebreak; the narrower update wins on [2,5) and becomes delete on the left.
+	// Move beats delete on tiebreak; update beats move on AST specificity and promotes to move_update.
 	actions := []Action{
 		{Action: "delete", Node: &NodeRef{Type: "stmt", StartByte: 0, EndByte: 16}},
 		{Action: "move", Node: &NodeRef{Type: "stmt", StartByte: 0, EndByte: 16}},
 		{Action: "update", Node: &NodeRef{Type: "id", StartByte: 2, EndByte: 5}},
 	}
 	spans := BuildHighlightSpans(fileBytes, actions, "left")
-	testutil.AssertTagged(t, string(fileBytes), toTestSpans(spans), "<mov>01</mov><del>234</del><mov>56789abcdef</mov>\n")
+	testutil.AssertTagged(t, string(fileBytes), toTestSpans(spans), "<mov>01</mov><mUpd>234</mUpd><mov>56789abcdef</mov>\n")
 }
 
 func TestPartitionDisjointSpans_NilActionRefFallback(t *testing.T) {
@@ -639,9 +640,9 @@ func TestPartitionLineSpans_DifferentMoveColorsNotCoalesced(t *testing.T) {
 	}
 }
 
-func TestPartitionLineSpans_UpdateInsideMoveSplitsBySide(t *testing.T) {
-	// Updates inside a moved block become delete on the left and insert on the right.
-	// Surrounding segments keep the move's color slot.
+func TestPartitionLineSpans_MoveUpdateInheritsEnclosingMoveColor(t *testing.T) {
+	// Edits inside a moved block should keep the surrounding move's color
+	// instead of falling back to default slot 0.
 	actMove := Action{
 		Action:         "move",
 		MoveColorIndex: 1,
@@ -657,20 +658,15 @@ func TestPartitionLineSpans_UpdateInsideMoveSplitsBySide(t *testing.T) {
 		{startCol: 10, endCol: 15, action: "update", actRef: &actUpdate},
 	}
 
-	partitionedRight := partitionLineSpans(spans, "right", nil, nil)
-	if len(partitionedRight) != 3 {
-		t.Fatalf("expected 3 partitioned spans on right, got %d: %+v", len(partitionedRight), partitionedRight)
+	partitioned := partitionLineSpans(spans, "right", nil, nil)
+	if len(partitioned) != 3 {
+		t.Fatalf("expected 3 partitioned spans, got %d: %+v", len(partitioned), partitioned)
 	}
-	if partitionedRight[1].action != "insert" {
-		t.Errorf("expected right span 1 action to be insert, got %s", partitionedRight[1].action)
+	if partitioned[1].action != "move_update" {
+		t.Errorf("expected span 1 action to be move_update, got %s", partitioned[1].action)
 	}
-	if partitionedRight[0].moveColorIndex != 1 || partitionedRight[2].moveColorIndex != 1 {
-		t.Errorf("expected flanking move spans to preserve color 1, got %d and %d", partitionedRight[0].moveColorIndex, partitionedRight[2].moveColorIndex)
-	}
-
-	partitionedLeft := partitionLineSpans(spans, "left", nil, nil)
-	if len(partitionedLeft) != 3 || partitionedLeft[1].action != "delete" {
-		t.Errorf("expected left span 1 action to be delete, got %+v", partitionedLeft)
+	if partitioned[1].moveColorIndex != 1 {
+		t.Errorf("expected span 1 moveColorIndex to be 1, got %d", partitioned[1].moveColorIndex)
 	}
 }
 
@@ -1470,7 +1466,7 @@ func TestCommentTriviaHighlighting_Unit(t *testing.T) {
 	testutil.AssertTagged(t, string(srcBytes), toTestSpans(spans),
 		"<mov1>// Doc for relocated function</mov1>\n<mov1>func Relocated() {}</mov1>\n")
 
-	// An update inside a moved comment becomes delete on the left; the rest stays moved.
+	// An update action inside the moved comment promotes to move_update.
 	updAct := Action{
 		Action: "update",
 		Node: &NodeRef{
@@ -1482,7 +1478,7 @@ func TestCommentTriviaHighlighting_Unit(t *testing.T) {
 	}
 	spansWithUpd := BuildHighlightSpans(srcBytes, []Action{act, updAct}, "left", extra)
 	testutil.AssertTagged(t, string(srcBytes), toTestSpans(spansWithUpd),
-		"<mov1>// Doc </mov1><del>for reloc</del><mov1>ated function</mov1>\n<mov1>func Relocated() {}</mov1>\n")
+		"<mov1>// Doc </mov1><mUpd1>for reloc</mUpd1><mov1>ated function</mov1>\n<mov1>func Relocated() {}</mov1>\n")
 
 	// Deleted comments shouldn't get marked as moved, even if attached to a moved node.
 	delAct := Action{
@@ -2948,7 +2944,7 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		}
 	})
 
-	t.Run("MovedStringWordDiff", func(t *testing.T) {
+	t.Run("MoveUpdateComposition", func(t *testing.T) {
 		oldSrc := "package main\n\nfunc run() {\n\tif cond {\n\t\tstep1()\n\t\tprintln(\"hello wrld\")\n\t\tstep2()\n\t}\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n}\n"
 		newSrc := "package main\n\nfunc run() {\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n\tif cond {\n\t\tstep1()\n\t\tprintln(\"hello world\")\n\t\tstep2()\n\t}\n}\n"
 		srcBytes := []byte(oldSrc)
@@ -2979,11 +2975,11 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		hasMoveUpdate := slices.ContainsFunc(env.LeftHighlights, func(s HighlightSpan) bool {
 			return s.Action == "move_update"
 		})
-		if hasMoveUpdate {
-			t.Fatalf("expected zero move_update spans in moved+updated string, got %+v", env.LeftHighlights)
+		if !hasMoveUpdate {
+			t.Fatalf("expected move_update span in moved+updated string, got %+v", env.LeftHighlights)
 		}
-		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "package main\n\nfunc run() {\n\t<mov>if cond {</mov>\n<mov>\t\tstep1()</mov>\n<mov>\t\tprintln(\"hello </mov><del>wrld</del><mov>\")</mov>\n<mov>\t\tstep2()</mov>\n<mov>\t}</mov>\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n}\n")
-		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\n\nfunc run() {\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n\t<mov>if cond {</mov>\n<mov>\t\tstep1()</mov>\n<mov>\t\tprintln(\"hello </mov><ins>world</ins><mov>\")</mov>\n<mov>\t\tstep2()</mov>\n<mov>\t}</mov>\n}\n")
+		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "package main\n\nfunc run() {\n\t<mov>if cond {</mov>\n<mov>\t\tstep1()</mov>\n<mov>\t\tprintln(\"hello </mov><mUpd>wrld</mUpd><mov>\")</mov>\n<mov>\t\tstep2()</mov>\n<mov>\t}</mov>\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n}\n")
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\n\nfunc run() {\n\tkeep1()\n\tkeep2()\n\tkeep3()\n\tkeep4()\n\tkeep5()\n\t<mov>if cond {</mov>\n<mov>\t\tstep1()</mov>\n<mov>\t\tprintln(\"hello </mov><mUpd>world</mUpd><mov>\")</mov>\n<mov>\t\tstep2()</mov>\n<mov>\t}</mov>\n}\n")
 	})
 
 	t.Run("MultilineStringWithoutIncludeAlignment", func(t *testing.T) {

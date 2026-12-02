@@ -1079,7 +1079,7 @@ func TestAssignMoveColors_FullEngine(t *testing.T) {
 	collectMoves := func(env *Envelope) []Action {
 		var moves []Action
 		for _, a := range env.Actions {
-			if a.Action == "move" {
+			if a.Action == "move" || a.Action == "move_update" {
 				moves = append(moves, a)
 			}
 		}
@@ -1252,7 +1252,7 @@ func process() {
 		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), `package main
 
 func process() {
-	<mov>if </mov><del>cond1</del><mov> {</mov>
+	<mov>if </mov><mUpd>cond1</mUpd><mov> {</mov>
 <mov>		moveA()</mov>
 <mov>	}</mov>
 	keep1()
@@ -1271,7 +1271,7 @@ func process() {
 	keep2()
 	keep3()
 	keep4()
-	<mov>if </mov><ins>condTarget</ins><mov> {</mov>
+	<mov>if </mov><mUpd>condTarget</mUpd><mov> {</mov>
 <mov>		moveA()</mov>
 <mov>	}</mov>
 	<mov1>moveB()</mov1>
@@ -2082,7 +2082,9 @@ func process() {
 			}
 		}
 
-		// 2. In-order statements keep slot 0 (<mov>); the reordered statement gets slot 1 (<mov1>) with inner edits as <del>/<ins>.
+		// 2. Whole-snippet tagged assertions: in-order container and statements share slot 0 (<mov>),
+		// while the reordered statement takes contrasting slot 1 (<mov1>/<mUpd1>),
+		// and extraHeader/extraFooter statements stay untouched context.
 		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), `package main
 
 func process() {
@@ -2092,7 +2094,7 @@ func process() {
 	<mov>for i := range n1 {</mov>
 		<mov>for j := range n2 {</mov>
 			<mov>calc()</mov>
-			<del>canPair</del><mov1>[i][j] = </mov1><del>ok</del>
+			<mUpd1>canPair</mUpd1><mov1>[i][j] = </mov1><del>ok</del>
 			<mov>sim[i][j] = score</mov>
 		<mov>}</mov>
 	<mov>}</mov>
@@ -2116,7 +2118,7 @@ func process() {
 			<ins>if ok {</ins>
 				<mov>sim[i][j] = score</mov>
 			<ins>} else {</ins>
-				<ins>sim</ins><mov1>[i][j] = </mov1><ins>-1.0</ins>
+				<mUpd1>sim</mUpd1><mov1>[i][j] = </mov1><ins>-1.0</ins>
 			<ins>}</ins>
 		<mov>}</mov>
 	<mov>}</mov>
@@ -3244,7 +3246,7 @@ fn _make_process_from_less_path() -> Command {
 	var extractedBlockGid string
 	var foundExtractedBlock bool
 	for _, a := range env.Actions {
-		if a.Action != "move" {
+		if a.Action != "move" && a.Action != "move_update" {
 			continue
 		}
 		if a.Node != nil && a.Node.Type == "match_arm" {

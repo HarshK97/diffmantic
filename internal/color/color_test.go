@@ -94,6 +94,7 @@ func TestActionKind_String(t *testing.T) {
 		{ActionInsert, "insert"},
 		{ActionUpdate, "update"},
 		{ActionMove, "move"},
+		{ActionMoveUpdate, "move_update"},
 		{ActionMove1, "move"},
 		{ActionKind(-2), "unknown"},
 		{ActionKind(99), "unknown"},
@@ -122,13 +123,22 @@ func TestMovePalette(t *testing.T) {
 		t.Errorf("expected slot 3 (wrapped) to be Move1Fg, got %q", MoveFgForSlot(3))
 	}
 
-	if MoveActionKindForSlot(0) != ActionMove {
+	if MoveActionKindForSlot(0, false) != ActionMove {
 		t.Errorf("expected slot 0 move to be ActionMove")
 	}
-	if MoveActionKindForSlot(1) != ActionMove1 {
+	if MoveActionKindForSlot(1, false) != ActionMove1 {
 		t.Errorf("expected slot 1 move to be ActionMove1")
 	}
-	if MoveActionKindForSlot(2) != ActionMove {
+	if MoveActionKindForSlot(2, false) != ActionMove {
 		t.Errorf("expected slot 2 move (wrapped) to be ActionMove")
+	}
+	if MoveActionKindForSlot(0, true) != ActionMoveUpdate {
+		t.Errorf("expected slot 0 update to be ActionMoveUpdate")
+	}
+	if MoveActionKindForSlot(1, true) != ActionMoveUpdate {
+		t.Errorf("expected slot 1 update to be ActionMoveUpdate")
+	}
+	if MoveActionKindForSlot(2, true) != ActionMoveUpdate {
+		t.Errorf("expected slot 2 update (wrapped) to be ActionMoveUpdate")
 	}
 }
