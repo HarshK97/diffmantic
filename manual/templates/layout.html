@@ -15,17 +15,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <a class="brand" href="{{.RelRoot}}index.html">
-          <svg width="32" height="24" viewBox="0 0 32 24" fill="none" aria-hidden="true">
-            <path d="M6 19V6L16 16" stroke="#EDEDED" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
-            <circle cx="6" cy="19" r="2.6" fill="#EDEDED"></circle>
-            <circle cx="6" cy="6" r="2.6" fill="#EDEDED"></circle>
-            <circle cx="16" cy="16" r="3" fill="#EDEDED"></circle>
-            <path d="M26 19V6L16 16" stroke="#F05032" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
-            <circle cx="26" cy="19" r="2.6" fill="#F05032"></circle>
-            <circle cx="26" cy="6" r="2.6" fill="#F05032"></circle>
-            <circle cx="16" cy="16" r="2.6" fill="#F05032" stroke="#000000" stroke-width="1"></circle>
-          </svg>
-          <span class="brand-name">diffm</span>
+          <span class="brand-name">diff<span class="accent">m</span></span>
           {{if .Version}}<span class="version-badge">{{.Version}}</span>{{end}}
         </a>
 
@@ -55,30 +45,32 @@
       </aside>
 
       <main class="content">
-        <article class="prose">
-          {{.Content}}
-        </article>
+        <div class="content-inner">
+          <article class="prose">
+            {{.Content}}
+          </article>
 
-        {{if or .Prev .Next}}
-        <nav class="pager" aria-label="Page navigation">
-          <div>
-            {{if .Prev}}
-            <a class="pager-link" href="{{.Prev.Href}}">
-              <span class="pager-dir">Previous</span>
-              <span class="pager-title">{{.Prev.Title}}</span>
-            </a>
-            {{end}}
-          </div>
-          <div class="pager-next">
-            {{if .Next}}
-            <a class="pager-link" href="{{.Next.Href}}">
-              <span class="pager-dir">Next</span>
-              <span class="pager-title">{{.Next.Title}}</span>
-            </a>
-            {{end}}
-          </div>
-        </nav>
-        {{end}}
+          {{if or .Prev .Next}}
+          <nav class="pager" aria-label="Page navigation">
+            <div>
+              {{if .Prev}}
+              <a class="pager-link" href="{{.Prev.Href}}">
+                <span class="pager-dir">Previous</span>
+                <span class="pager-title">{{.Prev.Title}}</span>
+              </a>
+              {{end}}
+            </div>
+            <div class="pager-next">
+              {{if .Next}}
+              <a class="pager-link" href="{{.Next.Href}}">
+                <span class="pager-dir">Next</span>
+                <span class="pager-title">{{.Next.Title}}</span>
+              </a>
+              {{end}}
+            </div>
+          </nav>
+          {{end}}
+        </div>
       </main>
 
       <aside class="toc" aria-label="On this page">
