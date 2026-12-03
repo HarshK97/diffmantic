@@ -420,6 +420,13 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 	if hasMismatchedDeclOrClosurePairing(t1, c, m, r, true /* checkChawathe */) {
 		return -1.0
 	}
+	isBlock := (r != nil && (r.IsBlock(t1.Type) || r.IsBlock(c.Type))) ||
+		(r == nil && (rules.IsBlock(t1.Type) || rules.IsBlock(c.Type)))
+	if isBlock && t1.Parent != nil && c.Parent != nil &&
+		findBodyBlock(t1.Parent, r) == t1 && findBodyBlock(c.Parent, r) == c &&
+		isAnonymousClosureVsNamedContainer(t1.Parent, c.Parent, r) {
+		return -1.0
+	}
 
 	// Markup elements and tags with different tag names must not match across different tags.
 	tag1 := getTagName(t1)
