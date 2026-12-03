@@ -14,6 +14,7 @@ type scoredPair struct {
 	dice                    float64
 	stmtAffinity            float64
 	parentLeafSim           float64
+	headerSim               float64
 	ancSim, lineageSim      int
 	drift                   int
 	relDrift                int
@@ -22,6 +23,8 @@ type scoredPair struct {
 	slotMatch               bool
 	isFallback              bool
 	nameMatched, mismatched bool
+	sameContainer           bool
+	hasContainer            bool
 }
 
 // TopDown matches largest isomorphic subtrees top-down by height.
@@ -146,9 +149,16 @@ func TopDown(
 
 		name1 := getScopeName(t1)
 		name2 := getScopeName(t2)
+		cont1 := getContainerScopeName(t1)
+		cont2 := getContainerScopeName(t2)
 
-		nameMatched := name1 != "" && name2 != "" && name1 == name2
-		mismatched := name1 != "" && name2 != "" && name1 != name2
+		sameContainer := cont1 != "" && cont2 != "" && cont1 == cont2
+		hasContainer := cont1 != "" || cont2 != ""
+		inPlaceSameContainer := sameContainer && name1 != "" && name2 != "" && name1 != name2 &&
+			part != nil && part.CalibratedDrift(int(t1.StartRow), int(t2.StartRow)) == 0
+
+		nameMatched := (name1 != "" && name2 != "" && name1 == name2) || inPlaceSameContainer
+		mismatched := name1 != "" && name2 != "" && name1 != name2 && !inPlaceSameContainer
 
 		di := Dice(t1.Parent, t2.Parent, m.Src())
 		isFallback := false
@@ -177,6 +187,10 @@ func TopDown(
 		si := AncestorNameSimilarity(t1, t2)
 		li := parentLineageSimilarity(t1, t2)
 		pls := LeafSimilarity(t1.Parent, t2.Parent)
+		var hs float64
+		if nameMatched {
+			hs = enclosingCallableHeaderSim(t1, t2)
+		}
 		drift := m.AdjustedLineDistance(t1, t2)
 
 		anchor1 := resolveDriftAnchor(t1, c1)
@@ -242,6 +256,7 @@ func TopDown(
 			dice:          di,
 			stmtAffinity:  stmtAffinity,
 			parentLeafSim: pls,
+			headerSim:     hs,
 			isFallback:    isFallback,
 			ancSim:        si,
 			lineageSim:    li,
@@ -252,6 +267,8 @@ func TopDown(
 			slotMatch:     slotMatch,
 			nameMatched:   nameMatched,
 			mismatched:    mismatched,
+			sameContainer: sameContainer,
+			hasContainer:  hasContainer,
 		})
 	}
 
@@ -314,10 +331,27 @@ func TopDown(
 			}
 		}
 
-		// Only compare line drift when both candidates belong to the same named declaration.
-		// Across different functions or top-level code, physical row distance would penalize
-		// moved functions that shifted far down the file.
+		// Same-container and similar-signature matches beat raw line distance when a closure is renamed or moved.
 		if a.nameMatched && b.nameMatched {
+			if a.sameContainer != b.sameContainer {
+				if a.sameContainer {
+					return -1
+				}
+				return 1
+			}
+			if a.hasContainer != b.hasContainer {
+				if !a.hasContainer {
+					return -1
+				}
+				return 1
+			}
+			if c := cmp.Compare(b.headerSim, a.headerSim); c != 0 {
+				return c
+			}
+		}
+
+		// Skip line distance across different functions so moved helpers aren't penalized for shifting down the file.
+		if a.nameMatched && b.nameMatched && ((a.sameContainer && b.sameContainer) || (!a.hasContainer && !b.hasContainer)) {
 			if c := cmp.Compare(a.drift, b.drift); c != 0 {
 				return c
 			}
@@ -530,6 +564,81 @@ func getScopeName(n *treesitter.ASTNode) string {
 		}
 	}
 	return ""
+}
+
+// getContainerScopeName returns the nearest enclosing container declaration's name
+// (such as a function, method, or class), ignoring nested local closure assignments.
+func getContainerScopeName(n *treesitter.ASTNode) string {
+	if n == nil {
+		return ""
+	}
+	r := rulesFor(n)
+	for curr := n; curr != nil; curr = curr.Parent {
+		if isContainerDeclaration(r, curr.Type) {
+			if name := getDeclarationName(curr); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// enclosingCallableHeaderSim scores how similar the enclosing function or closure signatures are, ignoring the body and name.
+func enclosingCallableHeaderSim(t1, t2 *treesitter.ASTNode) float64 {
+	findCallable := func(n *treesitter.ASTNode) *treesitter.ASTNode {
+		r := rulesFor(n)
+		for curr := n.Parent; curr != nil; curr = curr.Parent {
+			isClos := (r != nil && r.IsClosure(curr.Type)) || (r == nil && rules.IsClosure(curr.Type))
+			if isClos || isContainerDeclaration(r, curr.Type) {
+				return curr
+			}
+		}
+		return nil
+	}
+	c1 := findCallable(t1)
+	c2 := findCallable(t2)
+	if c1 == nil || c2 == nil {
+		return 0
+	}
+	headerLeaves := func(fn *treesitter.ASTNode) map[string]int {
+		r := rulesFor(fn)
+		body := findBodyBlock(fn, r)
+		declName := getDeclarationName(fn)
+		counts := make(map[string]int)
+		var walk func(*treesitter.ASTNode)
+		walk = func(cur *treesitter.ASTNode) {
+			if cur == nil || cur == body {
+				return
+			}
+			if len(cur.Children) == 0 {
+				if cur.Label != "" && cur.Label != declName {
+					counts[cur.Label]++
+				}
+				return
+			}
+			for _, ch := range cur.Children {
+				walk(ch)
+			}
+		}
+		walk(fn)
+		return counts
+	}
+	l1 := headerLeaves(c1)
+	l2 := headerLeaves(c2)
+	if len(l1) == 0 || len(l2) == 0 {
+		return 0
+	}
+	total1, total2, overlap := 0, 0, 0
+	for k, v1 := range l1 {
+		total1 += v1
+		if v2 := l2[k]; v2 > 0 {
+			overlap += min(v1, v2)
+		}
+	}
+	for _, v2 := range l2 {
+		total2 += v2
+	}
+	return float64(2*overlap) / float64(total1+total2)
 }
 
 // isCrossStatementDredging checks if an isomorphic subtree candidate reaches across
@@ -824,7 +933,7 @@ func sameStructuralTier(a, b scoredPair) bool {
 		a.lineageSim == b.lineageSim &&
 		a.parentLeafSim == b.parentLeafSim &&
 		a.stmtAffinity == b.stmtAffinity &&
-		(!a.nameMatched || a.slotMatch == b.slotMatch) &&
+		(!a.nameMatched || (a.slotMatch == b.slotMatch && a.sameContainer == b.sameContainer && a.hasContainer == b.hasContainer && a.headerSim == b.headerSim)) &&
 		a.fieldScore == b.fieldScore
 }
 

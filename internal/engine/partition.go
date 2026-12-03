@@ -74,6 +74,11 @@ func (p *LinePartition) AttachRoots(rootA, rootB *treesitter.ASTNode) {
 				name = getDeclarationName(n)
 			} else if isClosureAssign {
 				name = getClosureDeclarationName(n, r)
+				if name != "" {
+					if cont := getContainerScopeName(n); cont != "" {
+						name = cont + "::" + name
+					}
+				}
 			}
 			if name != "" {
 				start := max(0, int(n.StartRow))

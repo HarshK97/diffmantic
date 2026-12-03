@@ -2417,3 +2417,263 @@ func processAll() {
 		)
 	})
 }
+
+func TestTopDown_InPlaceRenamedClosureWithExtractedSameNamedHelper_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package postprocess
+
+func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool {
+	if src.Parent == nil || dst.Parent == nil {
+		return false
+	}
+
+	isStmtOrDecl := func(n *ASTNode) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+		}
+		return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)
+	}
+
+	if !isStmtOrDecl(src.Parent) && !isStmtOrDecl(dst.Parent) {
+		return false
+	}
+	return true
+}
+
+func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
+	if srcRoot == nil {
+		return false
+	}
+
+	isStmtOrDecl := func(n *ASTNode, r *Rules) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+		}
+		return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)
+	}
+
+	return isStmtOrDecl(srcRoot, r)
+}
+`)
+		newSrc := []byte(`package postprocess
+
+func isStmtOrDecl(n *ASTNode, r *Rules) bool {
+	if n == nil {
+		return false
+	}
+	if r != nil {
+		return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+	}
+	return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)
+}
+
+func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool {
+	if src.Parent == nil || dst.Parent == nil {
+		return false
+	}
+
+	isClosure := func(n *ASTNode) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return r.IsClosure(n.Type)
+		}
+		return rulesIsClosure(n.Type)
+	}
+
+	if !isStmtOrDecl(src.Parent, r) && !isStmtOrDecl(dst.Parent, r) && !isClosure(src.Parent) && !isClosure(dst.Parent) {
+		return false
+	}
+	return true
+}
+
+func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
+	if srcRoot == nil {
+		return false
+	}
+
+	return isStmtOrDecl(srcRoot, r)
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// 1. Key enclosing declarations map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool",
+			"func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool",
+			"func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool",
+		)
+
+		// 2. Identical `if n == nil { return false }` inside the renamed in-place closure
+		// (occurrence 1 in old -> occurrence 1 with 2-tab indent in new) must match in place, never stolen by top-level isStmtOrDecl.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "if n == nil {\n\t\t\treturn false\n\t\t}", Type: "if_statement", Occurrence: 1},
+			testutil.TextQuery{Text: "if n == nil {\n\t\t\treturn false\n\t\t}", Type: "if_statement", Occurrence: 1},
+		)
+
+		// 3. The `if r != nil` condition inside the renamed in-place closure
+		// must also pair in place rather than being stolen by top-level isStmtOrDecl.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "r != nil", Type: "binary_expression", Occurrence: 1},
+			testutil.TextQuery{Text: "r != nil", Type: "binary_expression", Occurrence: 2},
+		)
+
+		// 4. The extracted closure from collapseNearAtomicContainers (occurrence 2 in old)
+		// should supply top-level func isStmtOrDecl (1-tab indent in new), not isHollowBlockMove's closure.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "if n == nil {\n\t\t\treturn false\n\t\t}", Type: "if_statement", Occurrence: 2},
+			testutil.TextQuery{Text: "if n == nil {\n\t\treturn false\n\t}", Type: "if_statement", Occurrence: 1},
+		)
+	})
+}
+
+func TestTopDown_TypeScriptInPlaceRenamedClosureWithExtractedHelper_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`function isHollowBlockMove(src: ASTNode, dst: ASTNode, r: Rules | null): boolean {
+	if (src.parent === null || dst.parent === null) {
+		return false;
+	}
+
+	const isStmtOrDecl = (n: ASTNode | null): boolean => {
+		if (n === null) {
+			return false;
+		}
+		if (r !== null) {
+			return r.isStatement(n.type) || r.isDeclaration(n.type);
+		}
+		return rulesIsStatement(n.type) || rulesIsDeclaration(n.type);
+	};
+
+	if (!isStmtOrDecl(src.parent) && !isStmtOrDecl(dst.parent)) {
+		return false;
+	}
+	return true;
+}
+
+function collapseNearAtomicContainers(srcRoot: ASTNode | null, r: Rules | null): boolean {
+	if (srcRoot === null) {
+		return false;
+	}
+
+	const isStmtOrDecl = (n: ASTNode | null, r: Rules | null): boolean => {
+		if (n === null) {
+			return false;
+		}
+		if (r !== null) {
+			return r.isStatement(n.type) || r.isDeclaration(n.type);
+		}
+		return rulesIsStatement(n.type) || rulesIsDeclaration(n.type);
+	};
+
+	return isStmtOrDecl(srcRoot, r);
+}
+`)
+		newSrc := []byte(`function isStmtOrDecl(n: ASTNode | null, r: Rules | null): boolean {
+	if (n === null) {
+		return false;
+	}
+	if (r !== null) {
+		return r.isStatement(n.type) || r.isDeclaration(n.type);
+	}
+	return rulesIsStatement(n.type) || rulesIsDeclaration(n.type);
+}
+
+function isHollowBlockMove(src: ASTNode, dst: ASTNode, r: Rules | null): boolean {
+	if (src.parent === null || dst.parent === null) {
+		return false;
+	}
+
+	const isClosure = (n: ASTNode | null): boolean => {
+		if (n === null) {
+			return false;
+		}
+		if (r !== null) {
+			return r.isClosure(n.type);
+		}
+		return rulesIsClosure(n.type);
+	};
+
+	if (!isStmtOrDecl(src.parent, r) && !isStmtOrDecl(dst.parent, r) && !isClosure(src.parent) && !isClosure(dst.parent)) {
+		return false;
+	}
+	return true;
+}
+
+function collapseNearAtomicContainers(srcRoot: ASTNode | null, r: Rules | null): boolean {
+	if (srcRoot === null) {
+		return false;
+	}
+
+	return isStmtOrDecl(srcRoot, r);
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "old.ts")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.ts")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"function isHollowBlockMove(src: ASTNode, dst: ASTNode, r: Rules | null): boolean",
+			"function isHollowBlockMove(src: ASTNode, dst: ASTNode, r: Rules | null): boolean",
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "if (n === null) {\n\t\t\treturn false;\n\t\t}", Type: "if_statement", Occurrence: 1},
+			testutil.TextQuery{Text: "if (n === null) {\n\t\t\treturn false;\n\t\t}", Type: "if_statement", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "r !== null", Type: "binary_expression", Occurrence: 1},
+			testutil.TextQuery{Text: "r !== null", Type: "binary_expression", Occurrence: 2},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "if (n === null) {\n\t\t\treturn false;\n\t\t}", Type: "if_statement", Occurrence: 2},
+			testutil.TextQuery{Text: "if (n === null) {\n\t\treturn false;\n\t}", Type: "if_statement", Occurrence: 1},
+		)
+	})
+}
