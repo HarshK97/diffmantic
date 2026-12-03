@@ -342,7 +342,9 @@ func getClosureDeclarationName(n *treesitter.ASTNode, r *rules.Rules) string {
 	if r == nil {
 		r = rulesFor(n)
 	}
-	if !hasClosureChild(n, r) {
+	isAssignOrDecl := (r != nil && (r.IsAssignment(n.Type) || r.IsLocalVarDeclaration(n.Type) || r.IsDeclarator(n.Type))) ||
+		(r == nil && (rules.IsAssignment(n.Type) || rules.IsLocalVarDeclaration(n.Type) || rules.IsDeclarator(n.Type)))
+	if !isAssignOrDecl || !hasClosureChild(n, r) {
 		return ""
 	}
 	isAssignOp := func(child *treesitter.ASTNode) bool {

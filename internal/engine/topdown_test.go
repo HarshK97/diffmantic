@@ -2677,3 +2677,176 @@ function collapseNearAtomicContainers(srcRoot: ASTNode | null, r: Rules | null):
 		)
 	})
 }
+
+func TestTopDown_AssignToShortVarWithSiblingClosure_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package engine
+
+func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
+	if t1 == nil || t2 == nil || m == nil {
+		return
+	}
+	uc1 := unmatchedChildren(t1, m.Has)
+	uc2 := unmatchedChildren(t2, m.HasDst)
+	if len(uc1) == 0 || len(uc2) == 0 {
+		return
+	}
+
+	for _, u1 := range uc1 {
+		if m.Has(u1) {
+			continue
+		}
+		w1 := unwrapTransparentWrapper(u1, r)
+		var bestW2 *ASTNode
+		bestScore := 0.0
+
+		for _, u2 := range uc2 {
+			if m.HasDst(u2) {
+				continue
+			}
+			w2 := unwrapTransparentWrapper(u2, r)
+			if !TypesMatch(w1.Type, w2.Type, r) {
+				continue
+			}
+
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			var dice float64
+			if m != nil {
+				dice = m.DiceSrc(w1, w2)
+			}
+
+			if sim > 0 || dice > 0 {
+				score := sim + dice
+				if score > bestScore {
+					bestScore = score
+					bestW2 = w2
+				}
+			}
+		}
+
+		if bestW2 != nil {
+			m.Add(w1, bestW2)
+		}
+	}
+}
+`)
+		newSrc := []byte(`package engine
+
+func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
+	if t1 == nil || t2 == nil || m == nil {
+		return
+	}
+	uc1 := unmatchedChildren(t1, m.Has)
+	uc2 := unmatchedChildren(t2, m.HasDst)
+	if len(uc1) == 0 || len(uc2) == 0 {
+		return
+	}
+
+	for _, u1 := range uc1 {
+		if m.Has(u1) {
+			continue
+		}
+		w1 := unwrapTransparentWrapper(u1, r)
+		var bestW2 *ASTNode
+		bestScore := 0.0
+
+		for _, u2 := range uc2 {
+			if m.HasDst(u2) {
+				continue
+			}
+			w2 := unwrapTransparentWrapper(u2, r)
+			if !TypesMatch(w1.Type, w2.Type, r) {
+				continue
+			}
+			if hasCrossSideOperatorMismatch(w1, w2, m, r) {
+				continue
+			}
+
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			dice := m.DiceSrc(w1, w2)
+			if dice == 0 {
+				if !isBlockLikeContainer(t1) &&
+					slicesContainsFunc(u2.Descendants(), func(d2 *ASTNode) bool {
+						src := m.Dst()[d2]
+						return src != nil && t1.Contains(src) && !u1.Contains(src) && src != u1
+					}) {
+					continue
+				}
+				if !isBlockLikeContainer(t2) &&
+					slicesContainsFunc(u1.Descendants(), func(d1 *ASTNode) bool {
+						dst := m.Src()[d1]
+						return dst != nil && t2.Contains(dst) && !u2.Contains(dst) && dst != u2
+					}) {
+					continue
+				}
+				if sim < 0.25 {
+					continue
+				}
+				op1 := getOperatorNode(w1, r)
+				op2 := getOperatorNode(w2, r)
+				if op1 != nil && op2 != nil && op1.Label != op2.Label && sim < 0.50 {
+					continue
+				}
+			}
+
+			score := sim + dice
+			if score > bestScore {
+				bestScore = score
+				bestW2 = w2
+			}
+		}
+
+		if bestW2 != nil {
+			m.Add(w1, bestW2)
+		}
+	}
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// 1. Key enclosing anchors map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"func recoverTransparentWrappers",
+			"func recoverTransparentWrappers",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"sim := substantiveLeafSimilarity(w1, w2, r)",
+			"sim := substantiveLeafSimilarity(w1, w2, r)",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"score := sim + dice",
+			"score := sim + dice",
+		)
+
+		// 2. Sibling closures in the for-loop shouldn't leak "m" as the block's scope name,
+		// so `dice = m.DiceSrc(w1, w2)` still pairs with `dice := m.DiceSrc(w1, w2)`.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"dice = m.DiceSrc(w1, w2)",
+			"dice := m.DiceSrc(w1, w2)",
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "m.DiceSrc(w1, w2)", Type: "call_expression", Occurrence: 1},
+			testutil.TextQuery{Text: "m.DiceSrc(w1, w2)", Type: "call_expression", Occurrence: 1},
+		)
+	})
+}

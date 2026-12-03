@@ -5556,3 +5556,77 @@ end)
 		}
 	})
 }
+
+func TestBottomUp_AnonymousClosureVsNamedFunctionBody_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`function processItems(items: Item[]) {
+    logStart();
+    for (const item of items) {
+        validate(item);
+        transform(item);
+        emit(item);
+    }
+    logEnd();
+}
+`)
+		newSrc := []byte(`function runPipeline() {
+    register((items: Item[]) => {
+        logStart();
+        for (const item of items) {
+            validate(item);
+            transform(item);
+            emit(item);
+        }
+        logEnd();
+    });
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.ts")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.ts")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// 1. Named function and its body block pair with runPipeline, not the arrow closure's body block.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"function processItems(items: Item[])",
+			"function runPipeline()",
+		)
+		oldBody, err := testutil.FindNodeByTextQuery(srcAST, oldSrc, testutil.TextQuery{
+			Text: "{\n    logStart();", Type: "statement_block", Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find oldBody: %v", err)
+		}
+		newFnBody, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text: "{\n    register(", Type: "statement_block", Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find newFnBody: %v", err)
+		}
+		if got := m.Src()[oldBody]; got != newFnBody {
+			t.Fatalf("processItems body paired with %v, want runPipeline body %v", got, newFnBody)
+		}
+
+		// 2. Inner statements still move into the arrow closure body.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"logStart();",
+			"logStart();",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"logEnd();",
+			"logEnd();",
+		)
+	})
+}

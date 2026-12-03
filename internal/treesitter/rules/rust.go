@@ -233,6 +233,7 @@ var rustRules = &Rules{
 		{"call_expression", "macro_invocation"},
 		{"arguments", "token_tree"},
 		{"attribute_item", "inner_attribute_item"},
+		{"assignment_expression", "let_declaration"},
 	},
 	Comments: []string{
 		"line_comment",

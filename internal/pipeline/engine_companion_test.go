@@ -4387,3 +4387,320 @@ func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_AssignToShortVarWithSiblingClosure(t *testing.T) {
+	src := `package engine
+
+func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
+	if t1 == nil || t2 == nil || m == nil {
+		return
+	}
+	uc1 := unmatchedChildren(t1, m.Has)
+	uc2 := unmatchedChildren(t2, m.HasDst)
+	if len(uc1) == 0 || len(uc2) == 0 {
+		return
+	}
+
+	for _, u1 := range uc1 {
+		if m.Has(u1) {
+			continue
+		}
+		w1 := unwrapTransparentWrapper(u1, r)
+		var bestW2 *ASTNode
+		bestScore := 0.0
+
+		for _, u2 := range uc2 {
+			if m.HasDst(u2) {
+				continue
+			}
+			w2 := unwrapTransparentWrapper(u2, r)
+			if !TypesMatch(w1.Type, w2.Type, r) {
+				continue
+			}
+
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			var dice float64
+			if m != nil {
+				dice = m.DiceSrc(w1, w2)
+			}
+
+			if sim > 0 || dice > 0 {
+				score := sim + dice
+				if score > bestScore {
+					bestScore = score
+					bestW2 = w2
+				}
+			}
+		}
+
+		if bestW2 != nil {
+			m.Add(w1, bestW2)
+		}
+	}
+}
+`
+	dst := `package engine
+
+func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
+	if t1 == nil || t2 == nil || m == nil {
+		return
+	}
+	uc1 := unmatchedChildren(t1, m.Has)
+	uc2 := unmatchedChildren(t2, m.HasDst)
+	if len(uc1) == 0 || len(uc2) == 0 {
+		return
+	}
+
+	for _, u1 := range uc1 {
+		if m.Has(u1) {
+			continue
+		}
+		w1 := unwrapTransparentWrapper(u1, r)
+		var bestW2 *ASTNode
+		bestScore := 0.0
+
+		for _, u2 := range uc2 {
+			if m.HasDst(u2) {
+				continue
+			}
+			w2 := unwrapTransparentWrapper(u2, r)
+			if !TypesMatch(w1.Type, w2.Type, r) {
+				continue
+			}
+			if hasCrossSideOperatorMismatch(w1, w2, m, r) {
+				continue
+			}
+
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			dice := m.DiceSrc(w1, w2)
+			if dice == 0 {
+				if !isBlockLikeContainer(t1) &&
+					slicesContainsFunc(u2.Descendants(), func(d2 *ASTNode) bool {
+						src := m.Dst()[d2]
+						return src != nil && t1.Contains(src) && !u1.Contains(src) && src != u1
+					}) {
+					continue
+				}
+				if !isBlockLikeContainer(t2) &&
+					slicesContainsFunc(u1.Descendants(), func(d1 *ASTNode) bool {
+						dst := m.Src()[d1]
+						return dst != nil && t2.Contains(dst) && !u2.Contains(dst) && dst != u2
+					}) {
+					continue
+				}
+				if sim < 0.25 {
+					continue
+				}
+				op1 := getOperatorNode(w1, r)
+				op2 := getOperatorNode(w2, r)
+				if op1 != nil && op2 != nil && op1.Label != op2.Label && sim < 0.50 {
+					continue
+				}
+			}
+
+			score := sim + dice
+			if score > bestScore {
+				bestScore = score
+				bestW2 = w2
+			}
+		}
+
+		if bestW2 != nil {
+			m.Add(w1, bestW2)
+		}
+	}
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package engine
+
+func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
+	if t1 == nil || t2 == nil || m == nil {
+		return
+	}
+	uc1 := unmatchedChildren(t1, m.Has)
+	uc2 := unmatchedChildren(t2, m.HasDst)
+	if len(uc1) == 0 || len(uc2) == 0 {
+		return
+	}
+
+	for _, u1 := range uc1 {
+		if m.Has(u1) {
+			continue
+		}
+		w1 := unwrapTransparentWrapper(u1, r)
+		var bestW2 *ASTNode
+		bestScore := 0.0
+
+		for _, u2 := range uc2 {
+			if m.HasDst(u2) {
+				continue
+			}
+			w2 := unwrapTransparentWrapper(u2, r)
+			if !TypesMatch(w1.Type, w2.Type, r) {
+				continue
+			}
+
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			<del>var dice float64</del>
+			<del>if m != nil {</del>
+				<mov>dice </mov><mUpd>=</mUpd><mov> m.DiceSrc(w1, w2)</mov>
+			<del>}</del>
+
+			<del>if sim > 0 || dice > 0 {</del>
+				<mov>score := sim + dice</mov>
+				<mov>if score > bestScore {</mov>
+<mov>					bestScore = score</mov>
+<mov>					bestW2 = w2</mov>
+<mov>				}</mov>
+			<del>}</del>
+		}
+
+		if bestW2 != nil {
+			m.Add(w1, bestW2)
+		}
+	}
+}
+`
+	expectedRight := `package engine
+
+func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
+	if t1 == nil || t2 == nil || m == nil {
+		return
+	}
+	uc1 := unmatchedChildren(t1, m.Has)
+	uc2 := unmatchedChildren(t2, m.HasDst)
+	if len(uc1) == 0 || len(uc2) == 0 {
+		return
+	}
+
+	for _, u1 := range uc1 {
+		if m.Has(u1) {
+			continue
+		}
+		w1 := unwrapTransparentWrapper(u1, r)
+		var bestW2 *ASTNode
+		bestScore := 0.0
+
+		for _, u2 := range uc2 {
+			if m.HasDst(u2) {
+				continue
+			}
+			w2 := unwrapTransparentWrapper(u2, r)
+			if !TypesMatch(w1.Type, w2.Type, r) {
+				continue
+			}
+			<ins>if hasCrossSideOperatorMismatch(w1, w2, m, r) {</ins>
+<ins>				continue</ins>
+<ins>			}</ins>
+
+			sim := substantiveLeafSimilarity(w1, w2, r)
+			<mov>dice </mov><mUpd>:=</mUpd><mov> m.DiceSrc(w1, w2)</mov>
+			<ins>if dice == 0 {</ins>
+<ins>				if !isBlockLikeContainer(t1) &&</ins>
+<ins>					slicesContainsFunc(u2.Descendants(), func(d2 *ASTNode) bool {</ins>
+<ins>						src := m.Dst()[d2]</ins>
+<ins>						return src != nil && t1.Contains(src) && !u1.Contains(src) && src != u1</ins>
+<ins>					}) {</ins>
+<ins>					continue</ins>
+<ins>				}</ins>
+<ins>				if !isBlockLikeContainer(t2) &&</ins>
+<ins>					slicesContainsFunc(u1.Descendants(), func(d1 *ASTNode) bool {</ins>
+<ins>						dst := m.Src()[d1]</ins>
+<ins>						return dst != nil && t2.Contains(dst) && !u2.Contains(dst) && dst != u2</ins>
+<ins>					}) {</ins>
+<ins>					continue</ins>
+<ins>				}</ins>
+<ins>				if sim < 0.25 {</ins>
+<ins>					continue</ins>
+<ins>				}</ins>
+<ins>				op1 := getOperatorNode(w1, r)</ins>
+<ins>				op2 := getOperatorNode(w2, r)</ins>
+<ins>				if op1 != nil && op2 != nil && op1.Label != op2.Label && sim < 0.50 {</ins>
+<ins>					continue</ins>
+<ins>				}</ins>
+<ins>			}</ins>
+
+			<mov>score := sim + dice</mov>
+			<mov>if score > bestScore {</mov>
+<mov>				bestScore = score</mov>
+<mov>				bestW2 = w2</mov>
+<mov>			}</mov>
+		}
+
+		if bestW2 != nil {
+			m.Add(w1, bestW2)
+		}
+	}
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
+
+func TestPipeline_AnonymousClosureVsNamedFunctionBody(t *testing.T) {
+	src := `function processItems(items: Item[]) {
+    logStart();
+    for (const item of items) {
+        validate(item);
+        transform(item);
+        emit(item);
+    }
+    logEnd();
+}
+`
+	dst := `function runPipeline() {
+    register((items: Item[]) => {
+        logStart();
+        for (const item of items) {
+            validate(item);
+            transform(item);
+            emit(item);
+        }
+        logEnd();
+    });
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.ts", "test.ts", DiffOptions{})
+	if err != nil {
+		t.Fatalf("pipeline.Run failed: %v", err)
+	}
+	if res.SrcAST == nil || res.DstAST == nil {
+		t.Fatalf("unexpected nil AST")
+	}
+
+	expectedLeft := `function <upd>processItems</upd>(<del>items: Item[]</del>) {
+    <mov>logStart();</mov>
+    <mov>for (const item of items) {</mov>
+<mov>        validate(item);</mov>
+<mov>        transform(item);</mov>
+<mov>        emit(item);</mov>
+<mov>    }</mov>
+    <mov>logEnd();</mov>
+}
+`
+	expectedRight := `function <upd>runPipeline</upd>() {
+    <ins>register((items: Item[]) => {</ins>
+        <mov>logStart();</mov>
+        <mov>for (const item of items) {</mov>
+<mov>            validate(item);</mov>
+<mov>            transform(item);</mov>
+<mov>            emit(item);</mov>
+<mov>        }</mov>
+        <mov>logEnd();</mov>
+    <ins>})</ins>;
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
