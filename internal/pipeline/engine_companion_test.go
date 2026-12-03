@@ -4209,3 +4209,181 @@ end)
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_InPlaceRenamedClosureWithExtractedSameNamedHelper(t *testing.T) {
+	src := `package postprocess
+
+func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool {
+	if src.Parent == nil || dst.Parent == nil {
+		return false
+	}
+
+	isStmtOrDecl := func(n *ASTNode) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+		}
+		return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)
+	}
+
+	if !isStmtOrDecl(src.Parent) && !isStmtOrDecl(dst.Parent) {
+		return false
+	}
+	return true
+}
+
+func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
+	if srcRoot == nil {
+		return false
+	}
+
+	isStmtOrDecl := func(n *ASTNode, r *Rules) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+		}
+		return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)
+	}
+
+	return isStmtOrDecl(srcRoot, r)
+}
+`
+	dst := `package postprocess
+
+func isStmtOrDecl(n *ASTNode, r *Rules) bool {
+	if n == nil {
+		return false
+	}
+	if r != nil {
+		return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)
+	}
+	return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)
+}
+
+func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool {
+	if src.Parent == nil || dst.Parent == nil {
+		return false
+	}
+
+	isClosure := func(n *ASTNode) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return r.IsClosure(n.Type)
+		}
+		return rulesIsClosure(n.Type)
+	}
+
+	if !isStmtOrDecl(src.Parent, r) && !isStmtOrDecl(dst.Parent, r) && !isClosure(src.Parent) && !isClosure(dst.Parent) {
+		return false
+	}
+	return true
+}
+
+func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
+	if srcRoot == nil {
+		return false
+	}
+
+	return isStmtOrDecl(srcRoot, r)
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package postprocess
+
+func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool {
+	if src.Parent == nil || dst.Parent == nil {
+		return false
+	}
+
+	<upd>isStmtOrDecl</upd> := func(n *ASTNode) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return <del>r.IsStatement(n.Type) || r.IsDeclaration(n.Type)</del>
+		}
+		return <del>rulesIsStatement(n.Type) ||</del> <upd>rulesIsDeclaration</upd>(n.Type)
+	}
+
+	if !isStmtOrDecl(src.Parent) && !isStmtOrDecl(dst.Parent) {
+		return false
+	}
+	return true
+}
+
+func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
+	if srcRoot == nil {
+		return false
+	}
+
+	<del>isStmtOrDecl := func(n *ASTNode, r *Rules) bool</del> <mov>{</mov>
+<mov>		if n == nil {</mov>
+<mov>			return false</mov>
+<mov>		}</mov>
+<mov>		if r != nil {</mov>
+<mov>			return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)</mov>
+<mov>		}</mov>
+<mov>		return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)</mov>
+<mov>	}</mov>
+
+	return isStmtOrDecl(srcRoot, r)
+}
+`
+	expectedRight := `package postprocess
+
+<ins>func isStmtOrDecl(n *ASTNode, r *Rules) bool</ins> <mov>{</mov>
+<mov>	if n == nil {</mov>
+<mov>		return false</mov>
+<mov>	}</mov>
+<mov>	if r != nil {</mov>
+<mov>		return r.IsStatement(n.Type) || r.IsDeclaration(n.Type)</mov>
+<mov>	}</mov>
+<mov>	return rulesIsStatement(n.Type) || rulesIsDeclaration(n.Type)</mov>
+<mov>}</mov>
+
+func isHollowBlockMove(src, dst *ASTNode, r *Rules) bool {
+	if src.Parent == nil || dst.Parent == nil {
+		return false
+	}
+
+	<upd>isClosure</upd> := func(n *ASTNode) bool {
+		if n == nil {
+			return false
+		}
+		if r != nil {
+			return <ins>r.IsClosure(n.Type)</ins>
+		}
+		return <upd>rulesIsClosure</upd>(n.Type)
+	}
+
+	if !isStmtOrDecl(src.Parent<ins>, r</ins>) && !isStmtOrDecl(dst.Parent<ins>, r</ins>) <ins>&& !isClosure(src.Parent) && !isClosure(dst.Parent)</ins> {
+		return false
+	}
+	return true
+}
+
+func collapseNearAtomicContainers(srcRoot *ASTNode, r *Rules) bool {
+	if srcRoot == nil {
+		return false
+	}
+
+	return isStmtOrDecl(srcRoot, r)
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
