@@ -20,6 +20,17 @@ No. `diffm` is built for reading diffs, not generating POSIX patches. Use `git d
 
 Run `diffm -f json <old> <new>` and check `fallback_reason` if you want to see which one triggered.
 
+## What about parse errors?
+
+By default, `diffm` falls back to a line diff whenever Tree-sitter encounters any syntax errors (`--parse-error-limit 0`). This is a conservative default so `diffm` never misaligns or misrepresents broken syntax.
+
+Parse errors can happen if a file uses C/C++ preprocessor macros, brand-new language syntax not yet supported by the bundled grammar, or genuine syntax mistakes in work-in-progress code. In practice, `diffm` still produces good structural diffs when there are only a few minor parse errors. You can allow a small number of parse errors with `--parse-error-limit` or `DIFFM_PARSE_ERROR_LIMIT`:
+
+```shell
+export DIFFM_PARSE_ERROR_LIMIT=20
+diffm foo1.c foo2.c
+```
+
 ## Why aren't formatting or indentation changes showing up?
 
 By default, `diffm` hides whitespace-only shifts (even in unified mode) so reformatting doesn't bury real code changes. Pass `--show-style-changes` or set `DIFFM_SHOW_STYLE_CHANGES=1` if you want to see them.
