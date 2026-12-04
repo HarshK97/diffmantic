@@ -138,6 +138,7 @@ button:focus-visible {
 
 .brand-name {
   font-family: var(--font-mono);
+  font-style: italic;
   font-size: 15px;
   line-height: 22px;
   letter-spacing: -0.15px;
