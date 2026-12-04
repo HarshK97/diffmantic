@@ -2182,3 +2182,149 @@ func TestAssignToLocalVarDeclPairing_FullEngine(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeMoves_StolenMakeIfBlock_Companion(t *testing.T) {
+	src := `package main
+
+type ASTNode struct{ Children []*ASTNode }
+
+func splitMovedUpdates(actions []int, flag bool) int {
+	out := 0
+	var toUnmap map[*ASTNode]struct{}
+	for _, a := range actions {
+		if a > 0 {
+			dstNode := &ASTNode{}
+			if flag {
+				out += a
+				_ = append([]int(nil), a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+				_ = append([]int(nil), a, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+				if toUnmap == nil {
+					toUnmap = make(map[*ASTNode]struct{})
+				}
+				toUnmap[dstNode] = struct{}{}
+				continue
+			}
+		}
+		out++
+	}
+	if len(toUnmap) > 0 {
+		return len(toUnmap)
+	}
+	return out
+}
+`
+	dst := `package main
+
+type ASTNode struct{ Children []*ASTNode }
+
+func splitMovedUpdates(actions []int, flag bool) int {
+	toUnmap := make(map[*ASTNode]struct{})
+	splitUpdates := make(map[*ASTNode]*ASTNode)
+	var splitSrcSubtrees, splitDstSubtrees map[*ASTNode]struct{}
+	for _, a := range actions {
+		if a <= 0 {
+			continue
+		}
+		dstNode := &ASTNode{}
+		splitUpdates[dstNode] = dstNode
+		toUnmap[dstNode] = struct{}{}
+		if len(dstNode.Children) > 0 {
+			if splitSrcSubtrees == nil {
+				splitSrcSubtrees = make(map[*ASTNode]struct{})
+			}
+			splitSrcSubtrees[dstNode] = struct{}{}
+		}
+		if len(dstNode.Children) > 0 {
+			if splitDstSubtrees == nil {
+				splitDstSubtrees = make(map[*ASTNode]struct{})
+			}
+			splitDstSubtrees[dstNode] = struct{}{}
+		}
+	}
+	if len(splitUpdates) == 0 {
+		return 0
+	}
+	out := 0
+	for _, a := range actions {
+		out += a
+	}
+	return out
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "old.go", "new.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `package main
+
+type ASTNode struct{ Children []*ASTNode }
+
+func splitMovedUpdates(actions []int, flag bool) int {
+	<mov>out := 0</mov>
+	var <upd>toUnmap</upd> map[*ASTNode]struct{}
+	for _, a := range actions {
+		<del>if a > 0 {</del>
+			<mov>dstNode := &ASTNode{}</mov>
+			<del>if flag {</del>
+				<del>out += a</del>
+				<del>_ = append([]int(nil), a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)</del>
+				<del>_ = append([]int(nil), a, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)</del>
+				<del>if toUnmap == nil {</del>
+					<mov>toUnmap </mov><mUpd>=</mUpd><mov> make(map[*ASTNode]struct{})</mov>
+				<del>}</del>
+				<mov1>toUnmap[dstNode] = struct{}{}</mov1>
+				<del>continue</del>
+			<del>}</del>
+		<del>}</del>
+		<del>out++</del>
+	}
+	<del>if len(toUnmap) > 0 {</del>
+<del>		return len(toUnmap)</del>
+<del>	}</del>
+	return out
+}
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `package main
+
+type ASTNode struct{ Children []*ASTNode }
+
+func splitMovedUpdates(actions []int, flag bool) int {
+	<mov>toUnmap </mov><mUpd>:=</mUpd><mov> make(map[*ASTNode]struct{})</mov>
+	<ins>splitUpdates := make(map[*ASTNode]*ASTNode)</ins>
+	var <upd>splitSrcSubtrees</upd><ins>, splitDstSubtrees</ins> map[*ASTNode]struct{}
+	for _, a := range actions {
+		<ins>if a <= 0 {</ins>
+<ins>			continue</ins>
+<ins>		}</ins>
+		<mov>dstNode := &ASTNode{}</mov>
+		<ins>splitUpdates[dstNode] = dstNode</ins>
+		<mov1>toUnmap[dstNode] = struct{}{}</mov1>
+		<ins>if len(dstNode.Children) > 0 {</ins>
+<ins>			if splitSrcSubtrees == nil {</ins>
+<ins>				splitSrcSubtrees = make(map[*ASTNode]struct{})</ins>
+<ins>			}</ins>
+<ins>			splitSrcSubtrees[dstNode] = struct{}{}</ins>
+<ins>		}</ins>
+		<ins>if len(dstNode.Children) > 0 {</ins>
+<ins>			if splitDstSubtrees == nil {</ins>
+<ins>				splitDstSubtrees = make(map[*ASTNode]struct{})</ins>
+<ins>			}</ins>
+<ins>			splitDstSubtrees[dstNode] = struct{}{}</ins>
+<ins>		}</ins>
+	}
+	<ins>if len(splitUpdates) == 0 {</ins>
+<ins>		return 0</ins>
+<ins>	}</ins>
+	<mov>out := 0</mov>
+	<ins>for _, a := range actions {</ins>
+<ins>		out += a</ins>
+<ins>	}</ins>
+	return out
+}
+`)
+}
