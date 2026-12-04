@@ -108,5 +108,24 @@
       });
     });
   </script>
+  <script type="module">
+    if (document.querySelector('.mermaid')) {
+      const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'dark',
+        themeVariables: {
+          background: '#0A0A0A',
+          primaryColor: '#121212',
+          primaryBorderColor: '#333333',
+          primaryTextColor: '#EDEDED',
+          secondaryColor: '#1A1A1A',
+          lineColor: '#8A8A8A',
+          fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif'
+        }
+      });
+      await mermaid.run({ querySelector: '.mermaid' });
+    }
+  </script>
 </body>
 </html>

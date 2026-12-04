@@ -916,3 +916,21 @@ button:focus-visible {
     letter-spacing: -0.5px;
   }
 }
+
+.mermaid-block {
+  margin: 1.5rem 0;
+  padding: 1.25rem;
+  background: var(--surface-hover);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.mermaid-block pre.mermaid {
+  margin: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+}

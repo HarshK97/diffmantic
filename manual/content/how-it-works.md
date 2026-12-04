@@ -1,54 +1,191 @@
 ---
 title: How It Works
-description: How diffm parses code into syntax trees, matches moved blocks, and aligns lines.
+description: A simple overview of how diffm turns source files into a structural diff.
 ---
 
 # How It Works
 
-Standard diff tools compare files line by line. That's fast, but it has no idea what your code means. Move a function or rename a variable, and a line diff just sees deleted lines in one spot and added lines in another.
+Regular diff tools compare files line by line. Move a function or rename a variable, and they just show red deletions in one spot and green additions in another.
 
-`diffm` works on syntax trees instead. Here's what happens when you diff two files.
+`diffm` compares syntax trees instead. Here is the path from two files on disk to the diff in your terminal:
 
-## 1. Pre-flight checks and fallback
+```mermaid
+flowchart TD
+    A["Two files"] --> B["1. Pre-flight checks"]
+    B -->|"binary, too big, unsupported"| F["Line diff fallback"]
+    B --> C["2. Parse and lock untouched code"]
+    C --> D["3. Match what changed (top-down + bottom-up)"]
+    D --> E["4. Filter fake moves"]
+    E --> G["5. Align lines and render"]
+```
 
-Before parsing anything, `diffm` checks whether AST diffing makes sense for the pair:
+## 1. Pre-flight checks
 
-- **Binary files** and files with **merge conflict markers** fall back to line diffing.
-- **Unsupported or mismatched languages** (like comparing a `.go` file to a `.txt` file) fall back to line diffing.
-- **Size limits**: files over **1 MB** or **10,000 lines** fall back to line diffing by default so large generated files don't stall your terminal.
+Before parsing anything, `diffm` checks if AST diffing makes sense for the pair:
 
-If a file has more syntax errors than the configured parse-error limit, `diffm` also falls back to line diffing rather than guessing on a broken tree.
+| Check | Default limit | What happens |
+| :--- | :--- | :--- |
+| Binary files or conflict markers | Any | Falls back to line diff |
+| Unsupported or mismatched languages | `.go` vs `.txt`, etc. | Falls back to line diff |
+| File size or line count | Over 1 MB or 10,000 lines | Falls back to line diff |
+| Too many syntax errors | Exceeds parse-error limit | Falls back to line diff |
 
-## 2. Parsing and locking untouched code
+## 2. Parse and lock untouched code
 
-For supported languages, `diffm` parses both files concurrently with Tree-sitter. Each syntax tree gets hashed bottom-up so identical subtrees share the same hash. Comments aren't mixed into the AST as child nodes; they're attached as trivia to their surrounding statements so comment edits don't break structural matches.
+For supported languages, `diffm` parses both files at the same time using Tree-sitter.
 
-At the same time, `diffm` runs a fast line diff to find untouched regions. Lines that didn't change (and sit in the same surrounding context) are locked together first. That keeps unchanged code from accidentally matching somewhere else and narrows the search down to what actually changed.
+- **Bottom-up hashing**: Every subtree gets a hash, so identical blocks anywhere in the file are easy to spot.
+- **Comments stay separate**: Comments attach to nearby statements as trivia instead of living inside the syntax tree. Editing a comment won't break a structural match.
+- **Lock unchanged regions**: A fast line diff pairs up untouched lines in matching context first. That shrinks the problem down to just the parts that actually changed.
 
-## 3. Structural matching
+## 3. Match what changed
 
-Next, `diffm` pairs up the remaining nodes in two main passes:
+Next, `diffm` pairs up the remaining nodes in two passes:
 
-- **Top-down matching** looks for identical subtrees by hash, starting from the largest structures (functions, structs, blocks) down to smaller expressions. If the same small snippet appears in multiple places, `diffm` breaks ties using its parent context and where it sits in the declaration.
-- **Bottom-up matching** pairs containers whose inner statements mostly match, even if their signatures or headers changed. For small, edited subtrees, it runs a tree edit distance pass (Zhang-Shasha) to pair up changed children, followed by recovery passes for sibling statements and keywords.
+1. **Top-down**: Finds identical subtrees by hash, starting with big blocks (functions, structs) and working down to expressions. If a small snippet appears in more than one place, parent context breaks the tie.
+2. **Bottom-up**: Pairs containers whose insides mostly match, even if the signature or header changed. For small edited subtrees, it pairs changed children directly and recovers surrounding keywords and sibling statements.
 
-## 4. Edit script and move filtering
+Here's an example. When `loadUser` moves below `saveUser` and its return value changes, `diffm` tracks the move and highlights only the edited string:
 
-From those node pairs, `diffm` builds an edit script of four operations: **Insert**, **Delete**, **Update**, and **Move**.
+```diffm lang=go cmd="diffm before.go after.go"
+package store
 
-Raw tree matching can sometimes be too eager, for example matching a stray `return` or a single punctuation token across two unrelated functions as a "move." So `diffm` runs a post-processing pass to clean that up:
+func loadUser(id string) string {
+	return "user:" + id
+}
 
-- **Structural move scoring**: Every move is scored based on its size, height, line count, and role (declarations and blocks carry more weight than bare tokens). Cross-scope moves between different functions have a much higher bar than local reorderings. Weak or coincidental matches get demoted to a normal delete and insert.
-- **Stationary unwrapping**: If an expression stayed in place while a wrapper around it changed, `diffm` drops the fake move on the inner expression.
-- **Collapsing and grouping**: Heavily rewritten containers collapse into a clean delete + insert instead of noisy micro-edits. Surviving moves that travel together in the same order are grouped so they share a color.
+func saveUser(id string) error {
+	return nil
+}
+===
+package store
 
-## 5. Line alignment
+func saveUser(id string) error {
+	return nil
+}
 
-Finally, `diffm` pairs up left and right lines for display using four priority tiers:
+func loadUser(id string) string {
+	return "usr:" + id
+}
+```
 
-1. **Hard anchors**: Unchanged lines, matched comments, and untouched statements.
-2. **Stationary statements**: Statements that stayed in place even though their contents changed.
-3. **In-place moves**: Minor local shifts that line up cleanly.
-4. **Gotoh dynamic programming**: Fills the remaining gaps between anchors by matching similar lines, or stacks deletions above insertions when a gap has no matches at all.
+## 4. Filter fake moves
 
-In line-diff fallback mode, tiers 2 and 3 are skipped and alignment relies solely on text similarity.
+From those matched nodes, `diffm` builds an edit script: **Insert**, **Delete**, **Update**, and **Move**.
+
+Raw tree matching can be too eager, like matching a lone `return` or a stray bracket across two unrelated functions. Post-processing cleans that up:
+
+- **Score every move**: Larger blocks and declarations keep their move status. Weak, coincidental token matches get demoted to a normal delete and insert.
+
+  Here, `return false` is removed from `checkA` and added to `checkB`. Because it's a tiny snippet crossing into a different function, `diffm` demotes it to red/green instead of calling it a move:
+
+```diffm lang=go cmd="diffm before.go after.go"
+package auth
+
+func checkA(ok bool) bool {
+	if !ok {
+		return false
+	}
+	return true
+}
+
+func checkB(n int) bool {
+	return n > 0
+}
+===
+package auth
+
+func checkA(ok bool) bool {
+	return ok
+}
+
+func checkB(n int) bool {
+	if n <= 0 {
+		return false
+	}
+	return true
+}
+```
+
+- **Unwrap stationary code**: If an expression stayed in place while a wrapper around it changed, `diffm` drops the fake move on the inner code.
+
+  Look at what `--parse-tree` sees when `compute(x)` gets wrapped in `check(...)`:
+
+  ```text
+  Before:
+  return_statement
+  └── expression_list
+      └── call_expression: compute(x)
+
+  After:
+  return_statement
+  └── expression_list
+      └── call_expression: check(...)
+          └── argument_list
+              └── call_expression: compute(x)
+  ```
+
+  In the new tree, `compute(x)` sits two levels deeper, so raw matching flags it as moved. Since it never left its spot, `diffm` unwraps that move and highlights only `check(` and `)`:
+
+```diffm lang=go cmd="diffm before.go after.go"
+package app
+
+func run(x int) int {
+	return compute(x)
+}
+===
+package app
+
+func run(x int) int {
+	return check(compute(x))
+}
+```
+
+- **Collapse and group**: Heavily rewritten blocks collapse into a delete and insert. Moves that travel together in the same order share a color, like `add` and `sub` moving together below `mul`:
+
+```diffm lang=go cmd="diffm before.go after.go"
+package mathutil
+
+func add(a, b int) int {
+	return a + b
+}
+
+func sub(a, b int) int {
+	return a - b
+}
+
+func mul(a, b int) int {
+	return a * b
+}
+===
+package mathutil
+
+func mul(a, b int) int {
+	return a * b
+}
+
+func add(a, b int) int {
+	return a + b
+}
+
+func sub(a, b int) int {
+	return a - b
+}
+```
+
+## 5. Align lines and render
+
+Finally, `diffm` pairs up left and right lines for display in four priority tiers:
+
+| Tier | What it aligns |
+| :--- | :--- |
+| **1. Hard anchors** | Unchanged lines, matched comments, untouched statements |
+| **2. Stationary statements** | Statements that stayed in place even though their insides changed |
+| **3. In-place moves** | Minor local shifts that line up |
+| **4. Gap fill** | Pairs similar lines in the remaining gaps, or stacks deletions above insertions |
+
+In line-diff fallback mode, tiers 2 and 3 are skipped and alignment relies only on text similarity.
+
+---
+
+Want to dig into the code or add a language? See [Architecture](architecture.html) and [Adding a Language](adding-a-language.html).

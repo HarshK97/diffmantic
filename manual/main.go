@@ -142,6 +142,13 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(
 		return ast.WalkSkipChildren, nil
 	}
 
+	if info == "mermaid" {
+		_, _ = w.WriteString(`<div class="mermaid-block"><pre class="mermaid">`)
+		_, _ = w.WriteString(html.EscapeString(strings.TrimSpace(rawStr)))
+		_, _ = w.WriteString(`</pre></div>`)
+		return ast.WalkSkipChildren, nil
+	}
+
 	label := "code"
 	if info != "" {
 		label = info
