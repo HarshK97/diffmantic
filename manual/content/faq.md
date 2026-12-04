@@ -44,3 +44,8 @@ Use `pager.diff = diffm`. `diff.external` spawns a new `diffm` process per file 
 ## What happens for languages diffm doesn't parse?
 
 Files with unsupported extensions fall back to `diffm`'s weighted line diff automatically. See [Supported Languages](supported-languages.html) for the current list.
+
+## How does diffm handle merge conflicts?
+
+- **In Git pager mode**: Combined diffs (`diff --cc` / `diff --combined`) pass straight through from `git diff` unchanged.
+- **In standalone mode**: Files with conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) fall back to line diff instead of AST matching.
