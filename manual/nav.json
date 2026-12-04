@@ -34,7 +34,8 @@
     {
       "title": "References",
       "pages": [
-        "supported-languages"
+        "supported-languages",
+        "json-schema"
       ]
     }
   ]
