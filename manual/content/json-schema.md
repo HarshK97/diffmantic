@@ -28,7 +28,7 @@ description: Schema v1 specification for diffm -f json, --ui, and --full output.
 | `left_highlights` | `HighlightSpan[]` | Pre-resolved highlight spans for the left file |
 | `right_highlights` | `HighlightSpan[]` | Pre-resolved highlight spans for the right file |
 
-## `Action` and `NodeRef`
+## Action and NodeRef
 
 Each entry in `actions` represents an AST edit operation:
 
@@ -46,7 +46,7 @@ Each entry in `actions` represents an AST edit operation:
 | `dest_start_byte` / `dest_end_byte` | `uint32` | Destination byte range (moves) |
 | `group_id` | `string` | Shared ID for co-moving sibling groups |
 
-## `HighlightSpan` tuples
+## HighlightSpan tuples
 
 Each entry in `left_highlights` and `right_highlights` is serialized as a 4-element tuple:
 
@@ -58,7 +58,7 @@ Each entry in `left_highlights` and `right_highlights` is serialized as a 4-elem
 - `start_col` / `end_col`: 0-indexed column offsets on that line
 - `action`: `"insert"`, `"delete"`, `"update"`, `"move"`, or `"move_update"`
 
-## `fallback_reason` values
+## fallback_reason values
 
 | Value | Cause |
 | :--- | :--- |
@@ -69,7 +69,7 @@ Each entry in `left_highlights` and `right_highlights` is serialized as a 4-elem
 | `"unsupported_language"` | File extension has no Tree-sitter grammar |
 | `"mismatched_languages"` | Left and right files have different languages |
 
-## Example (`--ui`)
+## Example (--ui)
 
 ```json
 {

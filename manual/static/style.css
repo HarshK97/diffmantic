@@ -767,6 +767,12 @@ button:focus-visible {
   color: var(--on-surface);
 }
 
+.prose h1 code,
+.prose h2 code,
+.prose h3 code {
+  font-size: inherit;
+}
+
 .prose kbd {
   display: inline-flex;
   align-items: center;
