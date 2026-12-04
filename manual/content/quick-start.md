@@ -7,6 +7,8 @@ description: Run your first structural diff on files, directories, and Git repos
 
 `diffm` parses source files into Abstract Syntax Trees (ASTs) using [Tree-sitter](https://tree-sitter.github.io/). Instead of showing a moved function as a full delete and re-add, it tracks structural movement separately from in-place edits.
 
+If you haven't installed `diffm` yet, start with [Installation](installation.html).
+
 ## Your first diff
 
 Compare two files:
@@ -98,7 +100,7 @@ diffm --cached
 
 # Compare revisions or branches
 diffm HEAD~1 HEAD
-diffm main...feature-branch
+diffm main feature-branch
 ```
 
 ## Built-in help

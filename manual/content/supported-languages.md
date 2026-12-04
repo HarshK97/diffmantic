@@ -5,7 +5,7 @@ description: Languages, Tree-sitter grammars, and file extensions supported by d
 
 # Supported Languages
 
-`diffm` ships with native Tree-sitter grammars for **10 programming languages** (11 grammars, with separate TypeScript and TSX parsers).
+`diffm` ships with native Tree-sitter grammars for **10 core programming languages** across **11 grammars** (the table has 11 rows because TypeScript and TSX use separate parsers).
 
 | Language | Extensions |
 | :--- | :--- |

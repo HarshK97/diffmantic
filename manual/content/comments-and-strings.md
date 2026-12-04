@@ -65,7 +65,7 @@ func loadUser(id string) string {
 
 ## Ignoring comments
 
-If you only want to review code changes, pass `-C` or `--ignore-comments` (or set `DIFFM_IGNORE_COMMENTS=1`):
+If you only want to review code changes, including suppressing comment-only diffs, pass `-C` or `--ignore-comments` (or set `DIFFM_IGNORE_COMMENTS=1`):
 
 ```sh
 diffm -C old.go new.go

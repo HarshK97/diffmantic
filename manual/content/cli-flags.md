@@ -45,8 +45,8 @@ description: Complete reference for diffm command-line flags, environment variab
 
 | Flag | Description |
 | :--- | :--- |
-| `--parse-tree <file>...` | Dump the simplified Diffmantic AST with node IDs and trivia |
-| `--cst <file>...` | Dump the raw Tree-sitter concrete syntax tree |
+| `--parse-tree` | Dump the simplified Diffmantic AST with node IDs and trivia (pass positional `<file>...` args) |
+| `--cst` | Dump the raw Tree-sitter concrete syntax tree (pass positional `<file>...` args) |
 | `-h`, `--help` | `-h` for short summary, `--help` for full reference manual |
 | `-v`, `--version` | Print the `diffm` version |
 

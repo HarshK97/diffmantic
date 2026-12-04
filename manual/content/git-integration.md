@@ -5,7 +5,7 @@ description: Use diffm as your Git pager, pipe git diff/log streams, or configur
 
 # Git
 
-`diffm` can act as your default Git pager so `git diff`, `git show`, and `git log -p` all get structural AST diffs automatically.
+`diffm` can act as your default Git pager so `git diff`, `git show`, and `git log -p` all get structural AST diffs automatically. If you prefer not to change your Git config, use [Standalone Git Mode](git-mode.html) instead.
 
 ## Git pager (recommended)
 
@@ -51,3 +51,13 @@ git config --global diff.external diffm
 ```
 
 Pager integration is strongly preferred over `diff.external`: `diff.external` spawns a new `diffm` process per file and doesn't format `git log -p`.
+
+## Reverting Git integration
+
+To restore Git's default pager or diff driver:
+
+```shell
+git config --global --unset pager.diff
+git config --global --unset pager.show
+git config --global --unset pager.log
+```

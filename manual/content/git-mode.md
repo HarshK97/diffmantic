@@ -55,4 +55,4 @@ diffm main feature-branch -C
 diffm --textconv
 ```
 
-If you want `git diff`, `git show`, and `git log -p` to use `diffm` automatically, see **Git** under **Integrations**.
+If you want `git diff`, `git show`, and `git log -p` to use `diffm` automatically without typing it each time, see [Git](git-integration.html) under **Integrations**.

@@ -29,6 +29,8 @@ diffm dir_a/ dir_b/
 
 Only changed, added, or deleted files are shown. Unsupported extensions and binary files automatically fall back to line diffing.
 
+Directory mode skips `.git` subdirectories. For Git-tracked diffs, use [Standalone Git Mode](git-mode.html) or [Git integration](git-integration.html).
+
 ## Output formats
 
 By default, `diffm` uses `-f auto`: it picks `side-by-side` when your terminal is at least 120 columns wide, and `unified` on narrower terminals.

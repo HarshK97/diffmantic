@@ -11,7 +11,7 @@ REPO="diffmantic"
 BINARY_NAME="diffm"
 
 # Parse arguments
-INSTALL_DIR="$HOME/.local/bin"
+INSTALL_DIR=""
 VERSION=""
 
 while [ $# -gt 0 ]; do
@@ -30,6 +30,18 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ -z "$INSTALL_DIR" ]; then
+  if [ -n "${DIFFM_INSTALL_DIR:-}" ]; then
+    INSTALL_DIR="$DIFFM_INSTALL_DIR"
+  elif [ -n "${XDG_BIN_HOME:-}" ]; then
+    INSTALL_DIR="$XDG_BIN_HOME"
+  elif [ -n "${XDG_DATA_HOME:-}" ]; then
+    INSTALL_DIR="$(dirname "$XDG_DATA_HOME")/bin"
+  else
+    INSTALL_DIR="$HOME/.local/bin"
+  fi
+fi
 
 # Detect OS
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')

@@ -14,13 +14,16 @@ The pipeline is split across packages under `internal/`:
 | Stage | Package | What it does |
 | :--- | :--- | :--- |
 | **CLI & Git** | `cmd/diffm/`, `internal/git/` | Entry point, flags, and batch Git object reads |
-| **Stream pager** | `internal/streamdiff/` | Hijacks `git diff` / `git log -p` streams on stdin |
-| **Parsing & rules** | `internal/treesitter/`, `native/bridge/` | C99 Tree-sitter bridge, trivia attachment, language rules |
+| **Pipeline** | `internal/pipeline/` | Orchestrates parsing, matching, post-processing, and fallback |
+| **Stream pager** | `internal/streamdiff/`, `internal/pager/` | Hijacks `git diff` / `git log -p` streams and drives the terminal pager |
+| **Parsing & rules** | `internal/treesitter/`, `internal/treesitter/rules/`, `native/bridge/` | C99 Tree-sitter bridge, trivia attachment, declarative language rules |
+| **Comments** | `internal/comments/` | Statement-anchored comment extraction and word-level comment diffing |
 | **Tree matching** | `internal/engine/` | Line partition, top-down hash match, bottom-up & recovery |
 | **Edit script** | `internal/actions/` | Turns node mappings into Insert, Delete, Move, Update |
 | **Post-processing** | `internal/postprocess/` | Move scoring, stationary unwrapping, collapsing, grouping |
 | **Alignment & spans** | `internal/serialize/` | 4-tier line alignment, highlight spans, JSON schema |
-| **Rendering** | `internal/sidebyside/`, `internal/unified/`, `internal/renderutil/` | Terminal side-by-side, unified view, and move badges |
+| **Rendering & color** | `internal/sidebyside/`, `internal/unified/`, `internal/renderutil/`, `internal/color/` | Terminal side-by-side, unified view, move badges, ANSI palette |
+| **Test helpers** | `internal/testutil/` | Content-anchored AST assertions and alignment grid helpers |
 
 ## Debugging syntax trees
 
