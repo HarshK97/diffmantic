@@ -1,0 +1,93 @@
+name: Deploy Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'manual/**'
+      - '.github/workflows/docs.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build & Deploy Manual
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout manual source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+          cache-dependency-path: 'go.sum'
+
+      - name: Resolve diffm source ref
+        id: ref
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "workdir=." >> "$GITHUB_OUTPUT"
+          else
+            LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+            if [ -n "$LATEST_TAG" ]; then
+              echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+              echo "workdir=_release" >> "$GITHUB_OUTPUT"
+            else
+              echo "tag=HEAD" >> "$GITHUB_OUTPUT"
+              echo "workdir=." >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Checkout latest release tag for diffm binary
+        if: steps.ref.outputs.workdir != '.'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.ref.outputs.tag }}
+          path: _release
+          persist-credentials: false
+
+      - name: Cache native Tree-sitter grammars
+        id: cache-grammars
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.ref.outputs.workdir }}/native/bridge/grammars
+            ${{ steps.ref.outputs.workdir }}/native/bridge/lib
+            ${{ steps.ref.outputs.workdir }}/native/bridge/include/tree_sitter
+          key: native-grammars-${{ runner.os }}-${{ hashFiles(format('{0}/native/bridge/grammars.json', steps.ref.outputs.workdir), format('{0}/native/bridge/build_grammars.go', steps.ref.outputs.workdir), format('{0}/native/bridge/src/**', steps.ref.outputs.workdir), format('{0}/native/bridge/include/**', steps.ref.outputs.workdir)) }}
+
+      - name: Build native Tree-sitter grammars
+        if: steps.cache-grammars.outputs.cache-hit != 'true'
+        working-directory: ${{ steps.ref.outputs.workdir }}
+        run: go run ./native/bridge/build_grammars.go
+
+      - name: Build diffm binary
+        working-directory: ${{ steps.ref.outputs.workdir }}
+        run: make build
+
+      - name: Build static manual into dist
+        run: |
+          DIFFM_BIN="$(pwd)/${{ steps.ref.outputs.workdir }}/diffm"
+          cd manual && go run . -in . -out ../dist -diffm "$DIFFM_BIN"
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=diffmantic

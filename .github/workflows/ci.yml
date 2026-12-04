@@ -97,6 +97,11 @@ jobs:
           -coverprofile=coverage.out -covermode=atomic -coverpkg=./...
           ./...
 
+      - name: Build and test manual
+        run: |
+          make manual
+          cd manual && go test ./...
+
       - name: Print & publish coverage summary
         run: |
           go tool cover -func=coverage.out | tail -1
