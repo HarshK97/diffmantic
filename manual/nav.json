@@ -21,7 +21,8 @@
       "title": "Usages",
       "pages": [
         "files-and-directories",
-        "git-mode"
+        "git-mode",
+        "cli-flags"
       ]
     }
   ]
