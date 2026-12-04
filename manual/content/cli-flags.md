@@ -64,6 +64,7 @@ Command-line flags always override environment variables.
 | `DIFFM_PARSE_ERROR_LIMIT` | Default `--parse-error-limit` |
 | `DIFFM_SIZE_LIMIT` | Default `--size-limit` (KB) |
 | `DIFFM_LINE_LIMIT` | Default `--line-limit` |
+| `DIFFM_PAGER` | Pager command to use (overrides `$GIT_PAGER` and `$PAGER`) |
 | `DIFFM_NO_PAGER` | Any non-empty value disables the pager |
 
 ## Exit status

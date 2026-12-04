@@ -141,35 +141,26 @@ func run(x int) int {
 }
 ```
 
-- **Collapse and group**: Heavily rewritten blocks collapse into a delete and insert. Moves that travel together in the same order share a color, like `add` and `sub` moving together below `mul`:
+- **Collapse and group**: Heavily rewritten blocks collapse into a clean delete and insert instead of matching stray `if` or `return` keywords. Moves that travel together in the same order share a color:
 
 ```diffm lang=go cmd="diffm before.go after.go"
-package mathutil
+package store
 
-func add(a, b int) int {
-	return a + b
-}
-
-func sub(a, b int) int {
-	return a - b
-}
-
-func mul(a, b int) int {
-	return a * b
+func loadConfig(path string) (Config, error) {
+	if path == "" {
+		return Config{Timeout: 30, Retries: 3}, nil
+	}
+	return readJSON(path)
 }
 ===
-package mathutil
+package store
 
-func mul(a, b int) int {
-	return a * b
-}
-
-func add(a, b int) int {
-	return a + b
-}
-
-func sub(a, b int) int {
-	return a - b
+func loadConfig(path string) (Config, error) {
+	if env := getenv("APP_CFG"); env != "" {
+		cfg, err := parseYAML(env)
+		return cfg, err
+	}
+	return readJSON(path)
 }
 ```
 
