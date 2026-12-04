@@ -655,6 +655,108 @@ func FindImmediateStatement(n *treesitter.ASTNode, r *rules.Rules) *treesitter.A
 	return n
 }
 
+// unwrapAssignmentStatement returns the assignment node for a standalone assignment
+// or an expression statement wrapping one. Returns nil for an assignment directly
+// inside an expression statement so pairing happens at the statement level instead.
+func unwrapAssignmentStatement(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil {
+		return nil
+	}
+	r = cmp.Or(r, rulesFor(n))
+	isAssign := func(t string) bool {
+		return (r != nil && r.IsAssignment(t)) || (r == nil && rules.IsAssignment(t))
+	}
+	isExprStmt := func(t string) bool {
+		return (r != nil && r.IsExpressionStatement(t)) || (r == nil && rules.IsExpressionStatement(t))
+	}
+	if isAssign(n.Type) {
+		if n.Parent != nil && isExprStmt(n.Parent.Type) {
+			return nil
+		}
+		return n
+	}
+	if !isExprStmt(n.Type) {
+		return nil
+	}
+	var single *treesitter.ASTNode
+	for _, c := range n.Children {
+		isPunct := (r != nil && r.IsPunctuation(c.Type)) || (r == nil && rules.IsPunctuation(c.Type))
+		if isPunct {
+			continue
+		}
+		if single != nil {
+			return nil
+		}
+		single = c
+	}
+	if single != nil && isAssign(single.Type) {
+		return single
+	}
+	return nil
+}
+
+// singleVarDeclarator returns the sole declarator of a local variable declaration,
+// or n itself if the grammar has no declarator wrapper. Returns nil for non-declarations
+// or multi-variable declarations.
+func singleVarDeclarator(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil {
+		return nil
+	}
+	r = cmp.Or(r, rulesFor(n))
+	isLocalVar := (r != nil && r.IsLocalVarDeclaration(n.Type)) || (r == nil && rules.IsLocalVarDeclaration(n.Type))
+	if !isLocalVar {
+		return nil
+	}
+	var decl *treesitter.ASTNode
+	for _, c := range n.Children {
+		isDecl := (r != nil && r.IsDeclarator(c.Type)) || (r == nil && rules.IsDeclarator(c.Type))
+		if isDecl {
+			if decl != nil {
+				return nil
+			}
+			decl = c
+		}
+	}
+	if decl != nil {
+		return decl
+	}
+	return n
+}
+
+// isAssignToLocalVarPair reports whether (a, b) pairs an assignment statement
+// with a single-declarator local variable declaration in either direction.
+// Skips field, member, and index assignments (e.g. obj.x = ...) since they mutate
+// a container instead of binding a local.
+func isAssignToLocalVarPair(a, b *treesitter.ASTNode, r *rules.Rules) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	r = cmp.Or(r, rulesFor(a), rulesFor(b))
+	check := func(assignStmt, declStmt *treesitter.ASTNode) bool {
+		assign := unwrapAssignmentStatement(assignStmt, r)
+		if assign == nil || singleVarDeclarator(declStmt, r) == nil {
+			return false
+		}
+		opIdx := slices.IndexFunc(assign.Children, func(c *treesitter.ASTNode) bool {
+			return isOperatorGlue(c, r) && (c.Label == "=" || c.Label == ":=")
+		})
+		if opIdx <= 0 {
+			return false
+		}
+		for _, lhs := range assign.Children[:opIdx] {
+			for _, desc := range lhs.PreOrder() {
+				isMember := (r != nil && (r.IsSelector(desc.Type) || r.IsIndexed(desc.Type))) ||
+					(r == nil && (rules.IsSelector(desc.Type) || rules.IsIndexed(desc.Type)))
+				if isMember {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return check(a, b) || check(b, a)
+}
+
 // isStatementOrBranch reports whether n acts as a statement boundary or branch in the language CST.
 // Attributes and decorators are treated as statements so FindImmediateStatement stops at the
 // attribute rather than climbing into enclosing declarations.

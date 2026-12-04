@@ -5630,3 +5630,153 @@ func TestBottomUp_AnonymousClosureVsNamedFunctionBody_FullEngine(t *testing.T) {
 		)
 	})
 }
+
+func TestBottomUp_AssignToLocalVarDeclPairing_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("JS_AssignToConstDecl", func(t *testing.T) {
+			oldSrc := []byte(`function f(m, u1, u2) {
+  let dice;
+  dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`)
+			newSrc := []byte(`function f(m, u1, u2) {
+  const dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.js")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.js")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			m := mr.Mappings
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"dice = m.diceSrc(u1, u2);",
+				"const dice = m.diceSrc(u1, u2);",
+			)
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(), "let dice;", "lexical_declaration")
+		})
+
+		t.Run("CPP_OuterDeclNotStolenByIfAssignment", func(t *testing.T) {
+			oldSrc := []byte(`double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  double dice = 0.0;
+  if (cond) {
+    dice = m.diceSrc(u1, u2);
+  }
+  return dice;
+}
+`)
+			newSrc := []byte(`double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  auto dice = m.diceSrc(u1, u2);
+  if (cond) {
+    log(dice);
+  }
+  return dice;
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.cpp")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.cpp")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			m := mr.Mappings
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"double dice = 0.0;",
+				"auto dice = m.diceSrc(u1, u2);",
+			)
+			innerAssign, err := testutil.FindNodeByText(srcAST, oldSrc, "dice = m.diceSrc(u1, u2);", "expression_statement")
+			if err != nil {
+				t.Fatalf("find innerAssign: %v", err)
+			}
+			outerDecl, err := testutil.FindNodeByText(dstAST, newSrc, "auto dice = m.diceSrc(u1, u2);", "declaration")
+			if err != nil {
+				t.Fatalf("find outerDecl: %v", err)
+			}
+			if m.Src()[innerAssign] == outerDecl {
+				t.Fatalf("inner if assignment stole outer declaration %v", outerDecl)
+			}
+		})
+
+		t.Run("CPP_BracelessIfAssignDoesNotStealOuterDecl", func(t *testing.T) {
+			oldSrc := []byte(`double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  double dice = 0.0;
+  if (cond) dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`)
+			newSrc := []byte(`double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  auto dice = m.diceSrc(u1, u2);
+  if (cond) log(dice);
+  return dice;
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.cpp")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.cpp")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			m := mr.Mappings
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"double dice = 0.0;",
+				"auto dice = m.diceSrc(u1, u2);",
+			)
+			innerAssign, err := testutil.FindNodeByText(srcAST, oldSrc, "dice = m.diceSrc(u1, u2);", "expression_statement")
+			if err != nil {
+				t.Fatalf("find innerAssign: %v", err)
+			}
+			outerDecl, err := testutil.FindNodeByText(dstAST, newSrc, "auto dice = m.diceSrc(u1, u2);", "declaration")
+			if err != nil {
+				t.Fatalf("find outerDecl: %v", err)
+			}
+			if m.Src()[innerAssign] == outerDecl {
+				t.Fatalf("inner if assignment stole outer declaration %v", outerDecl)
+			}
+		})
+
+		t.Run("TS_CompoundAssignDoesNotPairWithLocalDecl", func(t *testing.T) {
+			oldSrc := []byte(`function f(a: number, b: number): number {
+  let x = 0;
+  x += compute(a, b);
+  return x;
+}
+`)
+			newSrc := []byte(`function f(a: number, b: number): number {
+  const x = compute(a, b);
+  return x;
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.ts")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.ts")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			m := mr.Mappings
+
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(), "x += compute(a, b);", "expression_statement")
+		})
+	})
+}

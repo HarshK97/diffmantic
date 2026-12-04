@@ -2091,3 +2091,94 @@ fn fn2() {
 		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 	})
 }
+
+func TestAssignToLocalVarDeclPairing_FullEngine(t *testing.T) {
+	cases := []struct {
+		name          string
+		ext           string
+		src           string
+		dst           string
+		expectedLeft  string
+		expectedRight string
+	}{
+		{
+			name: "JS",
+			ext:  ".js",
+			src: `function f(m, u1, u2) {
+  let dice;
+  dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`,
+			dst: `function f(m, u1, u2) {
+  const dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`,
+			expectedLeft: `function f(m, u1, u2) {
+  <del>let dice;</del>
+  dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`,
+			expectedRight: `function f(m, u1, u2) {
+  <ins>const</ins> dice = m.diceSrc(u1, u2);
+  return dice;
+}
+`,
+		},
+		{
+			name: "CPP_OuterDeclNotStolenByIfAssignment",
+			ext:  ".cpp",
+			src: `double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  double dice = 0.0;
+  if (cond) {
+    dice = m.diceSrc(u1, u2);
+  }
+  return dice;
+}
+`,
+			dst: `double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  auto dice = m.diceSrc(u1, u2);
+  if (cond) {
+    log(dice);
+  }
+  return dice;
+}
+`,
+			expectedLeft: `double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  <del>double</del> dice = <del>0.0</del>;
+  if (cond) {
+    <del>dice = m.diceSrc(u1, u2);</del>
+  }
+  return dice;
+}
+`,
+			expectedRight: `double f(bool cond, Matcher& m, Node* u1, Node* u2) {
+  <ins>auto</ins> dice = <ins>m.diceSrc(u1, u2)</ins>;
+  if (cond) {
+    <ins>log(dice);</ins>
+  }
+  return dice;
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := "test" + tc.ext
+			res, err := Run([]byte(tc.src), []byte(tc.dst), file, file, DiffOptions{
+				EnvelopeOpts: serialize.EnvelopeOptions{
+					IncludeHighlights: true,
+					IncludeActions:    true,
+				},
+			})
+			if err != nil {
+				t.Fatalf("Run failed: %v", err)
+			}
+			testutil.AssertTagged(t, tc.src, toTestSpans(res.Envelope.LeftHighlights), tc.expectedLeft)
+			testutil.AssertTagged(t, tc.dst, toTestSpans(res.Envelope.RightHighlights), tc.expectedRight)
+		})
+	}
+}

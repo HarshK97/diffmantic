@@ -188,6 +188,9 @@ var golangRules = &Rules{
 		"var_spec",
 		"const_spec",
 	},
+	Declarators: []string{
+		"var_spec",
+	},
 	Assignments: []string{
 		"assignment_statement",
 	},

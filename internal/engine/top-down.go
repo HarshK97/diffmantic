@@ -674,11 +674,14 @@ func isCrossStatementDredging(t1, t2 *treesitter.ASTNode, m *Mapping, part *Line
 	if sameScope && s1.Type == s2.Type && LeafSimilarity(s1, s2) >= 0.50 {
 		return false
 	}
-	// A short var declaration often turns into an assignment (:= to =).
+	// A short var declaration often turns into an assignment (:= to =), or an
+	// assignment statement into a single-declarator local var declaration.
 	// If the right-hand sides still match, treat this as in-place evolution, not dredging.
-	if sameScope && r != nil && s1.Type != s2.Type && TypesMatch(s1.Type, s2.Type, r) &&
-		(r.IsAssignment(s1.Type) || r.IsLocalVarDeclaration(s1.Type)) &&
-		(r.IsAssignment(s2.Type) || r.IsLocalVarDeclaration(s2.Type)) {
+	if sameScope && r != nil && s1.Type != s2.Type &&
+		((TypesMatch(s1.Type, s2.Type, r) &&
+			(r.IsAssignment(s1.Type) || r.IsLocalVarDeclaration(s1.Type)) &&
+			(r.IsAssignment(s2.Type) || r.IsLocalVarDeclaration(s2.Type))) ||
+			isAssignToLocalVarPair(s1, s2, r)) {
 		_, rhs1 := getAssignmentSides(s1, r)
 		_, rhs2 := getAssignmentSides(s2, r)
 		for _, r1 := range rhs1 {
@@ -706,7 +709,7 @@ func isCrossStatementDredging(t1, t2 *treesitter.ASTNode, m *Mapping, part *Line
 	if !TypesMatch(s1.Type, s2.Type, r) {
 		isExtractTarget := r != nil && (r.IsAssignment(s2.Type) || r.IsLocalVarDeclaration(s2.Type) || r.IsJumpStatement(s2.Type) ||
 			r.IsAssignment(s1.Type) || r.IsLocalVarDeclaration(s1.Type))
-		if !hasIdentifier(t1, r) || !isExtractTarget {
+		if !isAssignToLocalVarPair(s1, s2, r) && (!hasIdentifier(t1, r) || !isExtractTarget) {
 			return true // Incompatible statement types, and this isn't an extraction.
 		}
 	}
@@ -894,9 +897,11 @@ func getAssignmentSides(n *treesitter.ASTNode, r *rules.Rules) (lhs, rhs []*tree
 	}
 	r = cmp.Or(r, rulesFor(n))
 	isAssign := (r != nil && r.IsAssignment(n.Type)) || (r == nil && rules.IsAssignment(n.Type))
-	isDecl := (r != nil && r.IsLocalVarDeclaration(n.Type)) || (r == nil && rules.IsLocalVarDeclaration(n.Type))
-	if !isAssign && !isDecl {
-		return nil, nil
+	if !isAssign {
+		n = cmp.Or(unwrapAssignmentStatement(n, r), singleVarDeclarator(n, r))
+		if n == nil {
+			return nil, nil
+		}
 	}
 	opIdx := slices.IndexFunc(n.Children, func(child *treesitter.ASTNode) bool {
 		return isOperatorGlue(child, r)

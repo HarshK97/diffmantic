@@ -41,11 +41,22 @@ func BottomUp(
 			continue
 		}
 
+		r := rulesFor(t1)
+		assignDeclOnly := false
 		if !hasMatchedChild(t1, m) {
-			continue
+			inner := cmp.Or(unwrapAssignmentStatement(t1, r), singleVarDeclarator(t1, r))
+			if inner == nil || inner == t1 || !hasMatchedChild(inner, m) {
+				continue
+			}
+			assignDeclOnly = true
 		}
 
 		candidates := findCandidatesWithCommonDescendants(t1, m)
+		if assignDeclOnly {
+			candidates = slices.DeleteFunc(candidates, func(c *treesitter.ASTNode) bool {
+				return !isAssignToLocalVarPair(t1, c, r)
+			})
+		}
 		t2 := candidate(t1, candidates, m)
 		if t2 == nil {
 			continue
@@ -170,7 +181,7 @@ func findCandidatesWithCommonDescendants(t1 *treesitter.ASTNode, m *Mapping) []*
 	for _, d1 := range t1.Descendants() {
 		if d2, ok := m.Src()[d1]; ok {
 			for anc := d2.Parent; anc != nil; anc = anc.Parent {
-				if TypesMatch(t1.Type, anc.Type, r) && !m.HasDst(anc) {
+				if (TypesMatch(t1.Type, anc.Type, r) || isAssignToLocalVarPair(t1, anc, r)) && !m.HasDst(anc) {
 					if !candMap[anc] {
 						candMap[anc] = true
 						cands = append(cands, anc)
@@ -257,7 +268,31 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 
 	r := rulesFor(t1)
 	if !TypesMatch(t1.Type, c.Type, r) {
-		return -1.0
+		if !isAssignToLocalVarPair(t1, c, r) {
+			return -1.0
+		}
+		// Keep assignment-to-declaration pairing within matching enclosing owners
+		// so an assignment inside an if/loop block cannot steal an outer declaration.
+		checkOwnerPair := func(o1, o2 *treesitter.ASTNode) bool {
+			if o1 == nil || o2 == nil {
+				return true
+			}
+			if !TypesMatch(o1.Type, o2.Type, r) {
+				return false
+			}
+			if mo1 := m.Get(o1); mo1 != nil && mo1 != o2 {
+				return false
+			}
+			if mo2 := m.Dst()[o2]; mo2 != nil && mo2 != o1 {
+				return false
+			}
+			return true
+		}
+		if t1.Parent != nil && c.Parent != nil {
+			if !checkOwnerPair(t1.Parent, c.Parent) || !checkOwnerPair(t1.Parent.Parent, c.Parent.Parent) {
+				return -1.0
+			}
+		}
 	}
 
 	// Don't pair a declaration with an assignment (like := vs +=) unless they touch
@@ -1241,7 +1276,7 @@ func ContestContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *Lin
 			currAffinity := -1.0
 
 			for _, candidate := range t1MappedParent.Children {
-				if candidate == currentT1 || !TypesMatch(candidate.Type, t2.Type, r) || m.Has(candidate) || !part.CanMatch(candidate, t2) {
+				if candidate == currentT1 || (!TypesMatch(candidate.Type, t2.Type, r) && !isAssignToLocalVarPair(candidate, t2, r)) || m.Has(candidate) || !part.CanMatch(candidate, t2) {
 					continue
 				}
 
@@ -1304,7 +1339,7 @@ func ContestContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *Lin
 		currAffinity := -1.0
 
 		for _, candidate := range t1MappedParent.Children {
-			if !TypesMatch(candidate.Type, t2.Type, r) || m.Has(candidate) || !part.CanMatch(candidate, t2) {
+			if (!TypesMatch(candidate.Type, t2.Type, r) && !isAssignToLocalVarPair(candidate, t2, r)) || m.Has(candidate) || !part.CanMatch(candidate, t2) {
 				continue
 			}
 
