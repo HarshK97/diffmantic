@@ -448,7 +448,7 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug s
 		Version:    manifest.Version,
 		RepoURL:    manifest.RepoURL,
 		ManualHref: "manual/" + firstSlug + ".html",
-		InstallCmd: "brew install HarshK97/tap/diffmantic",
+		InstallCmd: "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
 		HeroDiff:   heroDiff,
 	}
 	if err := tmpl.Execute(f, data); err != nil {

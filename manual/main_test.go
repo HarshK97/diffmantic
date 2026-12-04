@@ -206,7 +206,7 @@ var rootCmd = &cobra.Command{
 	landing := string(landingRaw)
 	for _, want := range []string{
 		`<span class="v">v0.18.0</span>`,
-		`<code>brew install HarshK97/tap/diffmantic</code>`,
+		`<code>curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh</code>`,
 		`href="manual/index.html"`,
 	} {
 		if !strings.Contains(landing, want) {
