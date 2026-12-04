@@ -4,9 +4,9 @@
   "repoUrl": "https://github.com/HarshK97/diffmantic",
   "sections": [
     {
-      "title": "Manual",
+      "title": "Getting Started",
       "pages": [
-        "index"
+        "quick-start"
       ]
     }
   ]
