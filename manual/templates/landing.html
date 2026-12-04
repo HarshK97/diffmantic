@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>diffm — Stop diffing text. Start diffing logic.</title>
-  <meta name="description" content="A structural, semantic AST diff engine powered by Tree-sitter.">
+  <title>diffm: Stop diffing text. Start diffing structure.</title>
+  <meta name="description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700&display=swap" rel="stylesheet">
@@ -17,18 +17,25 @@
         <div class="hero-inner">
           <div class="hero-copy">
             <h1 class="hero-title">diff<span class="accent">m</span>antic</h1>
-            <p class="hero-subtitle">A structural diff engine that understands code movement and in-place changes.</p>
+            <p class="hero-tagline">Stop diffing text. Start diffing structure.</p>
+            <p class="hero-subtitle">A structural AST diff engine that understands code movement and in-place changes.</p>
 
             <div class="hero-actions">
-              <div class="install-box">
-                <div class="install-cmd">
-                  <span class="install-prompt" aria-hidden="true">$</span>
-                  <code>{{.InstallCmd}}</code>
+              <div class="install-wrap">
+                <div class="install-tabs" role="tablist" aria-label="Install method">
+                  <button type="button" class="install-tab is-active" role="tab" aria-selected="true" data-install-cmd="{{.InstallCmd}}">curl</button>
+                  <button type="button" class="install-tab" role="tab" aria-selected="false" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
                 </div>
-                <button type="button" class="install-copy-btn" data-copy-text="{{.InstallCmd}}" aria-label="Copy install command">
-                  <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><rect x="9" y="9" width="13" height="13"></rect><path d="M5 15H4V4h11v1"></path></svg>
-                  <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                </button>
+                <div class="install-box">
+                  <div class="install-cmd">
+                    <span class="install-prompt" aria-hidden="true">$</span>
+                    <code id="install-cmd-text">{{.InstallCmd}}</code>
+                  </div>
+                  <button type="button" class="install-copy-btn" id="install-copy-btn" data-copy-text="{{.InstallCmd}}" aria-label="Copy install command">
+                    <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><rect x="9" y="9" width="13" height="13"></rect><path d="M5 15H4V4h11v1"></path></svg>
+                    <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                  </button>
+                </div>
               </div>
 
               <div class="hero-ctas">
@@ -61,22 +68,159 @@
           </p>
         </div>
       </section>
+
+      {{if .Examples}}
+      <section class="landing-section">
+        <div class="landing-inner">
+          <h2 class="landing-heading">See it on real code</h2>
+          <div class="example-list">
+            {{range .Examples}}
+            <div class="example-item">
+              <div class="example-head">
+                <h3>{{.Title}}</h3>
+                <p>{{.Description}}</p>
+              </div>
+              <div class="hero-diff hero-diff-sbs" aria-label="{{.Title}} diff preview">
+                <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.Command}}</div>
+                <pre class="hero-diff-pre"><code>{{.DiffHTML}}</code></pre>
+              </div>
+              <div class="hero-diff hero-diff-unified" aria-label="{{.Title}} unified diff preview">
+                <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.UnifiedCommand}}</div>
+                <pre class="hero-diff-pre"><code>{{.DiffUnifiedHTML}}</code></pre>
+              </div>
+            </div>
+            {{end}}
+          </div>
+        </div>
+      </section>
+      {{end}}
+
+      {{if .GitPagerExample}}
+      <section class="landing-section">
+        <div class="landing-inner">
+          <div class="landing-section-head">
+            <h2 class="landing-heading">{{.GitPagerExample.Title}}</h2>
+            <a class="landing-more" href="manual/git-integration.html">Git integration &rarr;</a>
+          </div>
+          <div class="example-item">
+            <div class="example-head">
+              <p>{{.GitPagerExample.Description}}</p>
+            </div>
+            <div class="hero-diff hero-diff-sbs" aria-label="git log -p diff preview">
+              <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.GitPagerExample.Command}}</div>
+              <pre class="hero-diff-pre"><code>{{.GitPagerExample.DiffHTML}}</code></pre>
+            </div>
+            <div class="hero-diff hero-diff-unified" aria-label="git log -p unified diff preview">
+              <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.GitPagerExample.UnifiedCommand}}</div>
+              <pre class="hero-diff-pre"><code>{{.GitPagerExample.DiffUnifiedHTML}}</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+      {{end}}
+
+      <section class="landing-section">
+        <div class="landing-inner">
+          <div class="landing-section-head">
+            <h2 class="landing-heading">Supported Languages</h2>
+            <a class="landing-more" href="manual/supported-languages.html">All extensions &rarr;</a>
+          </div>
+          <div class="lang-pills">
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/go.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>Go</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/rust.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>Rust</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/typescript.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>TypeScript</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/tsx.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>TSX</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/javascript.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>JavaScript / JSX</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/python.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>Python</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/java.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>Java</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/c.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>C</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/cpp.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>C++</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/zig.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>Zig</span>
+            </span>
+            <span class="lang-pill">
+              <span class="lang-icon"><img src="static/icons/lua.svg" width="28" height="28" alt="" aria-hidden="true"></span>
+              <span>Lua</span>
+            </span>
+          </div>
+        </div>
+      </section>
     </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span class="footer-brand">diff<span class="accent">m</span>antic · MIT License</span>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="{{.ManualHref}}">Manual</a>
+          {{if .RepoURL}}
+          <a href="{{.RepoURL}}">GitHub</a>
+          <a href="{{.RepoURL}}/issues">Issues</a>
+          <a href="{{.RepoURL}}/blob/main/CHANGELOG.md">Changelog</a>
+          <a href="{{.RepoURL}}/blob/main/LICENSE">License</a>
+          {{end}}
+        </nav>
+      </div>
+    </footer>
   </div>
 
   <script>
-    document.querySelectorAll('.install-copy-btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var text = btn.getAttribute('data-copy-text') || '';
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).catch(function () {});
-        }
-        btn.classList.add('is-copied');
-        setTimeout(function () {
-          btn.classList.remove('is-copied');
-        }, 1200);
+    (function () {
+      var cmdText = document.getElementById('install-cmd-text');
+      var copyBtn = document.getElementById('install-copy-btn');
+      document.querySelectorAll('.install-tab').forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var cmd = tab.getAttribute('data-install-cmd') || '';
+          document.querySelectorAll('.install-tab').forEach(function (t) {
+            var active = t === tab;
+            t.classList.toggle('is-active', active);
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          if (cmdText) cmdText.textContent = cmd;
+          if (copyBtn) copyBtn.setAttribute('data-copy-text', cmd);
+        });
       });
-    });
+
+      document.querySelectorAll('.install-copy-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy-text') || '';
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(function () {});
+          }
+          btn.classList.add('is-copied');
+          setTimeout(function () {
+            btn.classList.remove('is-copied');
+          }, 1200);
+        });
+      });
+    })();
   </script>
 </body>
 </html>

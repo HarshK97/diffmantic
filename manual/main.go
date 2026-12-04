@@ -80,8 +80,11 @@ type landingData struct {
 	RepoURL         string
 	ManualHref      string
 	InstallCmd      string
+	BrewCmd         string
 	HeroDiff        template.HTML
 	HeroDiffUnified template.HTML
+	Examples        []landingExample
+	GitPagerExample *landingExample
 }
 
 type buildOptions struct {
@@ -265,7 +268,15 @@ func build(inDir, outDir string, opts buildOptions) error {
 		if err != nil {
 			return err
 		}
-		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], heroDiff, heroDiffUnified, absOut); err != nil {
+		examples, err := renderLandingExamples(absIn, opts)
+		if err != nil {
+			return err
+		}
+		gitPagerEx, err := renderGitPagerExample(absIn, opts)
+		if err != nil {
+			return err
+		}
+		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], heroDiff, heroDiffUnified, examples, gitPagerEx, absOut); err != nil {
 			return err
 		}
 	}
@@ -491,7 +502,7 @@ func extractNodeText(n ast.Node, src []byte) string {
 	return buf.String()
 }
 
-func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff, heroDiffUnified template.HTML, outDir string) error {
+func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff, heroDiffUnified template.HTML, examples []landingExample, gitPagerEx *landingExample, outDir string) error {
 	outPath := filepath.Join(outDir, "index.html")
 	f, err := os.Create(outPath)
 	if err != nil {
@@ -502,8 +513,11 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug s
 		RepoURL:         manifest.RepoURL,
 		ManualHref:      "manual/" + firstSlug + ".html",
 		InstallCmd:      "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
+		BrewCmd:         "brew install HarshK97/tap/diffmantic",
 		HeroDiff:        heroDiff,
 		HeroDiffUnified: heroDiffUnified,
+		Examples:        examples,
+		GitPagerExample: gitPagerEx,
 	}
 	if err := tmpl.Execute(f, data); err != nil {
 		_ = f.Close()

@@ -106,6 +106,21 @@
         {{end}}
       </aside>
     </div>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span class="footer-brand">diff<span class="accent">m</span>antic · MIT License</span>
+        <nav class="footer-links" aria-label="Footer navigation">
+          <a href="{{.RelRoot}}index.html">Home</a>
+          {{if .RepoURL}}
+          <a href="{{.RepoURL}}">GitHub</a>
+          <a href="{{.RepoURL}}/issues">Issues</a>
+          <a href="{{.RepoURL}}/blob/main/CHANGELOG.md">Changelog</a>
+          <a href="{{.RepoURL}}/blob/main/LICENSE">License</a>
+          {{end}}
+        </nav>
+      </div>
+    </footer>
   </div>
 
   <div class="search-modal" id="search-modal" hidden role="dialog" aria-modal="true" aria-label="Search manual">

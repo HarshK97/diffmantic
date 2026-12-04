@@ -17,7 +17,7 @@ import (
 const (
 	defaultHeroWidth        = 128
 	defaultHeroUnifiedWidth = 72
-	defaultDocDiffWidth     = 92
+	defaultDocDiffWidth     = 108
 )
 
 type diffBlockSpec struct {
@@ -33,6 +33,184 @@ type diffBlockSpec struct {
 
 func isDiffmFence(info string) bool {
 	return info == "diffm" || strings.HasPrefix(info, "diffm ") || strings.HasPrefix(info, "diffm\t")
+}
+
+type landingExample struct {
+	Title           string
+	Description     string
+	Command         string
+	UnifiedCommand  string
+	DiffHTML        template.HTML
+	DiffUnifiedHTML template.HTML
+}
+
+func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, error) {
+	landingDir := filepath.Join(absIn, "testdata", "landing")
+	if _, err := os.Stat(landingDir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	bin, err := resolveDiffmBinary(absIn, opts.DiffmBin)
+	if err != nil {
+		return nil, err
+	}
+
+	defs := []struct {
+		dir   string
+		old   string
+		new   string
+		title string
+		desc  string
+	}{
+		{
+			dir:   "move-edit",
+			old:   "before.ts",
+			new:   "after.ts",
+			title: "Moved and edited in one pass",
+			desc:  "discount moves above price while price gains a currency symbol in place, without turning either function into a delete/add wall.",
+		},
+		{
+			dir:   "swap",
+			old:   "before.rs",
+			new:   "after.rs",
+			title: "Reordered declarations with move badges",
+			desc:  "When default_host moves from line 8 to line 1, diffm pairs both sides with directional → L1 and ↳ L8 badges.",
+		},
+		{
+			dir:   "comments-strings",
+			old:   "before.py",
+			new:   "after.py",
+			title: "Word-level comments and strings",
+			desc:  "Only the edited words inside comments and string literals light up, instead of flagging the entire line.",
+		},
+	}
+
+	examples := make([]landingExample, 0, len(defs))
+	for _, d := range defs {
+		exDir := filepath.Join(landingDir, d.dir)
+		sbs, err := runDiffmHTMLInDir(bin, exDir, d.old, d.new, "side-by-side", defaultDocDiffWidth)
+		if err != nil {
+			return nil, fmt.Errorf("render landing example %s: %w", d.dir, err)
+		}
+		uni, err := runDiffmHTMLInDir(bin, exDir, d.old, d.new, "unified", defaultHeroUnifiedWidth)
+		if err != nil {
+			return nil, fmt.Errorf("render unified landing example %s: %w", d.dir, err)
+		}
+		examples = append(examples, landingExample{
+			Title:           d.title,
+			Description:     d.desc,
+			Command:         "diffm " + d.old + " " + d.new,
+			UnifiedCommand:  "diffm -u " + d.old + " " + d.new,
+			DiffHTML:        template.HTML(sbs),
+			DiffUnifiedHTML: template.HTML(uni),
+		})
+	}
+	return examples, nil
+}
+
+func renderGitPagerExample(absIn string, opts buildOptions) (*landingExample, error) {
+	landingDir := filepath.Join(absIn, "testdata", "landing")
+	if _, err := os.Stat(landingDir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	bin, err := resolveDiffmBinary(absIn, opts.DiffmBin)
+	if err != nil {
+		return nil, err
+	}
+
+	tmpDir, err := os.MkdirTemp("", "diffm-git-pager-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp git repo: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	gitEnv := append(cleanDiffmEnv(defaultDocDiffWidth),
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=Harsh Kapse",
+		"GIT_AUTHOR_EMAIL=harsh@diffmantic.dev",
+		"GIT_COMMITTER_NAME=Harsh Kapse",
+		"GIT_COMMITTER_EMAIL=harsh@diffmantic.dev",
+		"GIT_AUTHOR_DATE=2026-12-02T14:30:00Z",
+		"GIT_COMMITTER_DATE=2026-12-02T14:30:00Z",
+	)
+
+	runGit := func(args ...string) ([]byte, error) {
+		c := exec.Command("git", args...)
+		c.Dir = tmpDir
+		c.Env = gitEnv
+		var out, errBuf bytes.Buffer
+		c.Stdout = &out
+		c.Stderr = &errBuf
+		if err := c.Run(); err != nil {
+			return nil, fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(errBuf.String()))
+		}
+		return out.Bytes(), nil
+	}
+
+	if _, err := runGit("init", "-q"); err != nil {
+		return nil, err
+	}
+	filePath := filepath.Join(tmpDir, "cache.go")
+	v1 := "package cache\n\nfunc clearCache() {\n\tstore = map[string]entry{}\n}\n\nfunc get(k string) (string, bool) {\n\tv, ok := store[k]\n\treturn v.val, ok\n}\n"
+	if err := os.WriteFile(filePath, []byte(v1), 0o600); err != nil {
+		return nil, err
+	}
+	if _, err := runGit("add", "cache.go"); err != nil {
+		return nil, err
+	}
+	if _, err := runGit("commit", "-q", "-m", "cache: initial store"); err != nil {
+		return nil, err
+	}
+
+	v2 := "package cache\n\nfunc get(k string) (string, bool) {\n\tv, ok := store[k]\n\tif !ok || v.expired() {\n\t\treturn \"\", false\n\t}\n\treturn v.val, true\n}\n\nfunc clearCache() {\n\tstore = map[string]entry{}\n}\n"
+	if err := os.WriteFile(filePath, []byte(v2), 0o600); err != nil {
+		return nil, err
+	}
+	if _, err := runGit("add", "cache.go"); err != nil {
+		return nil, err
+	}
+	if _, err := runGit("commit", "-q", "-m", "cache: reject expired entries in get"); err != nil {
+		return nil, err
+	}
+
+	patchStream, err := runGit("-c", "color.ui=always", "log", "-p", "-n", "1")
+	if err != nil {
+		return nil, err
+	}
+
+	runPager := func(format string, width int) (string, error) {
+		c := exec.Command(bin, "--pager", "-f", format, "--color=always")
+		c.Dir = tmpDir
+		c.Env = append(cleanDiffmEnv(width), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		c.Stdin = bytes.NewReader(patchStream)
+		var out, errBuf bytes.Buffer
+		c.Stdout = &out
+		c.Stderr = &errBuf
+		if err := c.Run(); err != nil {
+			return "", fmt.Errorf("diffm --pager (%s): %w (%s)", format, err, strings.TrimSpace(errBuf.String()))
+		}
+		return ansiToHTML(strings.TrimRight(out.String(), "\n")), nil
+	}
+
+	sbs, err := runPager("side-by-side", defaultDocDiffWidth)
+	if err != nil {
+		return nil, err
+	}
+	uni, err := runPager("unified", defaultHeroUnifiedWidth)
+	if err != nil {
+		return nil, err
+	}
+
+	return &landingExample{
+		Title:           "Works with Git as pager",
+		Description:     "Set diffm as your Git pager (or pipe git log -p | diffm) to keep commit metadata intact while replacing plain patch hunks with AST diffs.",
+		Command:         "git log -p -n 1",
+		UnifiedCommand:  "git log -p -n 1",
+		DiffHTML:        template.HTML(sbs),
+		DiffUnifiedHTML: template.HTML(uni),
+	}, nil
 }
 
 func renderHeroDiff(absIn string, opts buildOptions) (template.HTML, error) {
