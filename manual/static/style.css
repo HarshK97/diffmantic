@@ -476,7 +476,7 @@ button:focus-visible {
   letter-spacing: 0.8px;
   font-weight: 600;
   text-transform: uppercase;
-  color: var(--on-surface-muted);
+  color: var(--on-surface);
   padding: 0 12px;
   margin-bottom: 12px;
 }
