@@ -1,4 +1,4 @@
-pub fn validate_port(port: u16) -> Result<u16, &'static str> {
+pub fn process(port: u16) -> Result<u16, &'static str> {
     if port == 0 {
         return Err("port must be non-zero");
     }

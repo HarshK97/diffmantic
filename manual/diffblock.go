@@ -73,8 +73,8 @@ func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, e
 			dir:   "swap",
 			old:   "before.rs",
 			new:   "after.rs",
-			title: "Reordered declarations with move badges",
-			desc:  "When default_host moves from line 8 to line 1, diffm pairs both sides with directional → L1 and ↳ L8 badges.",
+			title: "2-color move tracking with move badges",
+			desc:  "process moves from line 1 to line 12 in cyan (→ L12 / ↳ L1), while the extracted validation block diverges into validate_port in magenta.",
 		},
 		{
 			dir:   "comments-strings",
