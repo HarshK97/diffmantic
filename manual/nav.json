@@ -24,6 +24,12 @@
         "git-mode",
         "cli-flags"
       ]
+    },
+    {
+      "title": "Integrations",
+      "pages": [
+        "git-integration"
+      ]
     }
   ]
 }
