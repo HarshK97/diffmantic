@@ -30,7 +30,8 @@
     {
       "title": "Integrations",
       "pages": [
-        "git-integration"
+        "git-integration",
+        "neovim"
       ]
     },
     {

@@ -60,7 +60,7 @@ Pass `--force-sbs` if you always want a strict 50/50 split.
 
 ## Unified
 
-Unified (`-u` or `-f unified`) stacks changes in a single column with `-` and `+` markers while keeping structural highlights and move colors:
+Unified (`-u` or `-f unified`) stacks changes in a single column while keeping structural highlights and move colors (showing `-` and `+` markers when `--line-numbers=false` or color is off):
 
 ```diffm lang=go format=unified cmd="diffm -u before.go after.go"
 package cache
