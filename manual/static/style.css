@@ -886,8 +886,8 @@ button:focus-visible {
   background: #000000;
   color: #c8c8c8;
   font-family: var(--font-mono);
-  font-size: 14px;
-  line-height: 21px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .diffm-prompt {
@@ -904,8 +904,8 @@ button:focus-visible {
   background: #000000;
   color: #c8c8c8;
   font-family: var(--font-mono);
-  font-size: 14px;
-  line-height: 21px;
+  font-size: 13px;
+  line-height: 20px;
   tab-size: 4;
   font-variant-ligatures: none;
 }
@@ -1410,8 +1410,8 @@ button:focus-visible {
 
 .example-item .hero-diff-cmd,
 .example-item .hero-diff-pre {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .lang-pills {

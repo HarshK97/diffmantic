@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	defaultHeroWidth        = 128
-	defaultHeroUnifiedWidth = 72
-	defaultDocDiffWidth     = 108
+	defaultHeroWidth        = 120
+	defaultHeroUnifiedWidth = 120
+	defaultDocDiffWidth     = 120
 )
 
 type diffBlockSpec struct {
