@@ -20,7 +20,8 @@
     {
       "title": "Usages",
       "pages": [
-        "files-and-directories"
+        "files-and-directories",
+        "git-mode"
       ]
     }
   ]
