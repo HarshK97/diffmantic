@@ -642,3 +642,84 @@ func check(isDecl bool, src, dst *Node, r, ms any) bool {
 		t.Fatalf("unexpected move action in condition rewrite: %+v", res.Envelope.Actions[idx])
 	}
 }
+
+func TestActions_GlueOperandMoveDemotion(t *testing.T) {
+	src := []byte(`package main
+
+type Opts struct {
+	Max int
+}
+
+func formatPath(path string, opts Opts) string {
+	if path == "" {
+		return ""
+	}
+	opts.Max = opts.Max + 180
+	s := normalize(path)
+	if len(s) == 0 {
+		return "empty"
+	}
+	for i := 0; i < 3; i++ {
+		s = trim(s)
+	}
+	if len(s) < 4 {
+		return s
+	}
+	maxlen := opts.Max
+	if len(s) <= maxlen {
+		return s
+	}
+	return s[:maxlen]
+}
+`)
+	dst := []byte(`package main
+
+type Opts struct {
+	Max int
+}
+
+func formatPath(path string, opts Opts) string {
+	if path == "" {
+		return ""
+	}
+	maxlen := opts.Max + 180
+	s := normalize(path)
+	if len(s) == 0 {
+		return "empty"
+	}
+	for i := 0; i < 3; i++ {
+		s = trim(s)
+	}
+	if len(s) < 4 {
+		return s
+	}
+	if len(s) <= maxlen {
+		return s
+	}
+	return s[:maxlen]
+}
+`)
+
+	res, err := Run(src, dst, "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	leftTagged := testutil.FormatTagged(t, string(src), toTestSpans(res.Envelope.LeftHighlights))
+	if !strings.Contains(leftTagged, "<del>maxlen := opts.Max</del>") {
+		t.Fatalf("expected `maxlen := opts.Max` to be deleted, got left highlights:\n%s", leftTagged)
+	}
+	if !strings.Contains(leftTagged, "<mov>opts.Max + 180</mov>") {
+		t.Fatalf("expected `opts.Max + 180` to move, got left highlights:\n%s", leftTagged)
+	}
+	rightTagged := testutil.FormatTagged(t, string(dst), toTestSpans(res.Envelope.RightHighlights))
+	if !strings.Contains(rightTagged, "<ins>maxlen :=</ins> <mov>opts.Max + 180</mov>") {
+		t.Fatalf("expected `<ins>maxlen :=</ins> <mov>opts.Max + 180</mov>` on right, got right highlights:\n%s", rightTagged)
+	}
+}
