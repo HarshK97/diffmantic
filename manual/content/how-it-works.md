@@ -186,6 +186,15 @@ Finally, `diffm` pairs up left and right lines for display in four priority tier
 
 In line-diff fallback mode, tiers 2 and 3 are skipped and alignment relies only on text similarity.
 
+## Papers and references
+
+`diffm`'s matching and edit-script pipeline builds on [GumTree](https://github.com/GumTreeDiff/gumtree) and a few classic tree-diffing papers:
+
+- [GumTree: A Complete Approach for AST Differencing](https://hal.science/hal-04855170v1/file/GumTree_simple__fine_grained__accurate_and_scalable_source_differencing.pdf) (Falleri et al.)
+- [Beyond GumTree: A Hybrid Approach to Generate Edit Scripts](https://www.researchgate.net/publication/335498580_Beyond_GumTree_A_Hybrid_Approach_to_Generate_Edit_Scripts) (Matsumoto et al., MSR 2019)
+- [Simple Fast Algorithms for the Editing Distance Between Trees and Related Problems](https://doi.org/10.1137/0218082) (Zhang and Shasha, 1989)
+- [Change Detection in Hierarchically Structured Information](https://doi.org/10.1145/235968.235970) (Chawathe et al., 1996)
+
 ---
 
 Want to dig into the code or add a language? See [CONTRIBUTING.md](https://github.com/HarshK97/diffmantic/blob/main/CONTRIBUTING.md).
