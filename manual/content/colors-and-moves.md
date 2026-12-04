@@ -71,83 +71,68 @@ Here, `3` → `5` and `10` → `30` are highlighted in yellow, while `retries :=
 
 ## Moves with inline edits (Cyan + Yellow)
 
-Code rarely moves without a tweak or two. When you move a function or block *and* edit something inside it, `diffm` colors the moved structure **cyan** and highlights the edited tokens inside it in **yellow** (bold italic yellow in your terminal).
+Code rarely moves without a tweak or two. When you move a block *and* edit something inside it, `diffm` colors the moved structure **cyan** and highlights the edited tokens inside it in **yellow** (bold italic yellow in your terminal).
 
 ```diffm lang=go cmd="diffm before.go after.go"
-package store
+package handler
 
-func loadUser(id string) string {
-	return "user:" + id
-}
-
-func saveUser(id string, data string) {
-	writeKey("user:"+id, data)
-}
-
-func deleteUser(id string) {
-	removeKey("user:" + id)
+func processOrder(ctx Context, req OrderReq) error {
+	items := loadItems(req.ID)
+	total := calcTotal(items)
+	if !req.HasToken() {
+		logWarn("missing token", req.ID)
+		return ErrUnauthorized
+	}
+	return chargeCard(ctx, total)
 }
 ===
-package store
+package handler
 
-func saveUser(id string, data string) {
-	writeKey("user:"+id, data)
-}
-
-func deleteUser(id string) {
-	removeKey("user:" + id)
-}
-
-func loadUser(userID string) string {
-	return "account:" + userID
+func processOrder(ctx Context, req OrderReq) error {
+	if !req.HasAuthToken() {
+		logWarn("unauthorized", req.ID)
+		return ErrUnauthorized
+	}
+	items := loadItems(req.ID)
+	total := calcTotal(items)
+	return chargeCard(ctx, total)
 }
 ```
 
-`loadUser` moved from line 3 to line 11 (`→ L11` / `↳ L3`), so its signature and body are **cyan**, while `id` → `userID` and `"user"` → `"account"` stand out in **yellow**.
+The `if !req.HasToken()` guard moved up from line 6 to line 4 in **cyan**, while `HasToken` → `HasAuthToken` and `"missing token"` → `"unauthorized"` stand out in **yellow**.
 
 ## Moves with additions and deletions
 
-You can also add or delete code inside a moved function without losing move tracking. The moved shell stays **cyan**, while added tokens or lines show in **green** and removed ones show in **red**:
+You can also add or delete code inside a moved block without losing move tracking. The moved shell stays **cyan**, while added tokens or lines show in **green** and removed ones show in **red**:
 
 ```diffm lang=go cmd="diffm before.go after.go"
 package report
 
 func buildReport(rows []Row) string {
 	if len(rows) == 0 {
+		logDebug("empty rows")
 		return "empty"
 	}
-	logDebug("building report")
-	return formatRows(rows)
-}
-
-func openReport(path string) error {
-	return checkFile(path)
-}
-
-func closeReport(id string) error {
-	return releaseLock(id)
+	header := defaultHeader()
+	summary := summarize(rows)
+	body := formatRows(rows)
+	return header + "\n" + summary + "\n" + body
 }
 ===
 package report
 
-func openReport(path string) error {
-	return checkFile(path)
-}
-
-func closeReport(id string) error {
-	return releaseLock(id)
-}
-
-func buildReport(rows []Row, header string) string {
-	if len(rows) == 0 {
-		return "empty"
-	}
+func buildReport(rows []Row, title string) string {
+	header := defaultHeader()
+	summary := summarize(rows)
 	body := formatRows(rows)
-	return header + "\n" + body
+	if len(rows) == 0 {
+		return formatEmpty(title)
+	}
+	return header + "\n" + summary + "\n" + body
 }
 ```
 
-`buildReport` moved down to line 11 (`→ L11` / `↳ L3`) in **cyan**. Inside it, `logDebug("building report")` and the old `formatRows(rows)` expression are **red**, while `, header string`, `body := formatRows(rows)`, and `header + "\n" + body` are **green**.
+The `if len(rows) == 0` guard moved down to line 7 in **cyan**. Inside it, `logDebug("empty rows")` and `"empty"` are **red**, while `, title string` and `formatEmpty(title)` are **green**.
 
 ## The 2-color move system (Cyan & Magenta)
 

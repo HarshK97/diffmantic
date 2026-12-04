@@ -67,7 +67,7 @@ func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, e
 			old:   "before.ts",
 			new:   "after.ts",
 			title: "Moved and edited in one pass",
-			desc:  "discount moves above price while price gains a currency symbol in place, without turning either function into a delete/add wall.",
+			desc:  "The coupon guard moves up before computing tax in cyan, while subtotal switches to cart.subtotal and \"10%\" updates to \"15%\" in yellow.",
 		},
 		{
 			dir:   "swap",

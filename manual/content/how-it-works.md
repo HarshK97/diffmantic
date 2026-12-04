@@ -45,27 +45,33 @@ Next, `diffm` pairs up the remaining nodes in two passes:
 1. **Top-down**: Finds identical subtrees by hash, starting with big blocks (functions, structs) and working down to expressions. If a small snippet appears in more than one place, parent context breaks the tie.
 2. **Bottom-up**: Pairs containers whose insides mostly match, even if the signature or header changed. For small edited subtrees, it pairs changed children directly and recovers surrounding keywords and sibling statements.
 
-Here's an example. When `loadUser` moves below `saveUser` and its return value changes, `diffm` tracks the move and highlights only the edited string:
+Here's an example. When `loadUser` moves above `saveUser` and its return value changes, `diffm` tracks the move and highlights only the edited string:
 
 ```diffm lang=go cmd="diffm before.go after.go"
 package store
 
-func loadUser(id string) string {
-	return "user:" + id
+func saveUser(id string) error {
+	if id == "" {
+		return ErrEmptyID
+	}
+	return writeKey("user:"+id, id)
 }
 
-func saveUser(id string) error {
-	return nil
+func loadUser(id string) string {
+	return "user:" + id
 }
 ===
 package store
 
-func saveUser(id string) error {
-	return nil
-}
-
 func loadUser(id string) string {
 	return "usr:" + id
+}
+
+func saveUser(id string) error {
+	if id == "" {
+		return ErrEmptyID
+	}
+	return writeKey("user:"+id, id)
 }
 ```
 

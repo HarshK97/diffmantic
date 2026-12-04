@@ -1,7 +1,8 @@
-function discount(n: number, pct: number) {
-  return Math.round(n * (1 - pct / 100));
-}
-
-function price(cents: number, sym = "$") {
-  return sym + (cents / 100).toFixed(2);
+function checkout(cart: Cart, coupon?: string) {
+  if (coupon) {
+    return applyDiscount(cart.subtotal, coupon, "15%");
+  }
+  const subtotal = sumItems(cart.items);
+  const tax = calcTax(subtotal);
+  return subtotal + tax;
 }
