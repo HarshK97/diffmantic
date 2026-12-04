@@ -1196,7 +1196,7 @@ button:focus-visible {
 .mermaid-block {
   margin: 1.5rem 0;
   padding: 1.25rem;
-  background: var(--surface-hover);
+  background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius);
   overflow-x: auto;

@@ -336,15 +336,23 @@
       const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
       mermaid.initialize({
         startOnLoad: false,
-        theme: 'dark',
+        theme: 'base',
         themeVariables: {
-          background: '#0A0A0A',
-          primaryColor: '#121212',
-          primaryBorderColor: '#333333',
+          darkMode: true,
+          background: '#000000',
+          primaryColor: '#0A0A0A',
+          primaryBorderColor: '#F05032',
           primaryTextColor: '#EDEDED',
-          secondaryColor: '#1A1A1A',
-          lineColor: '#8A8A8A',
-          fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif'
+          secondaryColor: '#0A0A0A',
+          secondaryBorderColor: '#333333',
+          secondaryTextColor: '#EDEDED',
+          tertiaryColor: '#0A0A0A',
+          tertiaryBorderColor: '#333333',
+          lineColor: '#F05032',
+          edgeLabelBackground: '#000000',
+          textColor: '#EDEDED',
+          fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
+          fontSize: '13px'
         }
       });
       await mermaid.run({ querySelector: '.mermaid' });
