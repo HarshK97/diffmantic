@@ -6,7 +6,8 @@
     {
       "title": "Getting Started",
       "pages": [
-        "quick-start"
+        "quick-start",
+        "installation"
       ]
     }
   ]
