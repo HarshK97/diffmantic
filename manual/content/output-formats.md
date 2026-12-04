@@ -1,0 +1,95 @@
+---
+title: Output Formats
+description: Side-by-side, hybrid, unified, actions, and JSON output formats in diffm.
+---
+
+# Output Formats
+
+By default, `diffm` uses `-f auto` and picks a layout based on your terminal width:
+
+- **120 columns or wider**: `side-by-side`
+- **Under 120 columns**: `unified`
+
+You can override this any time with `-f` (`--format`), `-u`, or `DIFFM_FORMAT`.
+
+## Side-by-side and hybrid mode
+
+Side-by-side (`-f side-by-side` or `-f sbs`) puts the old and new versions next to each other with aligned line numbers:
+
+```diffm lang=go cmd="diffm -f sbs before.go after.go"
+package cache
+
+func getTTL(fast bool) int {
+	if fast {
+		return 30
+	}
+	return 300
+}
+===
+package cache
+
+func getTTL(mode string) int {
+	if mode == "fast" {
+		return 15
+	}
+	return 300
+}
+```
+
+When a second pane would just be empty space (a new or deleted file, a pure-addition/deletion hunk, or a terminal narrower than 80 columns), `-f sbs` automatically switches that hunk to a single-column **hybrid** layout:
+
+```diffm lang=go cmd="diffm -f sbs before.go after.go"
+package cache
+
+func defaultTTL() int {
+	return 300
+}
+===
+package cache
+
+func defaultTTL() int {
+	return 300
+}
+
+func maxTTL() int {
+	return 3600
+}
+```
+
+Pass `--force-sbs` if you always want a strict 50/50 split.
+
+## Unified
+
+Unified (`-u` or `-f unified`) stacks changes in a single column with `-` and `+` markers while keeping structural highlights and move colors:
+
+```diffm lang=go format=unified cmd="diffm -u before.go after.go"
+package cache
+
+func getTTL(fast bool) int {
+	if fast {
+		return 30
+	}
+	return 300
+}
+===
+package cache
+
+func getTTL(fast bool, maxTTL int) int {
+	if fast {
+		return 30
+	}
+	if maxTTL > 0 {
+		return maxTTL
+	}
+	return 300
+}
+```
+
+Unified mode works well in narrow editor splits or when skimming `git log -p`. Add `--wrap` (and optionally `--wrap-width <cols>`) to wrap long lines cleanly.
+
+## Actions and JSON
+
+For scripting or inspecting what the AST matcher did:
+
+- **`-f actions`**: Prints the raw AST edit script (`Insert`, `Delete`, `Move`, `Update`).
+- **`-f json`**: Outputs structured JSON (add `--ui` for line alignment and highlight spans, or `--full` for both). See [JSON Schema](json-schema.html) for the full format.

@@ -23,6 +23,7 @@
       "pages": [
         "files-and-directories",
         "git-mode",
+        "output-formats",
         "cli-flags"
       ]
     },
