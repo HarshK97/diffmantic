@@ -595,11 +595,14 @@ button:focus-visible {
 .sidebar {
   width: 264px;
   flex-shrink: 0;
+  border-right: 1px solid var(--outline);
+}
+
+.sidebar-sticky {
   position: sticky;
   top: 65px;
-  height: calc(100vh - 65px);
+  max-height: calc(100vh - 65px);
   overflow-y: auto;
-  border-right: 1px solid var(--outline);
   padding: 32px 24px;
 }
 
@@ -1081,6 +1084,13 @@ button:focus-visible {
   .sidebar.is-open {
     transform: translateX(0);
     visibility: visible;
+  }
+
+  .sidebar-sticky {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+    padding: 0;
   }
 
   .sidebar-mobile-head {

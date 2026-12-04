@@ -45,23 +45,25 @@
 
     <div class="columns">
       <aside class="sidebar" id="sidebar-nav" aria-label="Documentation sections">
-        <div class="sidebar-mobile-head">
-          <span class="sidebar-mobile-title">Navigation</span>
-          <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation">&times;</button>
+        <div class="sidebar-sticky">
+          <div class="sidebar-mobile-head">
+            <span class="sidebar-mobile-title">Navigation</span>
+            <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation">&times;</button>
+          </div>
+          {{range .Sidebar}}
+          <div class="nav-group{{if .HasActive}} is-open{{end}}" data-section="{{.Title}}">
+            <button type="button" class="nav-group-toggle" aria-expanded="{{if .HasActive}}true{{else}}false{{end}}">
+              <span>{{.Title}}</span>
+              <svg class="nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <nav class="nav-list">
+              {{range .Items}}
+              <a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>
+              {{end}}
+            </nav>
+          </div>
+          {{end}}
         </div>
-        {{range .Sidebar}}
-        <div class="nav-group{{if .HasActive}} is-open{{end}}" data-section="{{.Title}}">
-          <button type="button" class="nav-group-toggle" aria-expanded="{{if .HasActive}}true{{else}}false{{end}}">
-            <span>{{.Title}}</span>
-            <svg class="nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
-          <nav class="nav-list">
-            {{range .Items}}
-            <a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>
-            {{end}}
-          </nav>
-        </div>
-        {{end}}
       </aside>
 
       <main class="content">
