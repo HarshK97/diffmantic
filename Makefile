@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-integration test-e2e lint fmt coverage test-update bench bench-short grammars-native clean install uninstall
+.PHONY: build test test-unit test-integration test-e2e lint fmt coverage test-update grammars-native clean install uninstall
 
 ifeq ($(OS),Windows_NT)
     EXE_EXT := .exe
@@ -54,12 +54,6 @@ test-e2e: ## E2E CLI tests
 
 test-update: ## Regenerate golden files
 	$(TEST_RUNNER) ./tests/integration/ -v -update -count=1
-
-bench: ## Run all benchmarks
-	go test ./tests/integration/ -bench=. -benchmem -run=^$$ -count=1
-
-bench-short: ## Quick benchmark smoke test (single iteration)
-	go test ./tests/integration/ -bench=BenchmarkPipeline -benchmem -run=^$$ -count=1 -benchtime=1x
 
 coverage: ## Coverage report
 	$(TEST_RUNNER) ./internal/... -coverprofile=coverage.out -covermode=atomic

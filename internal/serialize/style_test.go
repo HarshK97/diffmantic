@@ -126,13 +126,3 @@ func TestEqualIgnoringStyle_DualPlane(t *testing.T) {
 		t.Errorf("Fallback plane: expected token difference to return false")
 	}
 }
-
-func BenchmarkEqualIgnoringStyle(b *testing.B) {
-	s := "    func Foo(a int,  b string) (int, error) {"
-	d := "  func Foo(a int, b string) (int, error) {"
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		_ = EqualIgnoringStyle(s, d, false)
-	}
-}

@@ -1259,51 +1259,6 @@ func TestCollectMoveRanges_MacroStructuralFilter_Tier4(t *testing.T) {
 	}
 }
 
-func BenchmarkAlignLines(b *testing.B) {
-	b.Run("SmallGap", func(b *testing.B) {
-		src := []byte("func foo() {\n  a := 1\n  b := 2\n  return a + b\n}")
-		dst := []byte("func foo() {\n  a := 10\n  b := 20\n  return a + b\n}")
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			AlignLines(src, dst, nil, nil)
-		}
-	})
-
-	b.Run("MediumGap_Banded", func(b *testing.B) {
-		var srcLines, dstLines []string
-		srcLines = append(srcLines, "func BigFunc() {")
-		dstLines = append(dstLines, "func BigFunc() {")
-		for i := 0; i < 100; i++ {
-			srcLines = append(srcLines, "  line_"+string(rune('0'+(i%10)))+"()")
-			dstLines = append(dstLines, "  line_mod_"+string(rune('0'+(i%10)))+"()")
-		}
-		srcLines = append(srcLines, "}")
-		dstLines = append(dstLines, "}")
-		src := []byte(strings.Join(srcLines, "\n"))
-		dst := []byte(strings.Join(dstLines, "\n"))
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			AlignLines(src, dst, nil, nil)
-		}
-	})
-
-	b.Run("CalculateSimilarity", func(b *testing.B) {
-		scratch := &alignScratch{
-			dp:      make([]int, 0, 8192),
-			touched: make([]uint16, 0, 256),
-		}
-		s1 := "func CalculateTotalAmount(items []Item, taxRate float64) (float64, error) {"
-		s2 := "func CalculateGrossAmount(items []Item, taxRate float64) (float64, error) {"
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			calculateSimilarity(s1, s2, scratch)
-		}
-	})
-}
-
 func TestFilterMonotonicPatienceLIS(t *testing.T) {
 	t.Run("EmptyAndSingle", func(t *testing.T) {
 		if got := filterMonotonic(nil); got != nil {
