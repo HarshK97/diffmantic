@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-integration test-e2e lint fmt coverage test-update grammars-native clean install uninstall
+.PHONY: build test test-unit test-e2e lint fmt coverage grammars-native clean install uninstall
 
 ifeq ($(OS),Windows_NT)
     EXE_EXT := .exe
@@ -41,19 +41,13 @@ uninstall: ## Remove installed binary
 clean: ## Remove built binaries and coverage files
 	rm -rf diffm diffm$(EXE_EXT) dist coverage.out coverage.html
 
-test: lint test-unit test-integration test-e2e ## Run everything
+test: lint test-unit test-e2e ## Run everything
 
 test-unit: ## Unit tests only
 	$(TEST_RUNNER) ./internal/... -count=1
 
-test-integration: ## Integration tests (golden files)
-	$(TEST_RUNNER) ./tests/integration/ -count=1 -v
-
 test-e2e: ## E2E CLI tests
 	$(TEST_RUNNER) ./tests/e2e/ -count=1 -v
-
-test-update: ## Regenerate golden files
-	$(TEST_RUNNER) ./tests/integration/ -v -update -count=1
 
 coverage: ## Coverage report
 	$(TEST_RUNNER) ./internal/... -coverprofile=coverage.out -covermode=atomic

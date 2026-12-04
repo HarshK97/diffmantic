@@ -68,38 +68,29 @@ func sanitizeTestEnv() {
 	}
 }
 
-// testdataDir returns the absolute path to tests/testdata/.
-func testdataDir(t *testing.T) string {
+// sampleGoFiles writes a small valid Go diff pair into t.TempDir().
+func sampleGoFiles(t *testing.T) (string, string) {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("..", "testdata"))
-	if err != nil {
-		t.Fatalf("resolving testdata dir: %v", err)
-	}
-	return dir
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.go")
+	newPath := filepath.Join(dir, "new.go")
+	oldSrc := "package main\n\nfunc greet(name string) string {\n\treturn \"hello \" + name\n}\n"
+	newSrc := "package main\n\nfunc greet(name string, excited bool) string {\n\tif excited {\n\t\treturn \"hello \" + name + \"!\"\n\t}\n\treturn \"hello \" + name\n}\n"
+	writeTestFile(t, oldPath, oldSrc)
+	writeTestFile(t, newPath, newSrc)
+	return oldPath, newPath
 }
 
-// fixtureFiles returns the paths to the old and new files for a fixture.
-func fixtureFiles(t *testing.T, name string) (string, string) {
+// sampleFlushGoFiles writes a tab-indented Go diff pair with a moved call inside a conditional.
+func sampleFlushGoFiles(t *testing.T) (string, string) {
 	t.Helper()
-	dir := filepath.Join(testdataDir(t), name)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("reading fixture dir %s: %v", name, err)
-	}
-
-	var oldPath, newPath string
-	for _, e := range entries {
-		n := e.Name()
-		if strings.HasPrefix(n, "old.") {
-			oldPath = filepath.Join(dir, n)
-		}
-		if strings.HasPrefix(n, "new.") {
-			newPath = filepath.Join(dir, n)
-		}
-	}
-	if oldPath == "" || newPath == "" {
-		t.Fatalf("fixture %s: missing old.* or new.* file", name)
-	}
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.go")
+	newPath := filepath.Join(dir, "new.go")
+	oldSrc := "package main\n\nimport \"net/http\"\n\ntype responseWriter struct {\n\thttp.ResponseWriter\n}\n\nfunc (w *responseWriter) Flush() {\n\tw.WriteHeaderNow()\n\tw.ResponseWriter.(http.Flusher).Flush()\n}\n\nfunc (w *responseWriter) WriteHeaderNow() {}\n"
+	newSrc := "package main\n\nimport \"net/http\"\n\ntype responseWriter struct {\n\thttp.ResponseWriter\n}\n\nfunc (w *responseWriter) Flush() {\n\tw.WriteHeaderNow()\n\tif f, ok := w.ResponseWriter.(http.Flusher); ok {\n\t\tf.Flush()\n\t}\n}\n\nfunc (w *responseWriter) WriteHeaderNow() {}\n"
+	writeTestFile(t, oldPath, oldSrc)
+	writeTestFile(t, newPath, newSrc)
 	return oldPath, newPath
 }
 
@@ -131,43 +122,12 @@ func runDiffm(args ...string) (stdout, stderr string, err error) {
 	return outBuf.String(), errBuf.String(), err
 }
 
-func sampleFixture(t *testing.T) string {
-	t.Helper()
-	dir := testdataDir(t)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("reading testdata dir: %v", err)
-	}
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "go_") {
-			subEntries, err := os.ReadDir(filepath.Join(dir, e.Name()))
-			if err != nil {
-				continue
-			}
-			hasOld, hasNew := false, false
-			for _, se := range subEntries {
-				if strings.HasPrefix(se.Name(), "old.") {
-					hasOld = true
-				}
-				if strings.HasPrefix(se.Name(), "new.") {
-					hasNew = true
-				}
-			}
-			if hasOld && hasNew {
-				return e.Name()
-			}
-		}
-	}
-	t.Fatal("no valid go_ fixture found in testdata")
-	return ""
-}
-
 // --------------------------------------------------------------------------
 // JSON format tests
 // --------------------------------------------------------------------------
 
 func TestCLI_JSONFormat_ValidOutput(t *testing.T) {
-	oldPath, newPath := fixtureFiles(t, sampleFixture(t))
+	oldPath, newPath := sampleGoFiles(t)
 
 	stdout, stderr, err := runDiffm(oldPath, newPath, "-f", "json")
 	if err != nil {
@@ -189,7 +149,7 @@ func TestCLI_JSONFormat_ValidOutput(t *testing.T) {
 
 func TestCLI_NonInteractive_DefaultsToSideBySide(t *testing.T) {
 	// Without an explicit format flag, diffm defaults to side-by-side format.
-	oldPath, newPath := fixtureFiles(t, sampleFixture(t))
+	oldPath, newPath := sampleGoFiles(t)
 	stdout, stderr, err := runDiffm(oldPath, newPath, "--no-pager")
 	if err != nil {
 		t.Fatalf("diffm failed: %v\nstderr: %s", err, stderr)
@@ -215,7 +175,7 @@ func TestCLI_NonInteractive_DefaultsToSideBySide(t *testing.T) {
 // --------------------------------------------------------------------------
 
 func TestCLI_ActionsFormat(t *testing.T) {
-	oldPath, newPath := fixtureFiles(t, sampleFixture(t))
+	oldPath, newPath := sampleGoFiles(t)
 
 	stdout, stderr, err := runDiffm(oldPath, newPath, "-f", "actions")
 	if err != nil {
@@ -243,7 +203,7 @@ func TestCLI_MissingFile(t *testing.T) {
 }
 
 func TestCLI_UnsupportedFormat(t *testing.T) {
-	oldPath, newPath := fixtureFiles(t, sampleFixture(t))
+	oldPath, newPath := sampleGoFiles(t)
 
 	_, stderr, err := runDiffm(oldPath, newPath, "-f", "xml")
 	if err == nil {
@@ -436,7 +396,7 @@ func TestCLI_DirectoryDiff_JSON(t *testing.T) {
 }
 
 func TestCLI_NonGitRepo_OneArg(t *testing.T) {
-	oldPath, _ := fixtureFiles(t, sampleFixture(t))
+	oldPath, _ := sampleGoFiles(t)
 
 	tmpDir := t.TempDir()
 	t.Chdir(tmpDir)
@@ -451,7 +411,7 @@ func TestCLI_NonGitRepo_OneArg(t *testing.T) {
 }
 
 func TestCLI_JSONFormat_UIFlags(t *testing.T) {
-	oldPath, newPath := fixtureFiles(t, sampleFixture(t))
+	oldPath, newPath := sampleGoFiles(t)
 
 	stdout, stderr, err := runDiffm(oldPath, newPath, "-f", "json", "--ui")
 	if err != nil {
@@ -659,7 +619,7 @@ func TestCLI_SubprocessEnvironmentIsolation(t *testing.T) {
 		t.Error("isolatedEnv missing GIT_CONFIG_NOSYSTEM=1")
 	}
 
-	oldPath, newPath := fixtureFiles(t, sampleFixture(t))
+	oldPath, newPath := sampleGoFiles(t)
 	stdout, stderr, err := runDiffm(oldPath, newPath)
 	if err != nil {
 		t.Fatalf("runDiffm failed under poisoned Git env: %v\nstderr: %s", err, stderr)
@@ -821,7 +781,7 @@ func TestCLI_UnifiedFormat(t *testing.T) {
 	}
 
 	// 7. Annotations disabled: --annotations=false
-	moveOld, moveNew := fixtureFiles(t, "go_gin_prevent_flush")
+	moveOld, moveNew := sampleFlushGoFiles(t)
 	stdoutAnnotOff, stderr, err := runDiffm(moveOld, moveNew, "-f", "unified", "--annotations=false", "--no-pager")
 	if err != nil {
 		t.Fatalf("diffm --annotations=false failed: %v\nstderr: %s", err, stderr)
