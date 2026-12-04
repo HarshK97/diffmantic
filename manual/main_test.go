@@ -338,7 +338,7 @@ func TestParseDiffmBlock(t *testing.T) {
 	if inlineSpec.Ext != "go" || inlineSpec.Format != "unified" || inlineSpec.Cmd != "diffm -u old.go new.go" {
 		t.Fatalf("unexpected inlineSpec: %+v", inlineSpec)
 	}
-	if inlineSpec.Before != "func a() {}" || inlineSpec.After != "func b() {}\n" {
+	if inlineSpec.Before != "func a() {}\n" || inlineSpec.After != "func b() {}\n" {
 		t.Fatalf("unexpected inline snippets: %q / %q", inlineSpec.Before, inlineSpec.After)
 	}
 

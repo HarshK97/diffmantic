@@ -228,10 +228,19 @@ func splitInlineDiff(body string) (before, after string, ok bool) {
 	lines := strings.Split(body, "\n")
 	for i, line := range lines {
 		if line == "===" {
-			return strings.Join(lines[:i], "\n"), strings.Join(lines[i+1:], "\n"), true
+			return ensureTrailingNewline(strings.Join(lines[:i], "\n")),
+				ensureTrailingNewline(strings.Join(lines[i+1:], "\n")),
+				true
 		}
 	}
 	return "", "", false
+}
+
+func ensureTrailingNewline(s string) string {
+	if s == "" || strings.HasSuffix(s, "\n") {
+		return s
+	}
+	return s + "\n"
 }
 
 func parseFenceAttrs(info string) map[string]string {
