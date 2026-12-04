@@ -2850,3 +2850,247 @@ func recoverTransparentWrappers(t1, t2 *ASTNode, m *Mapping, r *Rules) {
 		)
 	})
 }
+
+func TestTopDown_LeadingTriviaTieBreak_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 25, want: ActionInsert},
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Fifth span: [35, 40) move_update
+		{col: 35, want: ActionMoveUpdate},
+		{col: 39, want: ActionMoveUpdate},
+		{col: 40, want: ActionNone},
+
+		// Past end of all spans
+		{col: 41, want: ActionNone},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		got := cursor.ActionAt(tt.col)
+		if got != tt.want {
+			t.Errorf("ActionAt(%d) = %v, want %v", tt.col, got, tt.want)
+		}
+	}
+}
+`)
+		newSrc := []byte(`package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 25, want: ActionInsert},
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Past end of all spans
+		{col: 31, want: ActionNone},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		got := cursor.ActionAt(tt.col)
+		if got != tt.want {
+			t.Errorf("ActionAt(%d) = %v, want %v", tt.col, got, tt.want)
+		}
+	}
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// Make sure the surrounding function and unaffected cases still map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"func TestSpanCursor",
+			"func TestSpanCursor",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"{col: 30, want: ActionNone}",
+			"{col: 30, want: ActionNone}",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"{col: 100, want: ActionNone}",
+			"{col: 100, want: ActionNone}",
+		)
+
+		// The "// Past end of all spans" comment should break the tie so
+		// {col: 41, want: ActionNone} pairs with {col: 31, want: ActionNone},
+		// leaving {col: 40, want: ActionNone} deleted with the fifth span.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"{col: 41, want: ActionNone}",
+			"{col: 31, want: ActionNone}",
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), "{col: 40, want: ActionNone}")
+	})
+
+	t.Run("FullEngine_DelimitedRecovery", func(t *testing.T) {
+		// All field values differ in the competing elements, so TopDown finds no
+		// identical subtrees and recoverDelimitedSiblingSequences must break the tie.
+		oldSrc := []byte(`package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Fifth span: [35, 40) move_update
+		{col: 35, want: ActionMoveUpdate},
+		{col: 40, want: ActionDelete},
+
+		// Past end of all spans
+		{col: 41, want: ActionInsert},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		_ = tt
+	}
+}
+`)
+		newSrc := []byte(`package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Past end of all spans
+		{col: 31, want: ActionUpdate},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		_ = tt
+	}
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"{col: 41, want: ActionInsert}",
+			"{col: 31, want: ActionUpdate}",
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), "{col: 40, want: ActionDelete}")
+	})
+
+	t.Run("FullEngine_Zig", func(t *testing.T) {
+		oldSrc := []byte(`const std = @import("std");
+
+test "span cursor" {
+    const tests = [_]Span{
+        // Fourth span: [25, 30) insert
+        .{ .col = 29, .want = .insert },
+        .{ .col = 30, .want = .none },
+
+        // Fifth span: [35, 40) move_update
+        .{ .col = 35, .want = .move_update },
+        .{ .col = 40, .want = .none },
+
+        // Past end of all spans
+        .{ .col = 41, .want = .none },
+        .{ .col = 100, .want = .none },
+    };
+
+    for (tests) |tt| {
+        try std.testing.expectEqual(tt.want, cursor.actionAt(tt.col));
+    }
+}
+`)
+		newSrc := []byte(`const std = @import("std");
+
+test "span cursor" {
+    const tests = [_]Span{
+        // Fourth span: [25, 30) insert
+        .{ .col = 29, .want = .insert },
+        .{ .col = 30, .want = .none },
+
+        // Past end of all spans
+        .{ .col = 31, .want = .none },
+        .{ .col = 100, .want = .none },
+    };
+
+    for (tests) |tt| {
+        try std.testing.expectEqual(tt.want, cursor.actionAt(tt.col));
+    }
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.zig")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.zig")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			".{ .col = 41, .want = .none }",
+			".{ .col = 31, .want = .none }",
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 35, .want = .move_update }")
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 40, .want = .none }")
+	})
+}

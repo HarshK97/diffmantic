@@ -2092,6 +2092,114 @@ fn fn2() {
 	})
 }
 
+func TestPipeline_LeadingTriviaTieBreak_Visual(t *testing.T) {
+	t.Run("Go_LeadingTriviaTieBreak_PreservesComment", func(t *testing.T) {
+		src := `package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Fifth span: [35, 40) move_update
+		{col: 35, want: ActionMoveUpdate},
+		{col: 40, want: ActionNone},
+
+		// Past end of all spans
+		{col: 41, want: ActionNone},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		_ = tt
+	}
+}
+`
+		dst := `package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Past end of all spans
+		{col: 31, want: ActionNone},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		_ = tt
+	}
+}
+`
+
+		res, err := Run([]byte(src), []byte(dst), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		expectedLeft := `package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		<del>// Fifth span: [35, 40) move_update</del>
+		<del>{col: 35, want: ActionMoveUpdate},</del>
+		<del>{col: 40, want: ActionNone},</del>
+
+		// Past end of all spans
+		{col: <upd>41</upd>, want: ActionNone},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		_ = tt
+	}
+}
+`
+		expectedRight := `package color
+
+func TestSpanCursor(t *testing.T) {
+	tests := []struct {
+		col  int
+		want Action
+	}{
+		// Fourth span: [25, 30) insert
+		{col: 29, want: ActionInsert},
+		{col: 30, want: ActionNone},
+
+		// Past end of all spans
+		{col: <upd>31</upd>, want: ActionNone},
+		{col: 100, want: ActionNone},
+	}
+
+	for _, tt := range tests {
+		_ = tt
+	}
+}
+`
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+	})
+}
+
 func TestAssignToLocalVarDeclPairing_FullEngine(t *testing.T) {
 	cases := []struct {
 		name          string

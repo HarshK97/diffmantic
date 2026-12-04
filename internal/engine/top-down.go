@@ -21,6 +21,7 @@ type scoredPair struct {
 	fieldScore              int
 	hasRelDrift             bool
 	slotMatch               bool
+	triviaMatch             bool
 	assignTargetMatch       bool
 	isFallback              bool
 	nameMatched, mismatched bool
@@ -267,6 +268,7 @@ func TopDown(
 			fieldScore:        fieldScore,
 			hasRelDrift:       hasRelDrift,
 			slotMatch:         slotMatch,
+			triviaMatch:       hasMatchingLeadingTrivia(t1, t2, r1, r2),
 			assignTargetMatch: assignTargetMatch,
 			nameMatched:       nameMatched,
 			mismatched:        mismatched,
@@ -332,6 +334,14 @@ func TopDown(
 		// Penalize conflicting slots (like key vs value) before checking line drift so same-line tokens don't falsely match.
 		if (a.fieldScore < 0 || b.fieldScore < 0) && a.fieldScore != b.fieldScore {
 			return cmp.Compare(b.fieldScore, a.fieldScore)
+		}
+
+		// Break ties using matching leading comments before falling back to line drift.
+		if a.triviaMatch != b.triviaMatch {
+			if a.triviaMatch {
+				return -1
+			}
+			return 1
 		}
 
 		// Compare drift relative to the construct or function so upstream deletions don't skew line distance.
@@ -1256,4 +1266,36 @@ func hasMatchingAssignTarget(t1, t2, s1, s2 *treesitter.ASTNode, r1, r2 *rules.R
 		}
 	}
 	return false
+}
+
+// leadingTrivia walks up from n to find the nearest attached leading comments,
+// stopping at block or declaration boundaries so inner elements don't inherit
+// comments from an outer function or scope.
+func leadingTrivia(n *treesitter.ASTNode, r *rules.Rules) []*treesitter.CommentBlock {
+	for curr := n; curr != nil; curr = curr.Parent {
+		if len(curr.LeadingTrivia) > 0 {
+			return curr.LeadingTrivia
+		}
+		if r != nil && (r.IsBlock(curr.Type) || r.IsDeclaration(curr.Type)) {
+			break
+		}
+	}
+	return nil
+}
+
+func hasMatchingLeadingTrivia(n1, n2 *treesitter.ASTNode, r1, r2 *rules.Rules) bool {
+	t1 := leadingTrivia(n1, r1)
+	if len(t1) == 0 {
+		return false
+	}
+	t2 := leadingTrivia(n2, r2)
+	if len(t1) != len(t2) {
+		return false
+	}
+	for i := range t1 {
+		if t1[i].Text != t2[i].Text {
+			return false
+		}
+	}
+	return true
 }
