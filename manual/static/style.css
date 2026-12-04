@@ -694,7 +694,7 @@ button:focus-visible {
 }
 
 .content-inner {
-  max-width: 820px;
+  max-width: 980px;
   margin: 0 auto;
 }
 
@@ -876,8 +876,8 @@ button:focus-visible {
   background: #000000;
   color: #c8c8c8;
   font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 14px;
+  line-height: 21px;
 }
 
 .diffm-prompt {
@@ -894,8 +894,8 @@ button:focus-visible {
   background: #000000;
   color: #c8c8c8;
   font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 14px;
+  line-height: 21px;
   tab-size: 4;
   font-variant-ligatures: none;
 }
