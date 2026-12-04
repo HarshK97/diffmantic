@@ -19,6 +19,15 @@ import (
 func Recover(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	reclaimInParentIsomorphicChildren(t1, t2, m)
 	r := rulesFor(t1)
+	if isAssignToLocalVarPair(t1, t2, r) {
+		n1 := cmp.Or(unwrapAssignmentStatement(t1, r), singleVarDeclarator(t1, r))
+		n2 := cmp.Or(unwrapAssignmentStatement(t2, r), singleVarDeclarator(t2, r))
+		if n1 != nil && n2 != nil && (n1 != t1 || n2 != t2) && !m.Has(n1) && !m.HasDst(n2) {
+			m.Add(n1, n2)
+			Recover(n1, n2, m)
+			return
+		}
+	}
 	if !shouldBypassZS(t1, t2, r) && t1.Size() < 20 && t2.Size() < 20 {
 		RunZSRecovery(t1, t2, m)
 	} else {
@@ -1306,7 +1315,7 @@ func recoverBlockStatements(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rul
 		dstList := dstByTarget[name]
 		if len(srcList) == 1 && len(dstList) == 1 {
 			sc, dc := srcList[0], dstList[0]
-			if !m.Has(sc) && !m.HasDst(dc) && TypesMatch(sc.Type, dc.Type, r) {
+			if !m.Has(sc) && !m.HasDst(dc) && (TypesMatch(sc.Type, dc.Type, r) || isAssignToLocalVarPair(sc, dc, r)) {
 				m.Add(sc, dc)
 				Recover(sc, dc, m)
 			}
@@ -1336,7 +1345,7 @@ func recoverBlockStatements(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rul
 
 		for j := dstIdx; j < len(remainingDst); j++ {
 			dc := remainingDst[j]
-			if m.HasDst(dc) || !TypesMatch(sc.Type, dc.Type, r) {
+			if m.HasDst(dc) || (!TypesMatch(sc.Type, dc.Type, r) && !isAssignToLocalVarPair(sc, dc, r)) {
 				continue
 			}
 
