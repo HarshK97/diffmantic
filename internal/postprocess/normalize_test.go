@@ -2816,3 +2816,188 @@ fn fn2() {
 		})
 	})
 }
+
+func TestNormalizeMoves_StolenMakeIfBlock(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		src := []byte(`package main
+
+type ASTNode struct{ Children []*ASTNode }
+
+func splitMovedUpdates(actions []int, flag bool) int {
+	out := 0
+	var toUnmap map[*ASTNode]struct{}
+	for _, a := range actions {
+		if a > 0 {
+			dstNode := &ASTNode{}
+			if flag {
+				out += a
+				_ = append([]int(nil), a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+				_ = append([]int(nil), a, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+				if toUnmap == nil {
+					toUnmap = make(map[*ASTNode]struct{})
+				}
+				toUnmap[dstNode] = struct{}{}
+				continue
+			}
+		}
+		out++
+	}
+	if len(toUnmap) > 0 {
+		return len(toUnmap)
+	}
+	return out
+}
+`)
+		dst := []byte(`package main
+
+type ASTNode struct{ Children []*ASTNode }
+
+func splitMovedUpdates(actions []int, flag bool) int {
+	toUnmap := make(map[*ASTNode]struct{})
+	splitUpdates := make(map[*ASTNode]*ASTNode)
+	var splitSrcSubtrees, splitDstSubtrees map[*ASTNode]struct{}
+	for _, a := range actions {
+		if a <= 0 {
+			continue
+		}
+		dstNode := &ASTNode{}
+		splitUpdates[dstNode] = dstNode
+		toUnmap[dstNode] = struct{}{}
+		if len(dstNode.Children) > 0 {
+			if splitSrcSubtrees == nil {
+				splitSrcSubtrees = make(map[*ASTNode]struct{})
+			}
+			splitSrcSubtrees[dstNode] = struct{}{}
+		}
+		if len(dstNode.Children) > 0 {
+			if splitDstSubtrees == nil {
+				splitDstSubtrees = make(map[*ASTNode]struct{})
+			}
+			splitDstSubtrees[dstNode] = struct{}{}
+		}
+	}
+	if len(splitUpdates) == 0 {
+		return 0
+	}
+	out := 0
+	for _, a := range actions {
+		out += a
+	}
+	return out
+}
+`)
+		srcAST, err := treesitter.Parse(src, "old.go")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dst, "new.go")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(src, dst)
+		mr := engine.Match(srcAST, dstAST, src, dst, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		Run(es, mr.Mappings, srcAST, dstAST)
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"func splitMovedUpdates", "func splitMovedUpdates", "function_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"return out", "return out", "return_statement")
+
+		// The deleted `if toUnmap == nil { ... }` block must NOT be stolen by `if splitDstSubtrees == nil { ... }`.
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+			"if toUnmap == nil {", "if_statement")
+		testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+			"if splitDstSubtrees == nil {", "if_statement")
+
+		// The `make(map[*ASTNode]struct{})` inside `toUnmap = ...` should stay paired with the hoisted `toUnmap := make(...)`.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			testutil.TextQuery{Text: "make(map[*ASTNode]struct{})", Type: "expression_list", Occurrence: 1},
+			testutil.TextQuery{Text: "make(map[*ASTNode]struct{})", Type: "expression_list", Occurrence: 1})
+	})
+
+	t.Run("TypeScript", func(t *testing.T) {
+		src := []byte(`function splitMovedUpdates(actions: number[], flag: boolean): number {
+  let out = 0;
+  let toUnmap: Map<number, boolean> | null = null;
+  for (const a of actions) {
+    if (a > 0) {
+      const dstNode = a;
+      if (flag) {
+        out += a;
+        const x1 = [a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        const x2 = [a, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+        if (toUnmap === null) {
+          toUnmap = new Map<number, boolean>();
+        }
+        toUnmap.set(dstNode, true);
+        continue;
+      }
+    }
+    out++;
+  }
+  return out;
+}
+`)
+		dst := []byte(`function splitMovedUpdates(actions: number[], flag: boolean): number {
+  const toUnmap = new Map<number, boolean>();
+  const splitUpdates = new Map<number, number>();
+  let splitSrcSubtrees: Map<number, boolean> | null = null;
+  let splitDstSubtrees: Map<number, boolean> | null = null;
+  for (const a of actions) {
+    if (a <= 0) {
+      continue;
+    }
+    const dstNode = a;
+    splitUpdates.set(dstNode, dstNode);
+    toUnmap.set(dstNode, true);
+    if (dstNode > 0) {
+      if (splitSrcSubtrees === null) {
+        splitSrcSubtrees = new Map<number, boolean>();
+      }
+      splitSrcSubtrees.set(dstNode, true);
+    }
+    if (dstNode > 0) {
+      if (splitDstSubtrees === null) {
+        splitDstSubtrees = new Map<number, boolean>();
+      }
+      splitDstSubtrees.set(dstNode, true);
+    }
+  }
+  if (splitUpdates.size === 0) {
+    return 0;
+  }
+  let out = 0;
+  for (const a of actions) {
+    out += a;
+  }
+  return out;
+}
+`)
+		srcAST, err := treesitter.Parse(src, "old.ts")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dst, "new.ts")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(src, dst)
+		mr := engine.Match(srcAST, dstAST, src, dst, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		Run(es, mr.Mappings, srcAST, dstAST)
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"function splitMovedUpdates", "function splitMovedUpdates", "function_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"return out;", "return out;", "return_statement")
+
+		// The deleted `if (toUnmap === null)` block must NOT be stolen by `if (splitSrcSubtrees === null)`.
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+			"if (toUnmap === null) {", "if_statement")
+		testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+			"if (splitSrcSubtrees === null) {", "if_statement")
+	})
+}

@@ -21,6 +21,7 @@ type scoredPair struct {
 	fieldScore              int
 	hasRelDrift             bool
 	slotMatch               bool
+	assignTargetMatch       bool
 	isFallback              bool
 	nameMatched, mismatched bool
 	sameContainer           bool
@@ -177,6 +178,7 @@ func TopDown(
 
 		s1 := FindImmediateStatement(t1, r1)
 		s2 := FindImmediateStatement(t2, r2)
+		assignTargetMatch := sameContainer && hasMatchingAssignTarget(t1, t2, s1, s2, r1, r2)
 		stmtSim := LeafSimilarity(s1, s2)
 		constructSim := stmtSim
 		if s1 != c1 || s2 != c2 {
@@ -252,49 +254,57 @@ func TopDown(
 		}
 
 		scored = append(scored, scoredPair{
-			pair:          pair,
-			dice:          di,
-			stmtAffinity:  stmtAffinity,
-			parentLeafSim: pls,
-			headerSim:     hs,
-			isFallback:    isFallback,
-			ancSim:        si,
-			lineageSim:    li,
-			drift:         drift,
-			relDrift:      relDrift,
-			fieldScore:    fieldScore,
-			hasRelDrift:   hasRelDrift,
-			slotMatch:     slotMatch,
-			nameMatched:   nameMatched,
-			mismatched:    mismatched,
-			sameContainer: sameContainer,
-			hasContainer:  hasContainer,
+			pair:              pair,
+			dice:              di,
+			stmtAffinity:      stmtAffinity,
+			parentLeafSim:     pls,
+			headerSim:         hs,
+			isFallback:        isFallback,
+			ancSim:            si,
+			lineageSim:        li,
+			drift:             drift,
+			relDrift:          relDrift,
+			fieldScore:        fieldScore,
+			hasRelDrift:       hasRelDrift,
+			slotMatch:         slotMatch,
+			assignTargetMatch: assignTargetMatch,
+			nameMatched:       nameMatched,
+			mismatched:        mismatched,
+			sameContainer:     sameContainer,
+			hasContainer:      hasContainer,
 		})
 	}
 
 	slices.SortStableFunc(scored, func(a, b scoredPair) int {
-		if a.nameMatched != b.nameMatched {
-			if a.nameMatched {
-				return -1
-			}
-			return 1
-		}
 		if a.mismatched != b.mismatched {
 			if !a.mismatched {
 				return -1
 			}
 			return 1
 		}
-		// Direct parent matches always beat outer construct fallbacks.
-		if a.isFallback != b.isFallback {
-			if !a.isFallback && a.dice > 0 {
+		// Direct parent matches always beat outer construct fallbacks and assign-target ties.
+		directDiceA, directDiceB := 0.0, 0.0
+		if !a.isFallback {
+			directDiceA = a.dice
+		}
+		if !b.isFallback {
+			directDiceB = b.dice
+		}
+		if c := cmp.Compare(directDiceB, directDiceA); c != 0 {
+			return c
+		}
+		if a.assignTargetMatch != b.assignTargetMatch {
+			if a.assignTargetMatch {
 				return -1
 			}
-			if !b.isFallback && b.dice > 0 {
-				return 1
-			}
+			return 1
 		}
-
+		if a.nameMatched != b.nameMatched {
+			if a.nameMatched {
+				return -1
+			}
+			return 1
+		}
 		if c := cmp.Compare(b.dice, a.dice); c != 0 {
 			return c
 		}
@@ -527,8 +537,15 @@ func getScopeName(n *treesitter.ASTNode) string {
 		}
 	}
 	enc := GetEnclosingDeclaration(n)
-	// Skip imports so symbols inside them resolve their scope to the enclosing module or file.
-	for enc != nil && ((r != nil && r.IsImport(enc.Type)) || (r == nil && rules.IsImport(enc.Type))) {
+	// Skip imports and plain local variable declarations so their RHS expressions
+	// resolve to the enclosing function or closure instead of the variable name.
+	for enc != nil {
+		encR := rulesFor(enc)
+		isImp := (encR != nil && encR.IsImport(enc.Type)) || (encR == nil && rules.IsImport(enc.Type))
+		isLocal := (encR != nil && encR.IsLocalVarDeclaration(enc.Type)) || (encR == nil && rules.IsLocalVarDeclaration(enc.Type))
+		if !isImp && (!isLocal || hasClosureChild(enc, encR)) {
+			break
+		}
 		enc = GetEnclosingDeclaration(enc)
 	}
 	if enc != nil {
@@ -649,6 +666,15 @@ func isCrossStatementDredging(t1, t2 *treesitter.ASTNode, m *Mapping, part *Line
 	if s1 == nil || s2 == nil {
 		return false
 	}
+	r = cmp.Or(r, rulesFor(t1))
+	liftExprStmt := func(s *treesitter.ASTNode, sr *rules.Rules) *treesitter.ASTNode {
+		if sr != nil && sr.IsAssignment(s.Type) && s.Parent != nil && sr.IsExpressionStatement(s.Parent.Type) {
+			return s.Parent
+		}
+		return s
+	}
+	s1 = liftExprStmt(s1, cmp.Or(r, rulesFor(s1)))
+	s2 = liftExprStmt(s2, cmp.Or(rulesFor(s2), r))
 	// If both nodes are the statements themselves, let them match normally.
 	if s1 == t1 && s2 == t2 {
 		return false
@@ -718,9 +744,9 @@ func isCrossStatementDredging(t1, t2 *treesitter.ASTNode, m *Mapping, part *Line
 	// unless their values actually match.
 	if s1.Type != s2.Type {
 		lhs1, rhs1 := getAssignmentSides(s1, r)
-		if isNodeInLHS(t1, lhs1) {
+		if isNodeInSlice(t1, lhs1) {
 			lhs2, rhs2 := getAssignmentSides(s2, r)
-			if isNodeInLHS(t2, lhs2) && len(rhs1) > 0 && len(rhs2) > 0 {
+			if isNodeInSlice(t2, lhs2) && len(rhs1) > 0 && len(rhs2) > 0 {
 				hasOverlap := slices.ContainsFunc(rhs1, func(r1 *treesitter.ASTNode) bool {
 					return slices.ContainsFunc(rhs2, func(r2 *treesitter.ASTNode) bool {
 						return (m != nil && m.DiceSrc(r1, r2) > 0) || LeafSimilarity(r1, r2) >= 0.30
@@ -912,10 +938,9 @@ func getAssignmentSides(n *treesitter.ASTNode, r *rules.Rules) (lhs, rhs []*tree
 	return n.Children[:opIdx], n.Children[opIdx+1:]
 }
 
-// isNodeInLHS reports whether node t sits within the LHS target list of an assignment or declaration.
-func isNodeInLHS(t *treesitter.ASTNode, lhs []*treesitter.ASTNode) bool {
-	return slices.ContainsFunc(lhs, func(l *treesitter.ASTNode) bool {
-		return l == t || l.Contains(t)
+func isNodeInSlice(t *treesitter.ASTNode, nodes []*treesitter.ASTNode) bool {
+	return slices.ContainsFunc(nodes, func(n *treesitter.ASTNode) bool {
+		return n == t || n.Contains(t)
 	})
 }
 
@@ -933,6 +958,7 @@ func sameStructuralTier(a, b scoredPair) bool {
 	return a.nameMatched == b.nameMatched &&
 		a.mismatched == b.mismatched &&
 		a.isFallback == b.isFallback &&
+		a.assignTargetMatch == b.assignTargetMatch &&
 		a.dice == b.dice &&
 		a.ancSim == b.ancSim &&
 		a.lineageSim == b.lineageSim &&
@@ -1190,4 +1216,44 @@ func isSubstantiveDelimitedContainer(n *treesitter.ASTNode, r *rules.Rules) bool
 		}
 	}
 	return hasClosureChild(n, r)
+}
+
+// hasMatchingAssignTarget checks whether t1 and t2 are RHS expressions assigned to the same
+// variable. Sentinels like `_` are ignored so unrelated blank assignments don't pair up.
+func hasMatchingAssignTarget(t1, t2, s1, s2 *treesitter.ASTNode, r1, r2 *rules.Rules) bool {
+	if t1 == nil || t2 == nil || s1 == nil || s2 == nil || r1 == nil || r2 == nil {
+		return false
+	}
+	if t1 == s1 || t2 == s2 {
+		return false
+	}
+	lhs1, rhs1 := getAssignmentSides(s1, r1)
+	lhs2, rhs2 := getAssignmentSides(s2, r2)
+	if !isNodeInSlice(t1, rhs1) || !isNodeInSlice(t2, rhs2) {
+		return false
+	}
+	var ids1 map[string]struct{}
+	for _, n := range lhs1 {
+		for _, d := range n.PreOrder() {
+			if r1.IsIdentifier(d.Type) && d.Label != "" && !r1.IsSentinel(d.Label) {
+				if ids1 == nil {
+					ids1 = make(map[string]struct{}, len(lhs1))
+				}
+				ids1[d.Label] = struct{}{}
+			}
+		}
+	}
+	if len(ids1) == 0 {
+		return false
+	}
+	for _, n := range lhs2 {
+		for _, d := range n.PreOrder() {
+			if r2.IsIdentifier(d.Type) && d.Label != "" && !r2.IsSentinel(d.Label) {
+				if _, ok := ids1[d.Label]; ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
