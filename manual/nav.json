@@ -37,6 +37,13 @@
         "supported-languages",
         "json-schema"
       ]
+    },
+    {
+      "title": "Contributing",
+      "pages": [
+        "architecture",
+        "adding-a-language"
+      ]
     }
   ]
 }
