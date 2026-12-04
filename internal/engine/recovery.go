@@ -715,6 +715,10 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 
 		leafSim := substantiveLeafSimilarity(u1, u2, r)
 		if leafSim >= 0.40 {
+			// Intentionally unclamped so matching leading trivia breaks 1.0 ties in the DP.
+			if hasMatchingLeadingTrivia(u1, u2, r, r) {
+				leafSim += 0.01
+			}
 			return true, leafSim
 		}
 
@@ -734,6 +738,10 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 	}
 	if compositeScore < minThreshold {
 		return false, 0.0
+	}
+	// Intentionally unclamped so matching leading trivia breaks 1.0 ties in the DP.
+	if hasMatchingLeadingTrivia(u1, u2, r, r) {
+		compositeScore += 0.01
 	}
 	return true, compositeScore
 }
