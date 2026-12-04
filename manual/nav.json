@@ -30,6 +30,12 @@
       "pages": [
         "git-integration"
       ]
+    },
+    {
+      "title": "References",
+      "pages": [
+        "supported-languages"
+      ]
     }
   ]
 }
