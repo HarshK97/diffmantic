@@ -415,3 +415,68 @@ func newName() {}
 		}
 	}
 }
+
+func TestBuildWithHeroDiffUnifiedAndSearchIndex(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+	binPath := filepath.Join(tmp, "fake-diffm.sh")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "testdata", "hero"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(inDir, "nav.json"), `{"sections":[{"title":"Guide","pages":["intro"]}]}`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<main>{{.Content}}</main>`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<div class="sbs">{{.HeroDiff}}</div><div class="uni">{{.HeroDiffUnified}}</div>`, 0o644)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
+	mustWrite(filepath.Join(inDir, "content", "intro.md"), "# Introduction\n\n## Move Detection\n\nTracks structural moves.\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "before.go"), "package p\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "after.go"), "package p\n", 0o644)
+	mustWrite(binPath, "#!/bin/sh\nprintf '%s:%s:%s' \"$2\" \"$4\" \"$5\"\n", 0o755)
+
+	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	landingRaw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLanding := `<div class="sbs">side-by-side:before.go:after.go</div><div class="uni">unified:before.go:after.go</div>`
+	if string(landingRaw) != wantLanding {
+		t.Fatalf("landing got:\n%s\nwant:\n%s", string(landingRaw), wantLanding)
+	}
+
+	searchRaw, err := os.ReadFile(filepath.Join(outDir, "search-index.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	searchStr := string(searchRaw)
+	for _, want := range []string{
+		`window.__DIFFM_SEARCH_INDEX__=`,
+		`"title":"Introduction"`,
+		`"section":"Guide"`,
+		`"href":"manual/intro.html"`,
+		`"id":"move-detection"`,
+		`Tracks structural moves.`,
+	} {
+		if !strings.Contains(searchStr, want) {
+			t.Errorf("search-index.js missing %q\ngot:\n%s", want, searchStr)
+		}
+	}
+}

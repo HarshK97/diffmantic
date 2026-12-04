@@ -48,6 +48,7 @@ type pageMeta struct {
 	Description string
 	Body        template.HTML
 	TOC         []tocItem
+	SearchText  string
 }
 
 type tocItem struct {
@@ -57,8 +58,9 @@ type tocItem struct {
 }
 
 type sidebarSection struct {
-	Title string
-	Items []sidebarItem
+	Title     string
+	HasActive bool
+	Items     []sidebarItem
 }
 
 type sidebarItem struct {
@@ -74,11 +76,12 @@ type pageLink struct {
 }
 
 type landingData struct {
-	Version    string
-	RepoURL    string
-	ManualHref string
-	InstallCmd string
-	HeroDiff   template.HTML
+	Version         string
+	RepoURL         string
+	ManualHref      string
+	InstallCmd      string
+	HeroDiff        template.HTML
+	HeroDiffUnified template.HTML
 }
 
 type buildOptions struct {
@@ -258,9 +261,17 @@ func build(inDir, outDir string, opts buildOptions) error {
 		if err != nil {
 			return err
 		}
-		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], heroDiff, absOut); err != nil {
+		heroDiffUnified, err := renderHeroDiffUnified(absIn, opts)
+		if err != nil {
 			return err
 		}
+		if err := writeLandingPage(landingTmpl, manifest, orderedSlugs[0], heroDiff, heroDiffUnified, absOut); err != nil {
+			return err
+		}
+	}
+
+	if err := writeSearchIndex(manifest, pages, pagePrefix, absOut); err != nil {
+		return err
 	}
 
 	for idx, slug := range orderedSlugs {
@@ -395,7 +406,42 @@ func loadAndRenderPage(md goldmark.Markdown, contentDir, slug string) (*pageMeta
 		Description: desc,
 		Body:        template.HTML(rendered.String()),
 		TOC:         toc,
+		SearchText:  extractSearchText(doc, bodyBytes),
 	}, nil
+}
+
+func extractSearchText(doc ast.Node, src []byte) string {
+	var buf bytes.Buffer
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch node := n.(type) {
+		case *ast.Text:
+			buf.Write(node.Segment.Value(src))
+			buf.WriteByte(' ')
+		case *ast.CodeSpan:
+			buf.WriteString(extractNodeText(node, src))
+			buf.WriteByte(' ')
+			return ast.WalkSkipChildren, nil
+		case *ast.FencedCodeBlock:
+			info := ""
+			if node.Info != nil {
+				info = strings.TrimSpace(string(node.Info.Segment.Value(src)))
+			}
+			if !isDiffmFence(info) && info != "mermaid" {
+				lines := node.Lines()
+				for i := range lines.Len() {
+					seg := lines.At(i)
+					buf.Write(seg.Value(src))
+					buf.WriteByte(' ')
+				}
+			}
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return strings.Join(strings.Fields(buf.String()), " ")
 }
 
 func parseFrontmatter(src string) (title, description, body string) {
@@ -445,18 +491,19 @@ func extractNodeText(n ast.Node, src []byte) string {
 	return buf.String()
 }
 
-func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff template.HTML, outDir string) error {
+func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff, heroDiffUnified template.HTML, outDir string) error {
 	outPath := filepath.Join(outDir, "index.html")
 	f, err := os.Create(outPath)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", outPath, err)
 	}
 	data := landingData{
-		Version:    manifest.Version,
-		RepoURL:    manifest.RepoURL,
-		ManualHref: "manual/" + firstSlug + ".html",
-		InstallCmd: "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
-		HeroDiff:   heroDiff,
+		Version:         manifest.Version,
+		RepoURL:         manifest.RepoURL,
+		ManualHref:      "manual/" + firstSlug + ".html",
+		InstallCmd:      "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
+		HeroDiff:        heroDiff,
+		HeroDiffUnified: heroDiffUnified,
 	}
 	if err := tmpl.Execute(f, data); err != nil {
 		_ = f.Close()
@@ -486,21 +533,27 @@ func writePage(
 	sidebar := make([]sidebarSection, 0, len(manifest.Sections))
 	for _, sec := range manifest.Sections {
 		items := make([]sidebarItem, 0, len(sec.Pages))
+		hasActive := false
 		for _, s := range sec.Pages {
 			p := pages[s]
 			if p == nil {
 				continue
 			}
+			active := s == slug
+			if active {
+				hasActive = true
+			}
 			items = append(items, sidebarItem{
 				Slug:   s,
 				Title:  p.Title,
 				Href:   relManual + s + ".html",
-				Active: s == slug,
+				Active: active,
 			})
 		}
 		sidebar = append(sidebar, sidebarSection{
-			Title: sec.Title,
-			Items: items,
+			Title:     sec.Title,
+			HasActive: hasActive,
+			Items:     items,
 		})
 	}
 
@@ -543,6 +596,56 @@ func writePage(
 	}
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", outPath, err)
+	}
+	return nil
+}
+
+type searchIndexEntry struct {
+	Title       string          `json:"title"`
+	Section     string          `json:"section"`
+	Href        string          `json:"href"`
+	Description string          `json:"description,omitempty"`
+	Headings    []searchHeading `json:"headings,omitempty"`
+	Text        string          `json:"text,omitempty"`
+}
+
+type searchHeading struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+func writeSearchIndex(manifest navManifest, pages map[string]*pageMeta, pagePrefix, outDir string) error {
+	var entries []searchIndexEntry
+	seen := make(map[string]bool)
+	for _, sec := range manifest.Sections {
+		for _, s := range sec.Pages {
+			p := pages[s]
+			if p == nil || seen[s] {
+				continue
+			}
+			seen[s] = true
+			headings := make([]searchHeading, 0, len(p.TOC))
+			for _, h := range p.TOC {
+				headings = append(headings, searchHeading{ID: h.ID, Title: h.Title})
+			}
+			entries = append(entries, searchIndexEntry{
+				Title:       p.Title,
+				Section:     sec.Title,
+				Href:        pagePrefix + s + ".html",
+				Description: p.Description,
+				Headings:    headings,
+				Text:        p.SearchText,
+			})
+		}
+	}
+	payload, err := json.Marshal(entries)
+	if err != nil {
+		return fmt.Errorf("marshal search index: %w", err)
+	}
+	outPath := filepath.Join(outDir, "search-index.js")
+	content := "window.__DIFFM_SEARCH_INDEX__=" + string(payload) + ";\n"
+	if err := os.WriteFile(outPath, []byte(content), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", outPath, err)
 	}
 	return nil
 }

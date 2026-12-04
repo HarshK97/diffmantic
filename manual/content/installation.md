@@ -17,10 +17,12 @@ You can customize the target directory or pin a specific version:
 
 ```shell
 # Install to a custom directory
-curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh -s -- --dir=/usr/local/bin
+curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh \
+  | sh -s -- --dir=/usr/local/bin
 
 # Install a specific release
-curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh -s -- --version=v0.18.0
+curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh \
+  | sh -s -- --version=v0.18.0
 ```
 
 ## Homebrew

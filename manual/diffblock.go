@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	defaultHeroWidth    = 128
-	defaultDocDiffWidth = 92
+	defaultHeroWidth        = 128
+	defaultHeroUnifiedWidth = 72
+	defaultDocDiffWidth     = 92
 )
 
 type diffBlockSpec struct {
@@ -35,6 +36,18 @@ func isDiffmFence(info string) bool {
 }
 
 func renderHeroDiff(absIn string, opts buildOptions) (template.HTML, error) {
+	width := opts.HeroWidth
+	if width <= 0 {
+		width = defaultHeroWidth
+	}
+	return renderHeroDiffWithFormat(absIn, opts, "side-by-side", width)
+}
+
+func renderHeroDiffUnified(absIn string, opts buildOptions) (template.HTML, error) {
+	return renderHeroDiffWithFormat(absIn, opts, "unified", defaultHeroUnifiedWidth)
+}
+
+func renderHeroDiffWithFormat(absIn string, opts buildOptions, format string, width int) (template.HTML, error) {
 	heroDir := filepath.Join(absIn, "testdata", "hero")
 	oldPath := filepath.Join(heroDir, "before.go")
 	newPath := filepath.Join(heroDir, "after.go")
@@ -50,12 +63,7 @@ func renderHeroDiff(absIn string, opts buildOptions) (template.HTML, error) {
 		return "", err
 	}
 
-	width := opts.HeroWidth
-	if width <= 0 {
-		width = defaultHeroWidth
-	}
-
-	out, err := runDiffmHTML(bin, oldPath, newPath, "side-by-side", width)
+	out, err := runDiffmHTMLInDir(bin, heroDir, "before.go", "after.go", format, width)
 	if err != nil {
 		return "", err
 	}
@@ -282,7 +290,14 @@ func parseFenceAttrs(info string) map[string]string {
 }
 
 func runDiffmHTML(bin, oldPath, newPath, format string, width int) (string, error) {
+	return runDiffmHTMLInDir(bin, "", oldPath, newPath, format, width)
+}
+
+func runDiffmHTMLInDir(bin, dir, oldPath, newPath, format string, width int) (string, error) {
 	cmd := exec.Command(bin, "-f", format, "--color=always", oldPath, newPath)
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	cmd.Env = cleanDiffmEnv(width)
 
 	var stdout, stderr bytes.Buffer

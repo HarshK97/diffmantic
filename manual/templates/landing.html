@@ -40,10 +40,16 @@
             </div>
           </div>
 
-          <div class="hero-diff" aria-label="Terminal diff preview">
+          <div class="hero-diff hero-diff-sbs" aria-label="Terminal diff preview">
             <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> diffm before.go after.go</div>
             <pre class="hero-diff-pre"><code>{{.HeroDiff}}</code></pre>
           </div>
+          {{if .HeroDiffUnified}}
+          <div class="hero-diff hero-diff-unified" aria-label="Unified terminal diff preview">
+            <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> diffm -u before.go after.go</div>
+            <pre class="hero-diff-pre"><code>{{.HeroDiffUnified}}</code></pre>
+          </div>
+          {{end}}
           <p class="hero-diff-legend" aria-label="Diff color legend">
             <span class="hero-diff-legend-item"><span class="diff-insert" aria-hidden="true">▌</span>insert</span>
             <span class="hero-diff-legend-sep" aria-hidden="true">·</span>
