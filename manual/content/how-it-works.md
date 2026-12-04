@@ -188,4 +188,4 @@ In line-diff fallback mode, tiers 2 and 3 are skipped and alignment relies only 
 
 ---
 
-Want to dig into the code or add a language? See [Architecture](architecture.html) and [Adding a Language](adding-a-language.html).
+Want to dig into the code or add a language? See [CONTRIBUTING.md](https://github.com/HarshK97/diffmantic/blob/main/CONTRIBUTING.md).
