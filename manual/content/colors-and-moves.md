@@ -305,17 +305,14 @@ func processOrder(o Order) error {
 
 ## Directional move badges
 
-Moved lines can show a dim, italic badge at the end of the line pointing to where the code came from or went:
+Moved lines show a dim badge at the end of the line in the move's color: `→ L11` (moved *to* line 11) on the old side, and `↳ L3` (moved *from* line 3) on the new side.
 
-- **`→ L11`** on the old side means this construct moved *to* line 11 in the new file.
-- **`↳ L3`** on the new side means this construct moved *from* line 3 in the old file.
+To avoid clutter, `diffm` hides badges in three cases:
 
-Badges use the same cyan or magenta color as the move itself.
+| Case | Behavior |
+| :--- | :--- |
+| **Nearby move** | Hidden when source and destination are within 15 aligned rows in the same hunk |
+| **Flat sibling run** | Shown only on the first statement in a group (like `auditLog` above) |
+| **Nested child** | Hidden on inner blocks when the enclosing parent move already has a badge |
 
-To keep diffs from getting noisy, `diffm` suppresses badges automatically when:
-
-- **The move is nearby**: Source and destination are in the same hunk and within 15 aligned rows of each other.
-- **Statements move as a flat run**: When consecutive single-line statements move together in one group, only the first line gets a badge (just like `auditLog` and `metricsInc` above).
-- **A parent already has one**: Child blocks or statements inside an already-badged parent move don't repeat badges.
-
-You can turn off move badges completely with `--annotations=false`.
+Pass `--annotations=false` to turn off move badges completely.
