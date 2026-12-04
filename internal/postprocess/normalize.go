@@ -2,6 +2,7 @@ package postprocess
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/HarshK97/diffmantic/internal/actions"
@@ -220,6 +221,249 @@ func normalizeMovesByStructure(es *actions.EditScript, ms *engine.Mapping) *acti
 	}
 
 	return result
+}
+
+// demoteWeakGlueUpdates turns weak one-sided moves around an updated operator or
+// punctuation token back into delete+insert when the surviving side is too small to move on its own.
+func demoteWeakGlueUpdates(es *actions.EditScript, ms *engine.Mapping) *actions.EditScript {
+	if es == nil || ms == nil {
+		return es
+	}
+	activeMoves := make(map[*treesitter.ASTNode]*treesitter.ASTNode)
+	hasUpdates := false
+	for _, a := range es.Actions() {
+		if a.Type == actions.Move && a.Node != nil {
+			if dst := cmp.Or(a.DestNode, ms.Src()[a.Node]); dst != nil {
+				activeMoves[a.Node] = dst
+			}
+		} else if a.Type == actions.Update && a.Node != nil {
+			hasUpdates = true
+		}
+	}
+	if len(activeMoves) == 0 || !hasUpdates {
+		return es
+	}
+
+	isInsideActiveMove := func(src, dst *treesitter.ASTNode) bool {
+		for curr := src; curr != nil; curr = curr.Parent {
+			if dstAnc, ok := activeMoves[curr]; ok {
+				if dstAnc == dst || dstAnc.Contains(dst) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	var glueDemoteSrc, demotedOps map[*treesitter.ASTNode]struct{}
+	for _, a := range es.Actions() {
+		if a.Type != actions.Update || a.Node == nil {
+			continue
+		}
+		dstNode := cmp.Or(a.DestNode, ms.Src()[a.Node])
+		if dstNode == nil || !isInsideActiveMove(a.Node, dstNode) {
+			continue
+		}
+		if demoteSrc := weakGlueOperandMoves(a.Node, dstNode, ms, activeMoves); len(demoteSrc) > 0 {
+			if glueDemoteSrc == nil {
+				glueDemoteSrc = make(map[*treesitter.ASTNode]struct{})
+				demotedOps = make(map[*treesitter.ASTNode]struct{})
+			}
+			maps.Copy(glueDemoteSrc, demoteSrc)
+			demotedOps[a.Node] = struct{}{}
+		}
+	}
+	if len(glueDemoteSrc) == 0 {
+		return es
+	}
+
+	out := demoteWeakGlueMoves(es, ms, glueDemoteSrc, demotedOps)
+	ms.RemoveSet(glueDemoteSrc)
+	ms.RemoveSet(demotedOps)
+	return out
+}
+
+// weakGlueOperandMoves checks if only one side of an updated operator or punctuation
+// node moves into dstOp.Parent and is too weak to stand on its own. If so, it returns
+// the moving nodes to demote.
+func weakGlueOperandMoves(
+	srcOp, dstOp *treesitter.ASTNode,
+	ms *engine.Mapping,
+	activeMoves map[*treesitter.ASTNode]*treesitter.ASTNode,
+) map[*treesitter.ASTNode]struct{} {
+	if srcOp == nil || dstOp == nil || srcOp.Parent == nil || dstOp.Parent == nil {
+		return nil
+	}
+	r := rules.Get(srcOp.GetLanguage())
+	if r == nil || (!r.IsOperatorLiteral(srcOp.Type) && !r.IsPunctuation(srcOp.Type)) {
+		return nil
+	}
+	srcParent, dstParent := srcOp.Parent, dstOp.Parent
+	srcIdx, dstIdx := srcOp.ChildIndex(), dstOp.ChildIndex()
+	if srcIdx < 0 || dstIdx < 0 || srcIdx >= len(srcParent.Children) || dstIdx >= len(dstParent.Children) {
+		return nil
+	}
+
+	leftMoves := siblingsMoveInto(srcParent.Children[:srcIdx], dstParent.Children[:dstIdx], ms)
+	rightMoves := siblingsMoveInto(srcParent.Children[srcIdx+1:], dstParent.Children[dstIdx+1:], ms)
+	if leftMoves == rightMoves {
+		return nil
+	}
+
+	srcSide := srcParent.Children[srcIdx+1:]
+	dstSide := dstParent.Children[dstIdx+1:]
+	if leftMoves {
+		srcSide = srcParent.Children[:srcIdx]
+		dstSide = dstParent.Children[:dstIdx]
+	}
+
+	// Score the moving side: a single payload leaf (e.g. a lone identifier, even if
+	// wrapped in a single-child list) has score 1.
+	leafCount, singleLeaf := countSidePayloadLeaves(srcSide, dstSide, ms, r)
+	score := 0
+	var scoreNode, scoreDst *treesitter.ASTNode
+	if leafCount == 1 && singleLeaf != nil {
+		score = moveStructuralScore(singleLeaf, r, ms)
+		scoreNode = singleLeaf
+		scoreDst = ms.Src()[singleLeaf]
+	} else {
+		for _, sib := range srcSide {
+			if hasMappedIntoAny(sib, dstSide, ms) {
+				s := moveStructuralScore(sib, r, ms)
+				if s > score {
+					score = s
+					scoreNode = sib
+					scoreDst = ms.Src()[sib]
+				}
+			}
+		}
+	}
+	if scoreNode == nil {
+		return nil
+	}
+	if scoreDst == nil {
+		scoreDst = dstParent
+	}
+	parentEvicted := map[*treesitter.ASTNode]struct{}{srcParent: {}}
+	thresh := requiredMoveThreshold(scoreNode, scoreDst, ms, r, parentEvicted)
+	if score >= thresh {
+		return nil
+	}
+
+	demoteSrc := make(map[*treesitter.ASTNode]struct{})
+	if activeMoves[srcParent] == dstParent {
+		demoteSrc[srcParent] = struct{}{}
+	}
+	for _, sib := range srcSide {
+		if partner, ok := ms.Src()[sib]; ok && inNodeSlice(partner, dstSide) {
+			demoteSrc[sib] = struct{}{}
+		}
+		for _, d := range sib.Descendants() {
+			if partner, ok := ms.Src()[d]; ok && inNodeSlice(partner, dstSide) {
+				demoteSrc[d] = struct{}{}
+			}
+		}
+	}
+	return demoteSrc
+}
+
+func siblingsMoveInto(srcSibs, dstSibs []*treesitter.ASTNode, ms *engine.Mapping) bool {
+	for _, s := range srcSibs {
+		if hasMappedIntoAny(s, dstSibs, ms) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMappedIntoAny(n *treesitter.ASTNode, dstSibs []*treesitter.ASTNode, ms *engine.Mapping) bool {
+	if partner, ok := ms.Src()[n]; ok && inNodeSlice(partner, dstSibs) {
+		return true
+	}
+	for _, d := range n.Descendants() {
+		if partner, ok := ms.Src()[d]; ok && inNodeSlice(partner, dstSibs) {
+			return true
+		}
+	}
+	return false
+}
+
+func inNodeSlice(target *treesitter.ASTNode, slice []*treesitter.ASTNode) bool {
+	return slices.ContainsFunc(slice, func(s *treesitter.ASTNode) bool {
+		return s == target || s.Contains(target)
+	})
+}
+
+func countSidePayloadLeaves(srcSibs, dstSibs []*treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules) (int, *treesitter.ASTNode) {
+	count := 0
+	var single *treesitter.ASTNode
+	check := func(n *treesitter.ASTNode) {
+		if !isPayloadLeaf(n, r) {
+			return
+		}
+		if partner, ok := ms.Src()[n]; ok && inNodeSlice(partner, dstSibs) {
+			count++
+			single = n
+		}
+	}
+	for _, s := range srcSibs {
+		check(s)
+		for _, d := range s.Descendants() {
+			check(d)
+		}
+	}
+	return count, single
+}
+
+// demoteWeakGlueMoves rewrites demoted glue moves into Delete+Insert pairs,
+// drops orphaned Update actions on demoted nodes and operators, and emits
+// Delete+Insert for any implicitly moved children that lacked a Move action.
+func demoteWeakGlueMoves(
+	es *actions.EditScript,
+	ms *engine.Mapping,
+	demoteSrc, demotedOps map[*treesitter.ASTNode]struct{},
+) *actions.EditScript {
+	res := actions.NewEditScript()
+	handledMoves := make(map[*treesitter.ASTNode]struct{})
+	emitDeleteInsert := func(src, dst *treesitter.ASTNode) {
+		res.Add(actions.Action{
+			Type:   actions.Delete,
+			Node:   src,
+			Parent: src.Parent,
+		})
+		if dst != nil {
+			res.Add(actions.Action{
+				Type:     actions.Insert,
+				Node:     dst,
+				Parent:   dst.Parent,
+				Position: dst.ChildIndex(),
+			})
+		}
+	}
+	for _, a := range es.Actions() {
+		if a.Type == actions.Move && a.Node != nil {
+			if _, ok := demoteSrc[a.Node]; ok {
+				handledMoves[a.Node] = struct{}{}
+				emitDeleteInsert(a.Node, cmp.Or(a.DestNode, ms.Src()[a.Node]))
+				continue
+			}
+		} else if a.Type == actions.Update && a.Node != nil {
+			_, inSrc := demoteSrc[a.Node]
+			_, inOps := demotedOps[a.Node]
+			if inSrc || inOps {
+				handledMoves[a.Node] = struct{}{}
+				emitDeleteInsert(a.Node, cmp.Or(a.DestNode, ms.Src()[a.Node]))
+				continue
+			}
+		}
+		res.Add(a)
+	}
+	for n := range demoteSrc {
+		if _, done := handledMoves[n]; !done {
+			emitDeleteInsert(n, ms.Src()[n])
+		}
+	}
+	return res
 }
 
 // isSubtreeDemotion checks whether demoting this move replaces the entire subtree,
@@ -524,8 +768,9 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 	return score < threshold
 }
 
-// isRenamedVarWithoutMovedRHS reports whether src and dst are local variable declarations
-// or assignments whose target variable names differ and whose RHS did not survive into dst.
+// isRenamedVarWithoutMovedRHS reports whether src and dst are variable declarations or
+// assignments whose RHS didn't survive into dst, and either the variable was renamed or
+// only a single LHS identifier survived.
 func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, evicted map[*treesitter.ASTNode]struct{}) bool {
 	if src == nil || dst == nil || ms == nil || r == nil {
 		return false
@@ -535,17 +780,22 @@ func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mappin
 	if len(srcTargets) == 0 || len(dstTargets) == 0 {
 		return false
 	}
+	sameTarget := false
 	for _, st := range srcTargets {
 		for _, dt := range dstTargets {
 			if st.Label != "" && st.Label == dt.Label {
-				return false
+				sameTarget = true
+				break
 			}
+		}
+		if sameTarget {
+			break
 		}
 	}
 	srcVals := assignedValueNodes(unwrapDeclOrAssign(src, r), r)
 	dstVals := assignedValueNodes(unwrapDeclOrAssign(dst, r), r)
 	if len(srcVals) == 0 || len(dstVals) == 0 {
-		return true
+		return !sameTarget
 	}
 	for _, sv := range srcVals {
 		for _, dv := range dstVals {
@@ -553,7 +803,9 @@ func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mappin
 				continue
 			}
 			if engine.Isomorphic(sv, dv) {
-				return false
+				if partner, ok := ms.Src()[sv]; (!ok || partner == dv || dv.Contains(partner)) && !hasMappedDescendantOutside(sv, dv, ms.Src()) {
+					return false
+				}
 			}
 			if _, isEv := evicted[sv]; !isEv && isPayloadLeaf(sv, r) {
 				if partner, ok := ms.Src()[sv]; ok && (partner == dv || dv.Contains(partner)) {
@@ -567,7 +819,26 @@ func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mappin
 			}
 		}
 	}
-	return true
+	if !sameTarget {
+		return true
+	}
+	// Same target name with no surviving RHS: demote if only a single identifier
+	// survives into dst (no type annotation or complex LHS expression).
+	surviving := 0
+	for _, d := range src.Descendants() {
+		if !isPayloadLeaf(d, r) {
+			continue
+		}
+		if _, isEv := evicted[d]; isEv {
+			continue
+		}
+		if partner, ok := ms.Src()[d]; ok && dst.Contains(partner) {
+			if _, pEv := evicted[partner]; !pEv {
+				surviving++
+			}
+		}
+	}
+	return surviving <= 1
 }
 
 // isAssignmentOperator assumes container was already constrained by unwrapDeclOrAssign.

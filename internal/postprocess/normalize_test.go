@@ -3001,3 +3001,223 @@ func splitMovedUpdates(actions []int, flag bool) int {
 			"if (splitSrcSubtrees === null) {", "if_statement")
 	})
 }
+
+func TestNormalizeMoves_GlueOperandMoveDemotion(t *testing.T) {
+	t.Run("Unit_SplitMovedUpdates_DemotesOneSidedGlueOperand", func(t *testing.T) {
+		src := []byte("package main\n\nfunc f() int {\n\treturn x + y\n}\n")
+		dst := []byte("package main\n\nfunc f() int {\n" + strings.Repeat("\t// pad\n", 25) + "\treturn x - z\n}\n")
+		srcTree, err := treesitter.Parse(src, "src.go")
+		if err != nil || srcTree.HasError {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstTree, err := treesitter.Parse(dst, "dst.go")
+		if err != nil || dstTree.HasError {
+			t.Fatalf("parse dst: %v", err)
+		}
+
+		fnSrc, _ := testutil.FindNodeByText(srcTree, src, "func f() int", "function_declaration")
+		fnDst, _ := testutil.FindNodeByText(dstTree, dst, "func f() int", "function_declaration")
+		binSrc, err := testutil.FindNodeByText(srcTree, src, "x + y", "binary_expression")
+		if err != nil {
+			t.Fatalf("find binSrc: %v", err)
+		}
+		binDst, err := testutil.FindNodeByText(dstTree, dst, "x - z", "binary_expression")
+		if err != nil {
+			t.Fatalf("find binDst: %v", err)
+		}
+		if len(binSrc.Children) < 3 || len(binDst.Children) < 3 {
+			t.Fatalf("unexpected binary_expression children counts: src=%d dst=%d", len(binSrc.Children), len(binDst.Children))
+		}
+		aSrc := binSrc.Children[0]
+		plusSrc := binSrc.Children[1]
+		bSrc := binSrc.Children[2]
+		aDst := binDst.Children[0]
+		minusDst := binDst.Children[1]
+		cDst := binDst.Children[2]
+
+		ms := engine.NewMapping()
+		ms.Add(srcTree, dstTree)
+		ms.Add(fnSrc, fnDst)
+		ms.Add(binSrc, binDst)
+		ms.Add(aSrc, aDst)
+		ms.Add(plusSrc, minusDst)
+
+		es := actions.NewEditScript()
+		es.Add(actions.Action{Type: actions.Move, Node: binSrc, DestNode: binDst, Parent: binDst.Parent, Subtree: false})
+		es.Add(actions.Action{Type: actions.Move, Node: aSrc, DestNode: aDst, Parent: binDst, Subtree: false})
+		es.Add(actions.Action{Type: actions.Update, Node: plusSrc, DestNode: minusDst, Value: "-"})
+		es.Add(actions.Action{Type: actions.Delete, Node: bSrc, Parent: binSrc})
+		es.Add(actions.Action{Type: actions.Insert, Node: cDst, Parent: binDst, Position: 2})
+
+		out := demoteWeakGlueUpdates(es, ms)
+		for _, a := range out.Actions() {
+			if a.Type == actions.Move && (a.Node == aSrc || a.Node == binSrc) {
+				t.Fatalf("expected one-sided weak glue operand Move to be demoted, got %+v", a)
+			}
+			if a.Type == actions.Update && a.Node == plusSrc {
+				t.Fatalf("expected orphaned operator Update on plusSrc to be replaced, got %+v", a)
+			}
+		}
+		if ms.Has(aSrc) {
+			t.Fatalf("expected weak glue operand aSrc to be unmapped after demotion")
+		}
+		if ms.Has(plusSrc) {
+			t.Fatalf("expected demoted operator plusSrc to be unmapped after demotion")
+		}
+	})
+
+	t.Run("Unit_ShouldDemoteMove_SameNameVarWithoutMovedRHS", func(t *testing.T) {
+		r := rules.Get("go")
+		src := []byte("package main\n\nfunc f() {\n" + strings.Repeat("\tstep()\n", 20) + "\ttoUnmap = make(map[string]struct{})\n}\n")
+		dst := []byte("package main\n\nfunc f() {\n\ttoUnmap := make(map[string]struct{})\n" + strings.Repeat("\tstep()\n", 20) + "\tother = make(map[string]struct{})\n}\n")
+		srcTree, err := treesitter.Parse(src, "src.go")
+		if err != nil || srcTree.HasError {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstTree, err := treesitter.Parse(dst, "dst.go")
+		if err != nil || dstTree.HasError {
+			t.Fatalf("parse dst: %v", err)
+		}
+
+		fnSrc, _ := testutil.FindNodeByText(srcTree, src, "func f()", "function_declaration")
+		fnDst, _ := testutil.FindNodeByText(dstTree, dst, "func f()", "function_declaration")
+		assignSrc, err := testutil.FindNodeByText(srcTree, src, "toUnmap = make(map[string]struct{})", "assignment_statement")
+		if err != nil {
+			t.Fatalf("find assignSrc: %v", err)
+		}
+		shortVarDst, err := testutil.FindNodeByText(dstTree, dst, "toUnmap := make(map[string]struct{})", "short_var_declaration")
+		if err != nil {
+			t.Fatalf("find shortVarDst: %v", err)
+		}
+		otherAssignDst, err := testutil.FindNodeByText(dstTree, dst, "other = make(map[string]struct{})", "assignment_statement")
+		if err != nil {
+			t.Fatalf("find otherAssignDst: %v", err)
+		}
+		if len(assignSrc.Children) < 3 || len(shortVarDst.Children) < 2 || len(otherAssignDst.Children) < 3 ||
+			len(assignSrc.Children[0].Children) == 0 || len(shortVarDst.Children[0].Children) == 0 ||
+			len(assignSrc.Children[2].Children) == 0 || len(otherAssignDst.Children[2].Children) == 0 {
+			t.Fatalf("unexpected statement children shape")
+		}
+
+		ms := engine.NewMapping()
+		ms.Add(srcTree, dstTree)
+		ms.Add(fnSrc, fnDst)
+		ms.Add(assignSrc, shortVarDst)
+		ms.Add(assignSrc.Children[0], shortVarDst.Children[0])
+		ms.Add(assignSrc.Children[0].Children[0], shortVarDst.Children[0].Children[0])
+		ms.Add(assignSrc.Children[1], shortVarDst.Children[1])
+		ms.Add(assignSrc.Children[2], otherAssignDst.Children[2])
+		ms.Add(assignSrc.Children[2].Children[0], otherAssignDst.Children[2].Children[0])
+
+		if !shouldDemoteMove(assignSrc, shortVarDst, ms, r) {
+			t.Fatalf("expected assignment_statement -> short_var_declaration with RHS moved elsewhere to be demoted")
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		src := []byte(`package main
+
+type Opts struct {
+	Max int
+}
+
+func formatPath(path string, opts Opts) string {
+	if path == "" {
+		return ""
+	}
+	opts.Max = opts.Max + 180
+	s := normalize(path)
+	if len(s) == 0 {
+		return "empty"
+	}
+	for i := 0; i < 3; i++ {
+		s = trim(s)
+	}
+	if len(s) < 4 {
+		return s
+	}
+	maxlen := opts.Max
+	if len(s) <= maxlen {
+		return s
+	}
+	return s[:maxlen]
+}
+`)
+		dst := []byte(`package main
+
+type Opts struct {
+	Max int
+}
+
+func formatPath(path string, opts Opts) string {
+	if path == "" {
+		return ""
+	}
+	maxlen := opts.Max + 180
+	s := normalize(path)
+	if len(s) == 0 {
+		return "empty"
+	}
+	for i := 0; i < 3; i++ {
+		s = trim(s)
+	}
+	if len(s) < 4 {
+		return s
+	}
+	if len(s) <= maxlen {
+		return s
+	}
+	return s[:maxlen]
+}
+`)
+		srcAST, err := treesitter.Parse(src, "old.go")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dst, "new.go")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(src, dst)
+		mr := engine.Match(srcAST, dstAST, src, dst, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+		// 1. Enclosing function and stationary surrounding statements mapped in place
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"func formatPath(path string, opts Opts) string",
+			"func formatPath(path string, opts Opts) string",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"s := normalize(path)", "s := normalize(path)", "short_var_declaration",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"return s[:maxlen]", "return s[:maxlen]", "return_statement",
+		)
+
+		// 2. Old `maxlen := opts.Max` must NOT move into `maxlen := opts.Max + 180`
+		oldShortVar, err := testutil.FindNodeByText(srcAST, src, "maxlen := opts.Max", "short_var_declaration")
+		if err != nil {
+			t.Fatalf("find oldShortVar: %v", err)
+		}
+		newShortVar, err := testutil.FindNodeByText(dstAST, dst, "maxlen := opts.Max + 180", "short_var_declaration")
+		if err != nil {
+			t.Fatalf("find newShortVar: %v", err)
+		}
+		if mr.Mappings.Src()[oldShortVar] == newShortVar {
+			t.Fatalf("expected oldShortVar not to stay mapped to newShortVar")
+		}
+		for _, a := range normalized.Actions() {
+			if a.Type == actions.Move && a.Node != nil && (a.Node == oldShortVar || oldShortVar.Contains(a.Node)) {
+				dstNode := a.DestNode
+				if dstNode == nil {
+					dstNode = mr.Mappings.Src()[a.Node]
+				}
+				if dstNode != nil && (dstNode == newShortVar || newShortVar.Contains(dstNode)) {
+					t.Fatalf("unexpected Move of LHS/glue into newShortVar: %+v", a)
+				}
+			}
+		}
+	})
+}
