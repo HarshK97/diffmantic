@@ -16,6 +16,12 @@
         "how-it-works",
         "colors-and-moves"
       ]
+    },
+    {
+      "title": "Usages",
+      "pages": [
+        "files-and-directories"
+      ]
     }
   ]
 }
