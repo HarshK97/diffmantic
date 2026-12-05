@@ -3093,4 +3093,64 @@ test "span cursor" {
 		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 35, .want = .move_update }")
 		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 40, .want = .none }")
 	})
+
+	t.Run("FullEngine_Zig_NamedFunction", func(t *testing.T) {
+		oldSrc := []byte(`fn testSpanCursor() []const Span {
+    const tests = [_]Span{
+        // Fourth span: [25, 30) insert
+        .{ .col = 29, .want = .insert },
+        .{ .col = 30, .want = .none },
+
+        // Fifth span: [35, 40) move_update
+        .{ .col = 35, .want = .move_update },
+        .{ .col = 40, .want = .none },
+
+        // Past end of all spans
+        .{ .col = 41, .want = .none },
+        .{ .col = 100, .want = .none },
+    };
+    return &tests;
+}
+`)
+		newSrc := []byte(`fn testSpanCursor() []const Span {
+    const tests = [_]Span{
+        // Fourth span: [25, 30) insert
+        .{ .col = 29, .want = .insert },
+        .{ .col = 30, .want = .none },
+
+        // Past end of all spans
+        .{ .col = 31, .want = .none },
+        .{ .col = 100, .want = .none },
+    };
+    return &tests;
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.zig")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.zig")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			".{ .col = 41, .want = .none }",
+			".{ .col = 31, .want = .none }",
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 35, .want = .move_update }")
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 40, .want = .none }")
+	})
 }
