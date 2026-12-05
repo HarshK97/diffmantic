@@ -1245,3 +1245,303 @@ class TargetTest {
 		)
 	})
 }
+
+func TestRecoverGlueAnchors_HeaderMatchWithInnerStolenBody(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		src := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		if !hasMatchedChild(t1, m) {
+			continue
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+		dst := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		assignDeclOnly := false
+		if !hasMatchedChild(t1, m) {
+			r := rulesFor(t1)
+			inner := unwrapAssignment(t1, r)
+			if inner == nil || inner == t1 || !hasMatchedChild(inner, m) {
+				continue
+			}
+			assignDeclOnly = true
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+		srcAST, err := treesitter.Parse([]byte(src), "test.go")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstAST, err := treesitter.Parse([]byte(dst), "test.go")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount != 0 {
+			t.Fatalf("unexpected src parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount != 0 {
+			t.Fatalf("unexpected dst parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition([]byte(src), []byte(dst))
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		// Target outer if_statement must map to the outer if_statement in dst,
+		// not the newly added inner if_statement whose { continue } block matched in TopDown.
+		srcIf, err := testutil.FindNodeByText(srcAST, []byte(src), "if !hasMatchedChild(t1, m) {\n\t\t\tcontinue\n\t\t}", "if_statement")
+		if err != nil {
+			t.Fatalf("find src if: %v", err)
+		}
+		dstIf, err := testutil.FindNodeByText(dstAST, []byte(dst), "if !hasMatchedChild(t1, m) {", "if_statement")
+		if err != nil {
+			t.Fatalf("find dst if: %v", err)
+		}
+		if got := mr.Mappings.Src()[srcIf]; got != dstIf {
+			t.Fatalf("src if_statement mapped to %v (L%d), want outer dst if_statement (L%d)",
+				got, nodeStartLine(got), dstIf.StartRow+1)
+		}
+
+		// Enclosing function and surrounding statements must stay mapped.
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(),
+			"func BottomUp",
+			"func BottomUp",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(),
+			"candidates := findCandidates(t1, m)",
+			"candidates := findCandidates(t1, m)",
+		)
+	})
+
+	t.Run("FullEngine_Reverse", func(t *testing.T) {
+		src := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		assignDeclOnly := false
+		if !hasMatchedChild(t1, m) {
+			r := rulesFor(t1)
+			inner := unwrapAssignment(t1, r)
+			if inner == nil || inner == t1 || !hasMatchedChild(inner, m) {
+				continue
+			}
+			assignDeclOnly = true
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+		dst := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		if !hasMatchedChild(t1, m) {
+			continue
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+		srcAST, err := treesitter.Parse([]byte(src), "test.go")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstAST, err := treesitter.Parse([]byte(dst), "test.go")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount != 0 {
+			t.Fatalf("unexpected src parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount != 0 {
+			t.Fatalf("unexpected dst parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition([]byte(src), []byte(dst))
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		srcIf, err := testutil.FindNodeByText(srcAST, []byte(src), "if !hasMatchedChild(t1, m) {", "if_statement")
+		if err != nil {
+			t.Fatalf("find src if: %v", err)
+		}
+		dstIf, err := testutil.FindNodeByText(dstAST, []byte(dst), "if !hasMatchedChild(t1, m) {\n\t\t\tcontinue\n\t\t}", "if_statement")
+		if err != nil {
+			t.Fatalf("find dst if: %v", err)
+		}
+		if got := mr.Mappings.Src()[srcIf]; got != dstIf {
+			t.Fatalf("src if_statement mapped to %v (L%d), want outer dst if_statement (L%d)",
+				got, nodeStartLine(got), dstIf.StartRow+1)
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(),
+			"func BottomUp",
+			"func BottomUp",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(),
+			"candidates := findCandidates(t1, m)",
+			"candidates := findCandidates(t1, m)",
+		)
+	})
+
+	t.Run("FullEngine_Rust", func(t *testing.T) {
+		src := `fn bottom_up(t1_root: &Node, m: &mut Mapping) {
+    for t1 in t1_root.post_order() {
+        if m.has(t1) {
+            continue;
+        }
+        if t1.children.is_empty() {
+            continue;
+        }
+
+        if !has_matched_child(t1, m) {
+            continue;
+        }
+
+        let candidates = find_candidates(t1, m);
+        if candidates.is_empty() {
+            continue;
+        }
+    }
+}
+`
+		dst := `fn bottom_up(t1_root: &Node, m: &mut Mapping) {
+    for t1 in t1_root.post_order() {
+        if m.has(t1) {
+            continue;
+        }
+        if t1.children.is_empty() {
+            continue;
+        }
+
+        let mut assign_decl_only = false;
+        if !has_matched_child(t1, m) {
+            let r = rules_for(t1);
+            let inner = unwrap_assignment(t1, r);
+            if inner.is_none() || inner == Some(t1) || !has_matched_child(inner.unwrap(), m) {
+                continue;
+            }
+            assign_decl_only = true;
+        }
+
+        let candidates = find_candidates(t1, m);
+        if candidates.is_empty() {
+            continue;
+        }
+    }
+}
+`
+		srcAST, err := treesitter.Parse([]byte(src), "test.rs")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstAST, err := treesitter.Parse([]byte(dst), "test.rs")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount != 0 {
+			t.Fatalf("unexpected src parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount != 0 {
+			t.Fatalf("unexpected dst parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition([]byte(src), []byte(dst))
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		srcIf, err := testutil.FindNodeByText(srcAST, []byte(src), "if !has_matched_child(t1, m) {\n            continue;\n        }", "if_expression")
+		if err != nil {
+			t.Fatalf("find src if_expression: %v", err)
+		}
+		dstIf, err := testutil.FindNodeByText(dstAST, []byte(dst), "if !has_matched_child(t1, m) {", "if_expression")
+		if err != nil {
+			t.Fatalf("find dst if_expression: %v", err)
+		}
+		if got := mr.Mappings.Src()[srcIf]; got != dstIf {
+			t.Fatalf("src if_expression mapped to %v (L%d), want outer dst if_expression (L%d)",
+				got, nodeStartLine(got), dstIf.StartRow+1)
+		}
+		if srcIf.Parent == nil || dstIf.Parent == nil {
+			t.Fatalf("expected non-nil expression_statement parents, got src=%v dst=%v", srcIf.Parent, dstIf.Parent)
+		}
+		if got := mr.Mappings.Src()[srcIf.Parent]; got != dstIf.Parent {
+			t.Fatalf("src expression_statement mapped to %v (L%d), want dst expression_statement (L%d)",
+				got, nodeStartLine(got), dstIf.Parent.StartRow+1)
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(),
+			"fn bottom_up",
+			"fn bottom_up",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(),
+			"let candidates = find_candidates(t1, m);",
+			"let candidates = find_candidates(t1, m);",
+		)
+	})
+}
+
+func nodeStartLine(n *treesitter.ASTNode) int {
+	if n == nil {
+		return -1
+	}
+	return int(n.StartRow) + 1
+}

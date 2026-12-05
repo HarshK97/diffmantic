@@ -50,7 +50,7 @@ func RecoverGlueAnchors(m *Mapping) {
 
 			// Matched body block in a control-flow statement or declaration.
 			if m.Src()[body1] == body2 {
-				if isAnonymousClosureVsNamedContainer(p1, p2, r) {
+				if isAnonymousClosureVsNamedContainer(p1, p2, r) || hasDirectHeaderMappedToOtherConstruct(p1, body1, p2, body2, m, r) {
 					continue
 				}
 				if isDecl {
@@ -61,6 +61,7 @@ func RecoverGlueAnchors(m *Mapping) {
 					continue
 				}
 				m.Add(p1, p2)
+				pairEnclosingExpressionStatements(p1, p2, m, r)
 				pairKeywordGlue(p1, p2, m, r)
 				if isDecl {
 					reconcileDeclarationSignatures(p1, p2, m, r)
@@ -69,9 +70,12 @@ func RecoverGlueAnchors(m *Mapping) {
 				continue
 			}
 
-			// Matched condition or header when the body is still unmapped.
-			if !m.Has(body1) && !m.HasDst(body2) {
-				if isDecl {
+			// Matched condition or header when the body is unmapped or was claimed by an
+			// inner descendant inside the target body block (re-aligned like reconcileBodyBlocks).
+			body1StolenInsideBody2 := m.Has(body1) && !m.HasDst(body2) && body2.Contains(m.Get(body1))
+			body2StolenInsideBody1 := m.HasDst(body2) && !m.Has(body1) && body1.Contains(m.Dst()[body2])
+			if (!m.Has(body1) && !m.HasDst(body2)) || body1StolenInsideBody2 || body2StolenInsideBody1 {
+				if isDecl || hasForeignHeaderOwner(p1, p2, m, r) {
 					continue
 				}
 				if c1 != body1 && c2 != body2 && !isGlueToken(c1, r) {
@@ -79,6 +83,10 @@ func RecoverGlueAnchors(m *Mapping) {
 						continue
 					}
 					m.Add(p1, p2)
+					pairEnclosingExpressionStatements(p1, p2, m, r)
+					if body1StolenInsideBody2 || body2StolenInsideBody1 {
+						m.Add(body1, body2)
+					}
 					pairKeywordGlue(p1, p2, m, r)
 					Recover(p1, p2, m)
 					continue
@@ -122,6 +130,69 @@ func RecoverGlueAnchors(m *Mapping) {
 		}
 	}
 	sortMappingsByPreOrder(m)
+}
+
+// hasDirectHeaderMappedToOtherConstruct reports whether either construct has a
+// direct non-body, non-glue child (such as a condition or header) already mapped
+// to a different unmapped construct whose body encloses the other construct's body.
+func hasDirectHeaderMappedToOtherConstruct(p1, body1, p2, body2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if p1 == nil || body1 == nil || p2 == nil || body2 == nil || m == nil {
+		return false
+	}
+	return hasDirectionalHeaderConflict(p1, body1, p2, body2, m.Src(), m.Dst(), r) ||
+		hasDirectionalHeaderConflict(p2, body2, p1, body1, m.Dst(), m.Src(), r)
+}
+
+func hasDirectionalHeaderConflict(
+	fromP, fromBody, toP, toBody *treesitter.ASTNode,
+	fromToMap, toMapped map[*treesitter.ASTNode]*treesitter.ASTNode,
+	r *rules.Rules,
+) bool {
+	for _, ch := range fromP.Children {
+		if ch == fromBody || isGlueToken(ch, r) {
+			continue
+		}
+		mapped := fromToMap[ch]
+		if mapped == nil {
+			continue
+		}
+		other := getEffectiveParent(mapped, r)
+		if other == nil || other == toP {
+			continue
+		}
+		if _, used := toMapped[other]; used {
+			continue
+		}
+		if TypesMatch(fromP.Type, other.Type, r) {
+			if otherBody := findBodyBlock(other, r); otherBody != nil && otherBody.Contains(toBody) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pairEnclosingExpressionStatements pairs single-child expression_statement
+// wrappers around glue-recovered expressions (e.g., Rust if_expression) so
+// Chawathe treats the statement as in-place rather than emitting a spurious Move.
+func pairEnclosingExpressionStatements(p1, p2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) {
+	if p1 == nil || p2 == nil || m == nil || r == nil {
+		return
+	}
+	ep1, ep2 := p1.Parent, p2.Parent
+	if ep1 == nil || ep2 == nil || m.Has(ep1) || m.HasDst(ep2) {
+		return
+	}
+	if !r.IsExpressionStatement(ep1.Type) || !r.IsExpressionStatement(ep2.Type) {
+		return
+	}
+	if len(ep1.Children) != 1 || len(ep2.Children) != 1 {
+		return
+	}
+	if !isSameScope(ep1, ep2, m, r) {
+		return
+	}
+	m.Add(ep1, ep2)
 }
 
 // RevokeOrphanedGlue unmaps glue tokens (operators, punctuation, keywords)
