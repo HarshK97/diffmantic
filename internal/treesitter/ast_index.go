@@ -29,6 +29,13 @@ func EnsureIndex(root *ASTNode) *ASTIndex {
 	if root == nil {
 		return nil
 	}
+	return ensureIndex(root, int(root.PreSize))
+}
+
+func ensureIndex(root *ASTNode, preCap int) *ASTIndex {
+	if root == nil {
+		return nil
+	}
 	if root.Index != nil && root.PreSize > 0 {
 		if root.Index.SyntaxTrivia == nil {
 			root.Index.SyntaxTrivia = make([]SyntaxTriviaBlock, len(root.Index.Nodes))
@@ -45,6 +52,9 @@ func EnsureIndex(root *ASTNode) *ASTIndex {
 
 	// 1. Assign PreOrder IDs
 	var preOrder []*ASTNode
+	if preCap > 0 {
+		preOrder = make([]*ASTNode, 0, preCap)
+	}
 	var walkPre func(*ASTNode) int32
 	walkPre = func(n *ASTNode) int32 {
 		n.ID = int32(len(preOrder))
@@ -63,7 +73,7 @@ func EnsureIndex(root *ASTNode) *ASTIndex {
 	idx.ChildFields = make([]uint16, len(preOrder))
 
 	// 2. Assign PostOrder
-	var postOrder []*ASTNode
+	postOrder := make([]*ASTNode, 0, len(preOrder))
 	var walkPost func(*ASTNode)
 	walkPost = func(n *ASTNode) {
 		n.PostStart = int32(len(postOrder))

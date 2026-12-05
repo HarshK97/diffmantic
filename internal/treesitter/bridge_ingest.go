@@ -26,15 +26,26 @@ func IngestFlatAST(nodes []FlatNode, symbols, fields []string, src []byte, langN
 		}
 	}
 
+	slab := make([]ASTNode, len(nodes))
 	flatToAST := make([]*ASTNode, len(nodes))
 	flatTrivia := make([]SyntaxTriviaBlock, len(nodes))
-	root := buildFromIndex(0, nodes, symbols, src, nil, r, srcLen, flatToAST, flatTrivia)
+	ctx := ingestContext{
+		nodes:      nodes,
+		symbols:    symbols,
+		src:        src,
+		rules:      r,
+		srcLen:     srcLen,
+		flatToAST:  flatToAST,
+		flatTrivia: flatTrivia,
+		slab:       slab,
+	}
+	root := buildFromIndex(0, nil, &ctx)
 	if root != nil {
 		root.Language = langName
 		root.ParseErrorCount = errCount
 		root.HasError = errCount > 0
 		root.ComputeHashes()
-		index := EnsureIndex(root)
+		index := ensureIndex(root, ctx.slabIdx)
 		index.Fields = fields
 		for flatIdx, astNode := range flatToAST {
 			if astNode == nil || astNode.Index != index {
@@ -52,10 +63,39 @@ func IngestFlatAST(nodes []FlatNode, symbols, fields []string, src []byte, langN
 	return root
 }
 
-func buildFromIndex(idx uint32, nodes []FlatNode, symbols []string, src []byte, parent *ASTNode, r *rules.Rules, srcLen uint32, flatToAST []*ASTNode, flatTrivia []SyntaxTriviaBlock) *ASTNode {
+type ingestContext struct {
+	nodes      []FlatNode
+	symbols    []string
+	src        []byte
+	rules      *rules.Rules
+	srcLen     uint32
+	flatToAST  []*ASTNode
+	flatTrivia []SyntaxTriviaBlock
+	slab       []ASTNode
+	slabIdx    int
+}
+
+func (c *ingestContext) allocNode() *ASTNode {
+	if c.slabIdx < len(c.slab) {
+		n := &c.slab[c.slabIdx]
+		c.slabIdx++
+		return n
+	}
+	return &ASTNode{}
+}
+
+func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
+	nodes := ctx.nodes
 	if int(idx) >= len(nodes) {
 		return nil
 	}
+	symbols := ctx.symbols
+	src := ctx.src
+	r := ctx.rules
+	srcLen := ctx.srcLen
+	flatToAST := ctx.flatToAST
+	flatTrivia := ctx.flatTrivia
+
 	fn := &nodes[idx]
 	var rawType string
 	if (fn.Flags & FlatNodeError) != 0 {
@@ -79,16 +119,15 @@ func buildFromIndex(idx uint32, nodes []FlatNode, symbols []string, src []byte, 
 		return nil
 	}
 
-	node := &ASTNode{
-		Type:      rawType,
-		Parent:    parent,
-		StartByte: fn.StartByte,
-		EndByte:   fn.EndByte,
-		StartRow:  fn.StartRow,
-		StartCol:  fn.StartCol,
-		EndRow:    fn.EndRow,
-		EndCol:    fn.EndCol,
-	}
+	node := ctx.allocNode()
+	node.Type = rawType
+	node.Parent = parent
+	node.StartByte = fn.StartByte
+	node.EndByte = fn.EndByte
+	node.StartRow = fn.StartRow
+	node.StartCol = fn.StartCol
+	node.EndRow = fn.EndRow
+	node.EndCol = fn.EndCol
 	flatToAST[idx] = node
 
 	if isLeaf {
@@ -144,7 +183,7 @@ func buildFromIndex(idx uint32, nodes []FlatNode, symbols []string, src []byte, 
 			}
 		}
 
-		if child := buildFromIndex(childIdx, nodes, symbols, src, node, r, srcLen, flatToAST, flatTrivia); child != nil {
+		if child := buildFromIndex(childIdx, node, ctx); child != nil {
 			node.Children = append(node.Children, child)
 
 			nextIdx := cfn.NextSiblingIdx
