@@ -2436,3 +2436,151 @@ func splitMovedUpdates(actions []int, flag bool) int {
 }
 `)
 }
+
+func TestExtractedControlFlowInitStatement_Tagged(t *testing.T) {
+	t.Run("ExtractedIfInitMovedIf", func(t *testing.T) {
+		src := `package main
+
+func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bool) error {
+	if !entering {
+		return nil
+	}
+	n := node.(*FencedCodeBlock)
+
+	label := "code"
+	if n.Info != nil {
+		if info := strings.TrimSpace(string(n.Info.Segment.Value(source))); info != "" {
+			label = info
+		}
+	}
+
+	var raw bytesBuffer
+	lines := n.Lines()
+	for i := range lines.Len() {
+		seg := lines.At(i)
+		raw.Write(seg.Value(source))
+	}
+	rawStr := raw.String()
+	copyPayload := strings.TrimRight(rawStr, "\r\n")
+	w.WriteString(label + copyPayload)
+	return nil
+}
+`
+		dst := `package main
+
+func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bool) error {
+	if !entering {
+		return nil
+	}
+	n := node.(*FencedCodeBlock)
+
+	info := ""
+	if n.Info != nil {
+		info = strings.TrimSpace(string(n.Info.Segment.Value(source)))
+	}
+
+	var raw bytesBuffer
+	lines := n.Lines()
+	for i := range lines.Len() {
+		seg := lines.At(i)
+		raw.Write(seg.Value(source))
+	}
+	rawStr := raw.String()
+
+	if isDiffmFence(info) {
+		rendered, err := renderDiffmBlock(info, rawStr)
+		if err != nil {
+			return err
+		}
+		w.WriteString(rendered)
+		return nil
+	}
+
+	label := "code"
+	if info != "" {
+		label = info
+	}
+	copyPayload := strings.TrimRight(rawStr, "\r\n")
+	w.WriteString(label + copyPayload)
+	return nil
+}
+`
+
+		res, err := Run([]byte(src), []byte(dst), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		expectedLeft := `package main
+
+func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bool) error {
+	if !entering {
+		return nil
+	}
+	n := node.(*FencedCodeBlock)
+
+	<mov>label := "code"</mov>
+	if n.Info != nil {
+		<mov>if </mov><mov1>info </mov1><mUpd1>:=</mUpd1><mov1> strings.TrimSpace(string(n.Info.Segment.Value(source)))</mov1><del>;</del><mov> info != "" {</mov>
+<mov>			label = info</mov>
+<mov>		}</mov>
+	}
+
+	var raw bytesBuffer
+	lines := n.Lines()
+	for i := range lines.Len() {
+		seg := lines.At(i)
+		raw.Write(seg.Value(source))
+	}
+	rawStr := raw.String()
+	copyPayload := strings.TrimRight(rawStr, "\r\n")
+	w.WriteString(label + copyPayload)
+	return nil
+}
+`
+		expectedRight := `package main
+
+func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bool) error {
+	if !entering {
+		return nil
+	}
+	n := node.(*FencedCodeBlock)
+
+	<ins>info := ""</ins>
+	if n.Info != nil {
+		<mov1>info </mov1><mUpd1>=</mUpd1><mov1> strings.TrimSpace(string(n.Info.Segment.Value(source)))</mov1>
+	}
+
+	var raw bytesBuffer
+	lines := n.Lines()
+	for i := range lines.Len() {
+		seg := lines.At(i)
+		raw.Write(seg.Value(source))
+	}
+	rawStr := raw.String()
+
+	<ins>if isDiffmFence(info) {</ins>
+<ins>		rendered, err := renderDiffmBlock(info, rawStr)</ins>
+<ins>		if err != nil {</ins>
+<ins>			return err</ins>
+<ins>		}</ins>
+<ins>		w.WriteString(rendered)</ins>
+<ins>		return nil</ins>
+<ins>	}</ins>
+
+	<mov>label := "code"</mov>
+	<mov>if info != "" {</mov>
+<mov>		label = info</mov>
+<mov>	}</mov>
+	copyPayload := strings.TrimRight(rawStr, "\r\n")
+	w.WriteString(label + copyPayload)
+	return nil
+}
+`
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+	})
+}
