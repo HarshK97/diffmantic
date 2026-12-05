@@ -170,7 +170,7 @@ func reconcileClauseWrappers(t1Root *treesitter.ASTNode, m *Mapping) {
 }
 
 func findCandidatesWithCommonDescendants(t1 *treesitter.ASTNode, m *Mapping) []*treesitter.ASTNode {
-	candMap := make(map[*treesitter.ASTNode]bool)
+	seen := make(map[*treesitter.ASTNode]struct{})
 	var cands []*treesitter.ASTNode
 
 	var r *rules.Rules
@@ -181,11 +181,12 @@ func findCandidatesWithCommonDescendants(t1 *treesitter.ASTNode, m *Mapping) []*
 	for _, d1 := range t1.Descendants() {
 		if d2, ok := m.Src()[d1]; ok {
 			for anc := d2.Parent; anc != nil; anc = anc.Parent {
-				if (TypesMatch(t1.Type, anc.Type, r) || isAssignToLocalVarPair(t1, anc, r)) && !m.HasDst(anc) {
-					if !candMap[anc] {
-						candMap[anc] = true
-						cands = append(cands, anc)
-					}
+				if _, ok := seen[anc]; ok {
+					break
+				}
+				seen[anc] = struct{}{}
+				if !m.HasDst(anc) && (TypesMatch(t1.Type, anc.Type, r) || isAssignToLocalVarPair(t1, anc, r)) {
+					cands = append(cands, anc)
 				}
 			}
 		}
