@@ -143,17 +143,17 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 
 	matchIntroducingKeywords(t1, t2, m)
 
+	isDelimited := (r != nil && r.IsDelimitedContainer(t1.Type)) || (r == nil && rules.IsDelimitedContainer(t1.Type))
+	isBlock := (r != nil && r.IsBlock(t1.Type)) || (r == nil && rules.IsBlock(t1.Type))
+	if isDelimited && !isBlock {
+		recoverDelimitedSiblingSequences(t1, t2, m, r)
+	}
+
 	uc1 := unmatchedChildren(t1, m.Has)
 	uc2 := unmatchedChildren(t2, m.HasDst)
 
 	for _, pair := range LCSLabel(uc1, uc2) {
 		addIsomorphicPairs(pair[0], pair[1], m)
-	}
-
-	isDelimited := (r != nil && r.IsDelimitedContainer(t1.Type)) || (r == nil && rules.IsDelimitedContainer(t1.Type))
-	isBlock := (r != nil && r.IsBlock(t1.Type)) || (r == nil && rules.IsBlock(t1.Type))
-	if isDelimited && !isBlock {
-		recoverDelimitedSiblingSequences(t1, t2, m, r)
 	}
 
 	uc1 = unmatchedChildren(t1, m.Has)
@@ -634,35 +634,44 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 			return false, 0.0
 		}
 	} else if isPair1 && isPair2 {
-		k1 := getKeyLabel(u1)
-		k2 := getKeyLabel(u2)
-
-		if m != nil && k1 != "" && k2 != "" && k1 != k2 {
-			if hasUnmappedPeerWithKey(p2, k1, m.HasDst) || hasUnmappedPeerWithKey(p1, k2, m.Has) {
+		// Positional pairs (like Lua table_constructor entries) have no key, so
+		// score them by leaf similarity alone instead of running key-overlap checks.
+		if isPositionalDelimitedPair(u1, r) || isPositionalDelimitedPair(u2, r) {
+			leafSim := substantiveLeafSimilarity(u1, u2, r)
+			if leafSim == 0 {
 				return false, 0.0
 			}
-		}
-
-		if k1 != "" && k1 == k2 {
-			score = 1.0
+			score = leafSim
 		} else {
-			words1 := splitIdentifierWords(k1)
-			words2 := splitIdentifierWords(k2)
-			overlap := identifierWordOverlap(words1, words2)
-			u2Leaves := u2.LeafLabels()
-			u1Leaves := u1.LeafLabels()
-			if (k1 != "" && u2Leaves[k1] > 0) || (k2 != "" && u1Leaves[k2] > 0) {
-				score = max(0.70, overlap)
-				if isEarlierMatchingDescendant(u2, k1, p1) {
-					score += 0.05
+			k1 := getKeyLabel(u1)
+			k2 := getKeyLabel(u2)
+			if m != nil && k1 != "" && k2 != "" && k1 != k2 {
+				if hasUnmappedPeerWithKey(p2, k1, m.HasDst) || hasUnmappedPeerWithKey(p1, k2, m.Has) {
+					return false, 0.0
 				}
-			} else if overlap >= 0.50 {
-				score = overlap
-			} else {
-				return false, 0.0
 			}
+
+			if k1 != "" && k1 == k2 {
+				score = 1.0
+			} else {
+				words1 := splitIdentifierWords(k1)
+				words2 := splitIdentifierWords(k2)
+				overlap := identifierWordOverlap(words1, words2)
+				u2Leaves := u2.LeafLabels()
+				u1Leaves := u1.LeafLabels()
+				if (k1 != "" && u2Leaves[k1] > 0) || (k2 != "" && u1Leaves[k2] > 0) {
+					score = max(0.70, overlap)
+					if isEarlierMatchingDescendant(u2, k1, p1) {
+						score += 0.05
+					}
+				} else if overlap >= 0.50 {
+					score = overlap
+				} else {
+					return false, 0.0
+				}
+			}
+			minThreshold = 0.40
 		}
-		minThreshold = 0.40
 	} else {
 		isDecl := func(n, p *treesitter.ASTNode) bool {
 			if r != nil {
@@ -732,6 +741,9 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 	}
 
 	leafSim := substantiveLeafSimilarity(u1, u2, r)
+	if leafSim == 0 && len(u1.Children) == 0 && len(u2.Children) == 0 && Isomorphic(u1, u2) {
+		leafSim = 1.0
+	}
 	compositeScore := 0.50*score + 0.50*leafSim
 	if f1 != "" && f1 == f2 {
 		compositeScore = min(1.0, compositeScore+0.10)

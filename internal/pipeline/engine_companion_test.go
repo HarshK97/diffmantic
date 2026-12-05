@@ -4704,3 +4704,78 @@ func TestPipeline_AnonymousClosureVsNamedFunctionBody(t *testing.T) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_DelimitedSiblingTriviaOrder(t *testing.T) {
+	src := `fn test_span_cursor() -> Vec<Span> {
+    let tests = vec![
+        // Fourth span: [25, 30) insert
+        Span { col: 29, want: Action::Insert },
+        Span { col: 30, want: Action::None },
+
+        // Fifth span: [35, 40) move_update
+        Span { col: 35, want: Action::MoveUpdate },
+        Span { col: 40, want: Action::None },
+
+        // Past end of all spans
+        Span { col: 41, want: Action::None },
+        Span { col: 100, want: Action::None },
+    ];
+    tests
+}
+`
+	dst := `fn test_span_cursor() -> Vec<Span> {
+    let tests = vec![
+        // Fourth span: [25, 30) insert
+        Span { col: 29, want: Action::Insert },
+        Span { col: 30, want: Action::None },
+
+        // Past end of all spans
+        Span { col: 31, want: Action::None },
+        Span { col: 100, want: Action::None },
+    ];
+    tests
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.rs", "test.rs", DiffOptions{})
+	if err != nil {
+		t.Fatalf("pipeline.Run failed: %v", err)
+	}
+	if res.SrcAST == nil || res.DstAST == nil {
+		t.Fatalf("unexpected nil AST")
+	}
+
+	expectedLeft := `fn test_span_cursor() -> Vec<Span> {
+    let tests = vec![
+        // Fourth span: [25, 30) insert
+        Span { col: 29, want: Action::Insert },
+        Span { col: 30, want: Action::None },
+
+        <del>// Fifth span: [35, 40) move_update</del>
+        <del>Span { col: 35, want: Action::MoveUpdate },</del>
+        <del>Span { col: 40, want: Action::None },</del>
+
+        // Past end of all spans
+        Span { col: <upd>41</upd>, want: Action::None },
+        Span { col: 100, want: Action::None },
+    ];
+    tests
+}
+`
+	expectedRight := `fn test_span_cursor() -> Vec<Span> {
+    let tests = vec![
+        // Fourth span: [25, 30) insert
+        Span { col: 29, want: Action::Insert },
+        Span { col: 30, want: Action::None },
+
+        // Past end of all spans
+        Span { col: <upd>31</upd>, want: Action::None },
+        Span { col: 100, want: Action::None },
+    ];
+    tests
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
