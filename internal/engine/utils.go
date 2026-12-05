@@ -113,15 +113,6 @@ func areAncestorsMatched(anc1, anc2 *treesitter.ASTNode, m *Mapping) bool {
 	return (anc1 == nil && anc2 == nil) || (anc1 != nil && anc2 != nil && m.Src()[anc1] == anc2)
 }
 
-func descendantSet(n *treesitter.ASTNode) map[*treesitter.ASTNode]struct{} {
-	desc := n.Descendants()
-	s := make(map[*treesitter.ASTNode]struct{}, len(desc))
-	for _, d := range desc {
-		s[d] = struct{}{}
-	}
-	return s
-}
-
 // getTagName extracts the tag name (like "div" or "span") from markup elements and tags.
 func getTagName(n *treesitter.ASTNode) string {
 	if n == nil {
@@ -195,16 +186,22 @@ func isPositionalDelimitedPair(n *treesitter.ASTNode, r *rules.Rules) bool {
 }
 
 func commonMappedDescendants(t1, t2 *treesitter.ASTNode, m map[*treesitter.ASTNode]*treesitter.ASTNode) (common, lenS1, lenS2 int) {
-	s1 := t1.Descendants()
-	s2 := descendantSet(t2)
+	lenS2 = max(0, t2.Size()-1)
+	if lenS2 == 0 {
+		return 0, max(0, t1.Size()-1), 0
+	}
+	var s1 []*treesitter.ASTNode
+	if t1 != nil && t1.Index != nil && t1.PreSize > 0 {
+		s1 = t1.Index.Nodes[t1.ID+1 : t1.ID+t1.PreSize]
+	} else {
+		s1 = t1.Descendants()
+	}
 	for _, d := range s1 {
-		if mapped, ok := m[d]; ok {
-			if _, inS2 := s2[mapped]; inS2 {
-				common++
-			}
+		if mapped, ok := m[d]; ok && t2.Contains(mapped) {
+			common++
 		}
 	}
-	return common, len(s1), len(s2)
+	return common, len(s1), lenS2
 }
 
 // Dice computes the Dice similarity coefficient between two subtrees
