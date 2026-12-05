@@ -666,7 +666,9 @@ func unwrapAssignmentStatement(n *treesitter.ASTNode, r *rules.Rules) *treesitte
 	if n == nil {
 		return nil
 	}
-	r = cmp.Or(r, rulesFor(n))
+	if r == nil {
+		r = rulesFor(n)
+	}
 	isAssign := func(t string) bool {
 		return (r != nil && r.IsAssignment(t)) || (r == nil && rules.IsAssignment(t))
 	}
@@ -706,7 +708,9 @@ func singleVarDeclarator(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTN
 	if n == nil {
 		return nil
 	}
-	r = cmp.Or(r, rulesFor(n))
+	if r == nil {
+		r = rulesFor(n)
+	}
 	isLocalVar := (r != nil && r.IsLocalVarDeclaration(n.Type)) || (r == nil && rules.IsLocalVarDeclaration(n.Type))
 	if !isLocalVar {
 		return nil
@@ -735,7 +739,11 @@ func isAssignToLocalVarPair(a, b *treesitter.ASTNode, r *rules.Rules) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	r = cmp.Or(r, rulesFor(a), rulesFor(b))
+	if r == nil {
+		if r = rulesFor(a); r == nil {
+			r = rulesFor(b)
+		}
+	}
 	check := func(assignStmt, declStmt *treesitter.ASTNode) bool {
 		assign := unwrapAssignmentStatement(assignStmt, r)
 		if assign == nil || singleVarDeclarator(declStmt, r) == nil {
@@ -897,7 +905,9 @@ func FindEnclosingHeaderConstruct(n *treesitter.ASTNode, r *rules.Rules) *treesi
 	if n == nil {
 		return nil
 	}
-	r = cmp.Or(r, rulesFor(n))
+	if r == nil {
+		r = rulesFor(n)
+	}
 	for curr := n; curr.Parent != nil; curr = curr.Parent {
 		if curr.FieldName() == "alternative" || findBodyBlock(curr, r) != nil {
 			return nil

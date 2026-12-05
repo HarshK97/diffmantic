@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+- Sped up bottom-up AST matching on large files (like multi-thousand-line TSX diffs) by stopping redundant ancestor walks once an ancestor node has already been visited and skipping repeated language rule lookups.
+
 ### Fixed
 - Adding or deleting code beneath an unchanged comment (like inserting a `use` import under a file header, or adding or removing a statement under a block comment) won't mark the comment as deleted and re-added anymore. Comments separated by a blank line don't bind to the code below them, and unchanged comments above changed imports or adjacent statements stay matched as context.
 
