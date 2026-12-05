@@ -4779,3 +4779,118 @@ func TestPipeline_DelimitedSiblingTriviaOrder(t *testing.T) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_GlueHeaderMatchWithInnerStolenBody(t *testing.T) {
+	src := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		if !hasMatchedChild(t1, m) {
+			continue
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+	dst := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		assignDeclOnly := false
+		if !hasMatchedChild(t1, m) {
+			r := rulesFor(t1)
+			inner := unwrapAssignment(t1, r)
+			if inner == nil || inner == t1 || !hasMatchedChild(inner, m) {
+				continue
+			}
+			assignDeclOnly = true
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{})
+	if err != nil {
+		t.Fatalf("pipeline.Run failed: %v", err)
+	}
+	if res.SrcAST == nil || res.DstAST == nil {
+		t.Fatalf("unexpected nil AST")
+	}
+
+	expectedLeft := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		if !hasMatchedChild(t1, m) {
+			<del>continue</del>
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+	expectedRight := `package engine
+
+func BottomUp(t1Root *Node, m *Mapping) {
+	for _, t1 := range t1Root.PostOrder() {
+		if m.Has(t1) {
+			continue
+		}
+		if len(t1.Children) == 0 {
+			continue
+		}
+
+		<ins>assignDeclOnly := false</ins>
+		if !hasMatchedChild(t1, m) {
+			<ins>r := rulesFor(t1)</ins>
+			<ins>inner := unwrapAssignment(t1, r)</ins>
+			<ins>if inner == nil || inner == t1 || !hasMatchedChild(inner, m) {</ins>
+<ins>				continue</ins>
+<ins>			}</ins>
+			<ins>assignDeclOnly = true</ins>
+		}
+
+		candidates := findCandidates(t1, m)
+		if len(candidates) == 0 {
+			continue
+		}
+	}
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
