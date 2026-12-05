@@ -233,7 +233,7 @@ func TopDown(
 				}
 				relDrift = d
 
-				if anchor1 == c1 && anchor2 == c2 {
+				if anchor1 == c1 && anchor2 == c2 && !isDelimitedContainerNode(c1, r1) && !isDelimitedContainerNode(c2, r2) {
 					slot1 := branchSlotIndex(t1, c1)
 					slot2 := branchSlotIndex(t2, c2)
 					slotMatch = (slot1 >= 0 && slot2 >= 0 && slot1 == slot2)
@@ -323,22 +323,22 @@ func TopDown(
 			return c
 		}
 
-		// Prefer in-branch candidates over cross-branch candidates when competing within the same construct.
-		if a.nameMatched && b.nameMatched && a.slotMatch != b.slotMatch {
-			if a.slotMatch {
+		// Penalize conflicting slots (like key vs value) before comments or drift so same-line tokens don't cross-match.
+		if (a.fieldScore < 0 || b.fieldScore < 0) && a.fieldScore != b.fieldScore {
+			return cmp.Compare(b.fieldScore, a.fieldScore)
+		}
+
+		// Trust matching leading comments over positional slot or line drift, since deletions shift indices.
+		if a.triviaMatch != b.triviaMatch {
+			if a.triviaMatch {
 				return -1
 			}
 			return 1
 		}
 
-		// Penalize conflicting slots (like key vs value) before checking line drift so same-line tokens don't falsely match.
-		if (a.fieldScore < 0 || b.fieldScore < 0) && a.fieldScore != b.fieldScore {
-			return cmp.Compare(b.fieldScore, a.fieldScore)
-		}
-
-		// Break ties using matching leading comments before falling back to line drift.
-		if a.triviaMatch != b.triviaMatch {
-			if a.triviaMatch {
+		// Prefer in-branch candidates over cross-branch candidates when competing within the same construct.
+		if a.nameMatched && b.nameMatched && a.slotMatch != b.slotMatch {
+			if a.slotMatch {
 				return -1
 			}
 			return 1
@@ -974,6 +974,7 @@ func sameStructuralTier(a, b scoredPair) bool {
 		a.lineageSim == b.lineageSim &&
 		a.parentLeafSim == b.parentLeafSim &&
 		a.stmtAffinity == b.stmtAffinity &&
+		a.triviaMatch == b.triviaMatch &&
 		(!a.nameMatched || (a.slotMatch == b.slotMatch && a.sameContainer == b.sameContainer && a.hasContainer == b.hasContainer && a.headerSim == b.headerSim)) &&
 		a.fieldScore == b.fieldScore
 }
