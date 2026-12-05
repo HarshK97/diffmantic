@@ -4386,3 +4386,191 @@ def check(is_decl, src, dst, r, ms):
 		)
 	})
 }
+
+func TestSimpleRecovery_DelimitedSiblingTriviaOrder_FullEngine(t *testing.T) {
+	t.Run("FullEngine_Rust", func(t *testing.T) {
+		oldSrc := []byte(`fn test_span_cursor() -> Vec<Span> {
+    let tests = vec![
+        // Fourth span: [25, 30) insert
+        Span { col: 29, want: Action::Insert },
+        Span { col: 30, want: Action::None },
+
+        // Fifth span: [35, 40) move_update
+        Span { col: 35, want: Action::MoveUpdate },
+        Span { col: 40, want: Action::None },
+
+        // Past end of all spans
+        Span { col: 41, want: Action::None },
+        Span { col: 100, want: Action::None },
+    ];
+    tests
+}
+`)
+		newSrc := []byte(`fn test_span_cursor() -> Vec<Span> {
+    let tests = vec![
+        // Fourth span: [25, 30) insert
+        Span { col: 29, want: Action::Insert },
+        Span { col: 30, want: Action::None },
+
+        // Past end of all spans
+        Span { col: 31, want: Action::None },
+        Span { col: 100, want: Action::None },
+    ];
+    tests
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// The Span identifier with "// Past end of all spans" must pair with the surviving
+		// Span in newSrc, not get stolen by LCSLabel pairing the deleted Fifth-span Span.
+		span41, err := testutil.FindNodeByTextQuery(srcAST, oldSrc, testutil.TextQuery{
+			Text:       "Span",
+			Type:       "identifier",
+			Occurrence: 6,
+		})
+		if err != nil {
+			t.Fatalf("find span41: %v", err)
+		}
+		span31, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       "Span",
+			Type:       "identifier",
+			Occurrence: 4,
+		})
+		if err != nil {
+			t.Fatalf("find span31: %v", err)
+		}
+		if mr.Mappings.Src()[span41] != span31 {
+			t.Fatalf("expected Span on col 41 to map to Span on col 31, got %v", mr.Mappings.Src()[span41])
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"{ col: 41, want: Action::None }",
+			"{ col: 31, want: Action::None }",
+		)
+	})
+
+	t.Run("FullEngine_Lua", func(t *testing.T) {
+		oldSrc := []byte(`local function test_span_cursor()
+    local tests = {
+        -- Fourth span: [25, 30) insert
+        { col = 29, want = "insert" },
+        { col = 30, want = "none" },
+
+        -- Fifth span: [35, 40) move_update
+        { col = 35, want = "move_update" },
+        { col = 40, want = "none" },
+
+        -- Past end of all spans
+        { col = 41, want = "none" },
+        { col = 100, want = "none" },
+    }
+    return tests
+end
+`)
+		newSrc := []byte(`local function test_span_cursor()
+    local tests = {
+        -- Fourth span: [25, 30) insert
+        { col = 29, want = "insert" },
+        { col = 30, want = "none" },
+
+        -- Past end of all spans
+        { col = 31, want = "none" },
+        { col = 100, want = "none" },
+    }
+    return tests
+end
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.lua")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.lua")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`{ col = 41, want = "none" }`,
+			`{ col = 31, want = "none" }`,
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), `{ col = 35, want = "move_update" }`)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), `{ col = 40, want = "none" }`)
+	})
+
+	t.Run("FullEngine_Lua_PositionalDifferingFirstKeys", func(t *testing.T) {
+		oldSrc := []byte(`local function build_items()
+    local items = {
+        { x = 99 },
+        { col = 29, want = "insert" },
+        { a = 10, want = "none", tag = "tail" },
+    }
+    return items
+end
+`)
+		newSrc := []byte(`local function build_items()
+    local items = {
+        { z = 88 },
+        { col = 29, want = "insert" },
+        { b = 10, want = "none", tag = "tail" },
+    }
+    return items
+end
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.lua")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.lua")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`{ a = 10, want = "none", tag = "tail" }`,
+			`{ b = 10, want = "none", tag = "tail" }`,
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), `{ x = 99 }`)
+	})
+}

@@ -190,6 +190,10 @@ func getKeyLabel(n *treesitter.ASTNode) string {
 	return ""
 }
 
+func isPositionalDelimitedPair(n *treesitter.ASTNode, r *rules.Rules) bool {
+	return n != nil && r != nil && len(n.Children) == 1 && r.IsDelimitedContainer(n.Children[0].Type)
+}
+
 func commonMappedDescendants(t1, t2 *treesitter.ASTNode, m map[*treesitter.ASTNode]*treesitter.ASTNode) (common, lenS1, lenS2 int) {
 	s1 := t1.Descendants()
 	s2 := descendantSet(t2)

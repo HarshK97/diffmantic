@@ -1692,8 +1692,9 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 
 	t2PairsIndex := make(map[pairIndexKey][]*treesitter.ASTNode)
+
 	for _, cand := range t2.PostOrder() {
-		if !r.IsPair(cand.Type) || m.HasDst(cand) {
+		if !r.IsPair(cand.Type) || m.HasDst(cand) || isPositionalDelimitedPair(cand, r) {
 			continue
 		}
 		k := getKeyLabel(cand)
@@ -1707,7 +1708,7 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 
 	for _, n1 := range t1.PostOrder() {
-		if !r.IsPair(n1.Type) {
+		if !r.IsPair(n1.Type) || isPositionalDelimitedPair(n1, r) {
 			continue
 		}
 
