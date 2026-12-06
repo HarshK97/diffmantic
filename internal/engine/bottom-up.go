@@ -394,7 +394,7 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 	}
 
 	// Don't pair across constructs if either side's header or body already belongs to a different block.
-	if hasForeignBodyOwner(t1, c, m, r) || hasForeignHeaderOwner(t1, c, m, r) {
+	if hasForeignBodyOwner(t1, c, m, r) || hasForeignHeaderOwner(t1, c, m, r) || hasForeignClosureBindingOwner(t1, c, m, r) {
 		return -1.0
 	}
 	if hasForeignScopeConflict(t1, c, m) {
@@ -861,6 +861,117 @@ func hasForeignHeaderOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules
 	return false
 }
 
+// enclosingClosureBinding resolves the closure associated with n (n itself if it is
+// a closure, its parent closure if n is its body block, or its wrapped closure child)
+// and walks up through wrappers to its enclosing assignment, local variable
+// declaration, or declarator binding.
+func enclosingClosureBinding(n *treesitter.ASTNode, r *rules.Rules) (closure, binding *treesitter.ASTNode) {
+	if n == nil || r == nil {
+		return nil, nil
+	}
+
+	switch {
+	case r.IsClosure(n.Type):
+		closure = n
+	case n.Parent != nil && r.IsBlock(n.Type) && r.IsClosure(n.Parent.Type):
+		closure = n.Parent
+	case r.IsWrapper(n.Type) && len(n.Children) == 1 && r.IsClosure(n.Children[0].Type):
+		closure = n.Children[0]
+	default:
+		return nil, nil
+	}
+
+	for curr := closure.Parent; curr != nil; curr = curr.Parent {
+		if r.IsAssignment(curr.Type) || r.IsLocalVarDeclaration(curr.Type) || r.IsDeclarator(curr.Type) {
+			return closure, curr
+		}
+		if !r.IsWrapper(curr.Type) {
+			break
+		}
+	}
+	return closure, nil
+}
+
+// hasForeignClosureBindingOwner reports whether t1 or c belongs to an assignment-
+// or declaration-bound closure whose binding LHS is already claimed by a foreign
+// node, or whose target name is disjoint and already exists on an unmapped sibling
+// in t1's enclosing scope.
+func hasForeignClosureBindingOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if t1 == nil || c == nil || m == nil {
+		return false
+	}
+	r = cmp.Or(r, rulesFor(t1))
+	cl1, bind1 := enclosingClosureBinding(t1, r)
+	cl2, bind2 := enclosingClosureBinding(c, r)
+	if bind1 == nil && bind2 == nil {
+		return false
+	}
+
+	hasForeignLHS := func(bind, cl, otherTarget *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+		if bind == nil || otherTarget == nil {
+			return false
+		}
+		shared, foreign := 0, 0
+		for _, child := range bind.Children {
+			if child == cl || child.Contains(cl) || isGlueToken(child, r) || isOperatorGlue(child, r) {
+				continue
+			}
+			if partner, ok := mapped[child]; ok {
+				if otherTarget.Contains(partner) || otherTarget == partner {
+					shared++
+				} else {
+					foreign++
+				}
+			}
+			for _, d := range child.Descendants() {
+				if partner, ok := mapped[d]; ok {
+					if otherTarget.Contains(partner) || otherTarget == partner {
+						shared++
+					} else {
+						foreign++
+					}
+				}
+			}
+		}
+		return foreign > 0 && foreign >= shared
+	}
+
+	if hasForeignLHS(bind2, cl2, cmp.Or(bind1, t1), m.Dst()) {
+		return true
+	}
+	if hasForeignLHS(bind1, cl1, cmp.Or(bind2, c), m.Src()) {
+		return true
+	}
+
+	if bind1 != nil && bind2 != nil && hasDisjointAssignmentTargets(bind1, bind2, r) {
+		if names2 := getAssignmentTargetNames(bind2, r); len(names2) > 0 {
+			scope := bind1.Parent
+			var root *treesitter.ASTNode
+			for scope != nil && (r == nil || !r.IsBlock(scope.Type)) {
+				root = scope
+				scope = scope.Parent
+			}
+			scope = cmp.Or(scope, root)
+			if scope != nil {
+				for _, sib := range scope.Children {
+					if sib == bind1 || sib.Contains(bind1) || m.Has(sib) {
+						continue
+					}
+					if sibNames := getAssignmentTargetNames(sib, r); len(sibNames) > 0 {
+						if slices.ContainsFunc(names2, func(n2 string) bool {
+							return slices.Contains(sibNames, n2)
+						}) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return false
+}
+
 // isInitOrVarAssignStmt reports whether n is a local variable declaration or assignment,
 // such as a control-flow init statement that can move independently of its enclosing construct.
 func isInitOrVarAssignStmt(n *treesitter.ASTNode, r *rules.Rules) bool {
@@ -1044,7 +1155,8 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 			if !m.HasDst(targetParent) &&
 				TypesMatch(t1.Type, targetParent.Type, r) &&
 				!hasForeignBodyOwner(t1, targetParent, m, r) &&
-				!hasForeignHeaderOwner(t1, targetParent, m, r) {
+				!hasForeignHeaderOwner(t1, targetParent, m, r) &&
+				!hasForeignClosureBindingOwner(t1, targetParent, m, r) {
 				if hasDisjointAssignmentTargets(t1, targetParent, r) {
 					continue
 				}
@@ -1939,12 +2051,14 @@ func getAssignmentTargetNames(n *treesitter.ASTNode, r *rules.Rules) []string {
 	}
 	isAssign := (r != nil && r.IsAssignment(n.Type)) || (r == nil && rules.IsAssignment(n.Type))
 	isDecl := (r != nil && r.IsLocalVarDeclaration(n.Type)) || (r == nil && rules.IsLocalVarDeclaration(n.Type))
-	if !isAssign && !isDecl {
+	isDeclarator := (r != nil && r.IsDeclarator(n.Type)) || (r == nil && rules.IsDeclarator(n.Type))
+	if !isAssign && !isDecl && !isDeclarator {
 		if len(n.Children) == 1 {
 			child := n.Children[0]
 			isChildAssign := (r != nil && r.IsAssignment(child.Type)) || (r == nil && rules.IsAssignment(child.Type))
 			isChildDecl := (r != nil && r.IsLocalVarDeclaration(child.Type)) || (r == nil && rules.IsLocalVarDeclaration(child.Type))
-			if isChildAssign || isChildDecl {
+			isChildDeclarator := (r != nil && r.IsDeclarator(child.Type)) || (r == nil && rules.IsDeclarator(child.Type))
+			if isChildAssign || isChildDecl || isChildDeclarator {
 				return getAssignmentTargetNames(child, r)
 			}
 		}
