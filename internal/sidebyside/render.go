@@ -188,7 +188,7 @@ func Render(
 			opts.TabWidth,
 		)
 		// Cap column width on wide displays so short lines don't leave giant voids between panes.
-		desiredWidth := max(35, maxVisibleLineWidth+2)
+		desiredWidth := max(25, maxVisibleLineWidth+2)
 		codeWidth = min(maxCodeWidth, desiredWidth)
 	}
 
