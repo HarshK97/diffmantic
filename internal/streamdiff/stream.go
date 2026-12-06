@@ -26,6 +26,7 @@ import (
 	"github.com/HarshK97/diffmantic/internal/git"
 	"github.com/HarshK97/diffmantic/internal/pager"
 	"github.com/HarshK97/diffmantic/internal/pipeline"
+	"github.com/HarshK97/diffmantic/internal/renderutil"
 	"github.com/HarshK97/diffmantic/internal/sidebyside"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
 	"github.com/HarshK97/diffmantic/internal/unified"
@@ -751,8 +752,13 @@ func renderDiff(out io.Writer, dr *pipeline.DiffResult, h *fileHunk, cfg StreamC
 	path := formatBannerPath(h)
 
 	if dr.IsBinary {
-		if cfg.Format == "side-by-side" || cfg.Format == "" {
-			if err := sidebyside.RenderFileBanner(path, 0, 0, 0, "", cfg.SideBySideOpts.Color, out); err != nil {
+		switch cfg.Format {
+		case "side-by-side", "":
+			if err := renderutil.RenderFileBanner(path, 0, 0, 0, "", cfg.SideBySideOpts.Color, out); err != nil {
+				return err
+			}
+		case "unified":
+			if err := renderutil.RenderFileBanner(path, 0, 0, 0, "", cfg.UnifiedOpts.Color, out); err != nil {
 				return err
 			}
 		}
@@ -762,7 +768,17 @@ func renderDiff(out io.Writer, dr *pipeline.DiffResult, h *fileHunk, cfg StreamC
 
 	switch cfg.Format {
 	case "unified":
-		output := unified.Render(h.oldPath, h.newPath, dr.SrcBytes, dr.DstBytes, dr.Envelope, cfg.UnifiedOpts)
+		bannerOpts := streamBannerOptions{
+			showStyleChanges:   cfg.UnifiedOpts.ShowStyleChanges,
+			disableAnnotations: cfg.UnifiedOpts.DisableAnnotations,
+			colorMode:          cfg.UnifiedOpts.Color,
+		}
+		if err := renderStreamBanner(out, path, dr, h, bannerOpts); err != nil {
+			return err
+		}
+		unifiedOpts := cfg.UnifiedOpts
+		unifiedOpts.SuppressHunkFallbackAnnotation = true
+		output := unified.Render(h.oldPath, h.newPath, dr.SrcBytes, dr.DstBytes, dr.Envelope, unifiedOpts)
 		if output != "" {
 			if _, err := io.WriteString(out, output); err != nil {
 				return err
@@ -793,19 +809,35 @@ func renderDiff(out io.Writer, dr *pipeline.DiffResult, h *fileHunk, cfg StreamC
 		}
 		return actions.FprintActions(out, dr.EditScript)
 	default:
-		significantWhitespace := treesitter.DetectSignificantWhitespace(h.oldPath, h.newPath)
-		ins, del, upd := sidebyside.CountLineStats(dr.SrcBytes, dr.DstBytes, dr.Envelope, cfg.SideBySideOpts.ShowStyleChanges, significantWhitespace)
-		annotation := ""
-		if !cfg.SideBySideOpts.DisableAnnotations && dr.Envelope != nil {
-			annotation = dr.Envelope.FallbackAnnotation
+		bannerOpts := streamBannerOptions{
+			showStyleChanges:   cfg.SideBySideOpts.ShowStyleChanges,
+			disableAnnotations: cfg.SideBySideOpts.DisableAnnotations,
+			colorMode:          cfg.SideBySideOpts.Color,
 		}
-		if err := sidebyside.RenderFileBanner(path, ins, del, upd, annotation, cfg.SideBySideOpts.Color, out); err != nil {
+		if err := renderStreamBanner(out, path, dr, h, bannerOpts); err != nil {
 			return err
 		}
 		sbsOpts := cfg.SideBySideOpts
 		sbsOpts.SuppressHunkFallbackAnnotation = true
 		return sidebyside.Render(h.oldPath, h.newPath, dr.SrcBytes, dr.DstBytes, dr.Envelope, sbsOpts, out)
 	}
+}
+
+type streamBannerOptions struct {
+	showStyleChanges   bool
+	disableAnnotations bool
+	colorMode          bool
+}
+
+// renderStreamBanner computes line stats and writes the shared file banner for a streamed hunk.
+func renderStreamBanner(out io.Writer, path string, dr *pipeline.DiffResult, h *fileHunk, opts streamBannerOptions) error {
+	significantWhitespace := treesitter.DetectSignificantWhitespace(h.oldPath, h.newPath)
+	ins, del, upd := renderutil.CountLineStats(dr.SrcBytes, dr.DstBytes, dr.Envelope, opts.showStyleChanges, significantWhitespace)
+	annotation := ""
+	if !opts.disableAnnotations && dr.Envelope != nil {
+		annotation = dr.Envelope.FallbackAnnotation
+	}
+	return renderutil.RenderFileBanner(path, ins, del, upd, annotation, opts.colorMode, out)
 }
 
 // dumpLines replays buffered raw Git lines to out.

@@ -46,8 +46,6 @@ func TestRender_BasicDiffs(t *testing.T) {
 			dstContent: "package main\n\nfunc main() {\n\tprintln(\"world\")\n}\n",
 			opts:       RenderOptions{Color: false, ContextLines: 3, LineNumbers: false},
 			wantContains: []string{
-				"--- a/old.go\n",
-				"+++ b/new.go\n",
 				"-    println(\"hello\")\n",
 				"+    println(\"world\")\n",
 				"@@ ",
@@ -61,8 +59,6 @@ func TestRender_BasicDiffs(t *testing.T) {
 			dstContent: "line1\nline2\n",
 			opts:       RenderOptions{Color: false, ContextLines: 3, LineNumbers: false},
 			wantContains: []string{
-				"--- /dev/null\n",
-				"+++ b/b.txt\n",
 				"@@ -0,0 +1,2 @@\n",
 				"+line1\n+line2\n",
 			},
@@ -75,8 +71,6 @@ func TestRender_BasicDiffs(t *testing.T) {
 			dstContent: "",
 			opts:       RenderOptions{Color: false, ContextLines: 3, LineNumbers: false},
 			wantContains: []string{
-				"--- a/a.txt\n",
-				"+++ /dev/null\n",
 				"@@ -1,2 +0,0 @@\n",
 				"-line1\n-line2\n",
 			},
@@ -89,8 +83,6 @@ func TestRender_BasicDiffs(t *testing.T) {
 			dstContent: "line1\nline2_mod\nline3\nline4\n",
 			opts:       RenderOptions{Color: false, ContextLines: 0, LineNumbers: false},
 			wantContains: []string{
-				"--- a/a.txt\n",
-				"+++ b/b.txt\n",
 				"@@ -2 +2 @@\n",
 				"-line2\n",
 				"+line2_mod\n",
@@ -909,56 +901,6 @@ func TestRender_WhitespaceRealignedStructFields_PreservedAsContext(t *testing.T)
 	}
 	if !strings.Contains(rendered, "SourceStartByte *uint32") {
 		t.Errorf("expected inserted SourceStartByte field in output, got:\n%s", rendered)
-	}
-}
-
-func TestFormatFilePath_AbsolutePath(t *testing.T) {
-	tests := []struct {
-		input  string
-		prefix string
-		want   string
-	}{
-		{"/tmp/foo.go", "a/", "a/tmp/foo.go"},
-		{"/var/log/test.c", "b/", "b/var/log/test.c"},
-		{"internal/git.go", "a/", "a/internal/git.go"},
-		{"/dev/null", "a/", "/dev/null"},
-		{"a/foo.go", "a/", "a/foo.go"},
-		{"a/foo.go", "b/", "b/a/foo.go"},
-		{"b/foo.go", "b/", "b/foo.go"},
-	}
-
-	for _, tt := range tests {
-		got := formatFilePath(tt.input, tt.prefix)
-		if got != tt.want {
-			t.Errorf("formatFilePath(%q, %q) = %q, want %q", tt.input, tt.prefix, got, tt.want)
-		}
-	}
-}
-
-func TestRender_Labels(t *testing.T) {
-	src := []byte("func a() {}\n")
-	dst := []byte("func b() {}\n")
-	env := &serialize.Envelope{
-		LineAlignment: []serialize.LineAlignmentPair{
-			{LeftLine: 0, RightLine: -1},
-			{LeftLine: -1, RightLine: 0},
-		},
-		Actions: []serialize.Action{
-			{Action: "update"},
-		},
-	}
-
-	opts := RenderOptions{
-		ContextLines: 3,
-		SrcLabel:     "HEAD",
-		DstLabel:     "feature",
-	}
-	out := Render("service (copy).go", "service (copy).go", src, dst, env, opts)
-	if !strings.Contains(out, "--- a/service (copy).go (HEAD)") {
-		t.Errorf("expected LHS header with (HEAD), got:\n%s", out)
-	}
-	if !strings.Contains(out, "+++ b/service (copy).go (feature)") {
-		t.Errorf("expected RHS header with (feature), got:\n%s", out)
 	}
 }
 

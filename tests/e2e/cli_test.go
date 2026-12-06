@@ -289,10 +289,8 @@ func TestCLI_DirectoryDiff_ModifiedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("diffm directory unified failed: %v\nstderr: %s", err, stderrUnified)
 	}
-	expectedPathA := filepath.ToSlash(filepath.Join(dirA, "main.go"))
-	expectedPathB := filepath.ToSlash(filepath.Join(dirB, "main.go"))
-	if !strings.Contains(stdoutUnified, expectedPathA) || !strings.Contains(stdoutUnified, expectedPathB) {
-		t.Errorf("expected directory-prefixed paths %q and %q in unified output, got:\n%s", expectedPathA, expectedPathB, stdoutUnified)
+	if !strings.Contains(stdoutUnified, "old value") || !strings.Contains(stdoutUnified, "new value") {
+		t.Errorf("expected old and new values in unified output, got:\n%s", stdoutUnified)
 	}
 }
 
@@ -704,8 +702,11 @@ func TestCLI_UnifiedFormat(t *testing.T) {
 		t.Fatalf("diffm failed: %v\nstderr: %s", err, stderr)
 	}
 
-	if !strings.Contains(stdout, "--- a/") || !strings.Contains(stdout, "+++ b/") {
-		t.Errorf("missing standard file headers in unified diff:\n%s", stdout)
+	if !strings.Contains(stdout, "@@ ") {
+		t.Errorf("missing hunk header in unified diff:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "--- a/") || strings.Contains(stdout, "+++ b/") {
+		t.Errorf("unexpected legacy --- a/ or +++ b/ headers in unified diff:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "println(\"old code\")") {
 		t.Errorf("missing deleted line in unified diff:\n%s", stdout)
@@ -814,10 +815,10 @@ func TestCLI_GitUnifiedFormat(t *testing.T) {
 	}
 
 	if len(stdout) > 0 {
-		hasHeaders := strings.Contains(stdout, "--- a/") && strings.Contains(stdout, "+++ b/")
+		hasHunks := strings.Contains(stdout, "@@ ")
 		hasBinary := strings.Contains(stdout, "Binary files")
-		if !hasHeaders && !hasBinary {
-			t.Errorf("expected git unified diff output with standard headers or binary notices, got:\n%s", stdout)
+		if !hasHunks && !hasBinary {
+			t.Errorf("expected git unified diff output with hunk headers or binary notices, got:\n%s", stdout)
 		}
 	}
 }
@@ -1197,8 +1198,8 @@ func TestE2E_StreamMode_PipeGitDiff(t *testing.T) {
 	if !strings.Contains(outStr, "multiplier := 2") {
 		t.Errorf("Expected output to contain new code, got:\n%s", outStr)
 	}
-	if !strings.Contains(outStr, "--- a/calc.go") || !strings.Contains(outStr, "+++ b/calc.go") {
-		t.Errorf("Expected diffm header in output, got:\n%s", outStr)
+	if !strings.Contains(outStr, "calc.go  [+") {
+		t.Errorf("Expected diffm banner header in output, got:\n%s", outStr)
 	}
 }
 
