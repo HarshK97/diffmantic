@@ -74,7 +74,7 @@ func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, e
 			old:   "before.rs",
 			new:   "after.rs",
 			title: "2-color move tracking with move badges",
-			desc:  "process moves from line 1 to line 12 in cyan (→ L12 / ↳ L1), while the extracted validation block diverges into validate_port in magenta.",
+			desc:  "process moves from line 1 to line 16 in cyan (→ L16 / ↳ L1), while the extracted validation block diverges into validate_port in magenta.",
 		},
 		{
 			dir:   "comments-strings",

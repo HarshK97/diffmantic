@@ -1476,6 +1476,19 @@ button:focus-visible {
   gap: 20px 24px;
 }
 
+.lang-fallback {
+  margin: 24px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--on-surface-muted);
+}
+
+.lang-fallback code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--on-surface);
+}
+
 .lang-pill {
   display: flex;
   align-items: center;
