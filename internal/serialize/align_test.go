@@ -1576,6 +1576,119 @@ pub fn process(port: u16) -> Result<u16, &'static str> {
 	})
 }
 
+func TestAlignLines_UnmappedIfBlocks_StackedCleanly_FullEngine(t *testing.T) {
+	t.Run("FullEngine_UnmappedIfBlocks_StackedCleanly", func(t *testing.T) {
+		oldSrc := `package store
+
+func loadConfig(path string) (Config, error) {
+    if path == "" {
+        return Config{Timeout: 30, Retries: 3}, nil
+    }
+    return readJSON(path)
+}
+`
+		newSrc := `package store
+
+func loadConfig(path string) (Config, error) {
+    if env := getenv("APP_CFG"); env != "" {
+        cfg, err := parseYAML(env)
+        return cfg, err
+    }
+    return readJSON(path)
+}
+`
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		srcAST, err := treesitter.Parse(srcBytes, "before.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dstBytes, "after.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, srcAST, dstAST)
+
+		grid := AlignLines(srcBytes, dstBytes, mr.Mappings, es)
+		testutil.AssertAlignmentGrid(t, oldSrc, newSrc, toTestPairs(grid), `
+package store                                       │ package store
+                                                    │ 
+func loadConfig(path string) (Config, error) {      │ func loadConfig(path string) (Config, error) {
+    if path == "" {                                 │ ∅
+        return Config{Timeout: 30, Retries: 3}, nil │ ∅
+    }                                               │ ∅
+∅                                                   │     if env := getenv("APP_CFG"); env != "" {
+∅                                                   │         cfg, err := parseYAML(env)
+∅                                                   │         return cfg, err
+∅                                                   │     }
+    return readJSON(path)                           │     return readJSON(path)
+}                                                   │ }
+                                                    │ 
+`)
+	})
+
+	t.Run("FullEngine_SharedElseLineWithComment", func(t *testing.T) {
+		oldSrc := `package store
+
+func pickMode(fast bool) string {
+    if fast {
+        return "fast"
+    }
+    return "slow"
+}
+`
+		newSrc := `package store
+
+func pickMode(fast bool) string {
+    if fast {
+        return "fast"
+    } else /* fallback */ {
+        logFallback()
+        return "default"
+    }
+    return "slow"
+}
+`
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		srcAST, err := treesitter.Parse(srcBytes, "before.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dstBytes, "after.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, srcAST, dstAST)
+
+		grid := AlignLines(srcBytes, dstBytes, mr.Mappings, es)
+		testutil.AssertAlignmentGrid(t, oldSrc, newSrc, toTestPairs(grid), `
+package store                   │ package store
+                                │ 
+func pickMode(fast bool) string { │ func pickMode(fast bool) string {
+    if fast {                   │     if fast {
+        return "fast"           │         return "fast"
+    }                           │     } else /* fallback */ {
+∅                               │         logFallback()
+∅                               │         return "default"
+∅                               │     }
+    return "slow"               │     return "slow"
+}                               │ }
+                                │ 
+`)
+	})
+}
+
 func toTestPairs(grid []LineAlignmentPair) []testutil.LineAlignmentPair {
 	res := make([]testutil.LineAlignmentPair, len(grid))
 	for i, p := range grid {

@@ -901,6 +901,52 @@ func collectUnmappedBlocks(es *actions.EditScript, ms *engine.Mapping, srcLines,
 		return unmappedSrc, unmappedDst
 	}
 
+	var srcMap, dstMap map[*treesitter.ASTNode]*treesitter.ASTNode
+	if ms != nil {
+		srcMap = ms.Src()
+		dstMap = ms.Dst()
+	}
+
+	markUnmapped := func(node *treesitter.ASTNode, mapped map[*treesitter.ASTNode]*treesitter.ASTNode, lines []string, target map[int]bool, isMultiLineStmt, isContainerDecl, isTopBlock bool) {
+		if mapped != nil {
+			if mapped[node] != nil {
+				return
+			}
+			var descendants []*treesitter.ASTNode
+			if node.Index != nil && node.PreSize > 0 {
+				descendants = node.Index.Nodes[node.ID+1 : node.ID+node.PreSize]
+			} else {
+				descendants = node.Descendants()
+			}
+			for _, d := range descendants {
+				if d != nil && mapped[d] != nil {
+					return
+				}
+			}
+		}
+
+		start := int(node.StartRow)
+		sharedStartLine := false
+		if isMultiLineStmt && !isContainerDecl && !isTopBlock && start >= 0 && start < len(lines) {
+			col := int(node.StartCol)
+			if col > 0 && col <= len(lines[start]) && strings.TrimSpace(lines[start][:col]) != "" {
+				start++
+				sharedStartLine = true
+			}
+		}
+		if !sharedStartLine {
+			for _, tr := range node.LeadingTrivia {
+				if tr != nil && (tr.IsComment || rules.IsComment(tr.Type)) {
+					start = min(start, tr.StartRow)
+				}
+			}
+		}
+		end := int(node.EndRow)
+		for row := start; row <= end && row < len(lines); row++ {
+			target[row] = true
+		}
+	}
+
 	for _, a := range es.Actions() {
 		if a.Node == nil {
 			continue
@@ -912,54 +958,18 @@ func collectUnmappedBlocks(es *actions.EditScript, ms *engine.Mapping, srcLines,
 		isContainerDecl := (r != nil && r.IsContainerDeclaration(a.Node.Type)) || (r == nil && rules.IsContainerDeclaration(a.Node.Type))
 		isTopBlock := ((r != nil && r.IsBlock(a.Node.Type)) || (r == nil && rules.IsBlock(a.Node.Type))) &&
 			(a.Node.Parent == nil || a.Node.Parent.Parent == nil)
-		if !isContainerDecl && !isTopBlock {
+		isMultiLineStmt := a.Node.EndRow > a.Node.StartRow &&
+			((r != nil && (r.IsStatement(a.Node.Type) || r.IsBlock(a.Node.Type))) ||
+				(r == nil && (rules.IsStatement(a.Node.Type) || rules.IsBlock(a.Node.Type))))
+		if !isContainerDecl && !isTopBlock && !isMultiLineStmt {
 			continue
 		}
 
-		if a.Type == actions.Delete && (ms == nil || ms.Src()[a.Node] == nil) {
-			hasMappedDescendant := false
-			if ms != nil {
-				for _, d := range a.Node.Descendants() {
-					if d != nil && ms.Src()[d] != nil {
-						hasMappedDescendant = true
-						break
-					}
-				}
-			}
-			if !hasMappedDescendant {
-				start := int(a.Node.StartRow)
-				for _, tr := range a.Node.LeadingTrivia {
-					if tr != nil && (tr.IsComment || rules.IsComment(tr.Type)) {
-						start = min(start, tr.StartRow)
-					}
-				}
-				end := int(a.Node.EndRow)
-				for row := start; row <= end && row < len(srcLines); row++ {
-					unmappedSrc[row] = true
-				}
-			}
-		} else if a.Type == actions.Insert && (ms == nil || ms.Dst()[a.Node] == nil) {
-			hasMappedDescendant := false
-			if ms != nil {
-				for _, d := range a.Node.Descendants() {
-					if d != nil && ms.Dst()[d] != nil {
-						hasMappedDescendant = true
-						break
-					}
-				}
-			}
-			if !hasMappedDescendant {
-				start := int(a.Node.StartRow)
-				for _, tr := range a.Node.LeadingTrivia {
-					if tr != nil && (tr.IsComment || rules.IsComment(tr.Type)) {
-						start = min(start, tr.StartRow)
-					}
-				}
-				end := int(a.Node.EndRow)
-				for row := start; row <= end && row < len(dstLines); row++ {
-					unmappedDst[row] = true
-				}
-			}
+		switch a.Type {
+		case actions.Delete:
+			markUnmapped(a.Node, srcMap, srcLines, unmappedSrc, isMultiLineStmt, isContainerDecl, isTopBlock)
+		case actions.Insert:
+			markUnmapped(a.Node, dstMap, dstLines, unmappedDst, isMultiLineStmt, isContainerDecl, isTopBlock)
 		}
 	}
 
