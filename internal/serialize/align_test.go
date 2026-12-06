@@ -1502,6 +1502,80 @@ func Process() {
 	})
 }
 
+func TestAlignLines_NestedCrossScopeMoveAtSameLines_FullEngine(t *testing.T) {
+	t.Run("FullEngine_NestedCrossScopeMoveAtSameLines", func(t *testing.T) {
+		oldSrc := `pub fn process(port: u16) -> Result<u16, &'static str> {
+    if port == 0 {
+        return Err("port must be non-zero");
+    }
+    Ok(port)
+}
+
+pub fn default_host() -> &'static str {
+    "127.0.0.1"
+}
+`
+		newSrc := `pub fn validate_port(port: u16) -> Result<u16, &'static str> {
+    if port == 0 {
+        return Err("port must be non-zero");
+    }
+    Ok(port)
+}
+
+pub fn default_host() -> &'static str {
+    "127.0.0.1"
+}
+
+pub fn process(port: u16) -> Result<u16, &'static str> {
+    validate_port(port)?;
+    Ok(port)
+}
+`
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		srcAST, err := treesitter.Parse(srcBytes, "before.rs")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dstBytes, "after.rs")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, srcAST, dstAST)
+
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(),
+			"fn default_host", "fn default_host", "function_item",
+		)
+
+		grid := AlignLines(srcBytes, dstBytes, mr.Mappings, es)
+		testPairs := toTestPairs(grid)
+
+		for _, line := range []string{
+			"    if port == 0 {",
+			`        return Err("port must be non-zero");`,
+			"pub fn default_host() -> &'static str {",
+		} {
+			testutil.AssertLinesAligned(t, oldSrc, newSrc, testPairs,
+				testutil.Line(line),
+				testutil.Line(line),
+			)
+		}
+		testutil.AssertLinesAligned(t, oldSrc, newSrc, testPairs,
+			testutil.Nth("}", 1),
+			testutil.Nth("}", 1),
+		)
+		testutil.AssertLinesAligned(t, oldSrc, newSrc, testPairs,
+			testutil.Line("Ok(port)"),
+			testutil.Nth("Ok(port)", 1),
+		)
+	})
+}
+
 func toTestPairs(grid []LineAlignmentPair) []testutil.LineAlignmentPair {
 	res := make([]testutil.LineAlignmentPair, len(grid))
 	for i, p := range grid {

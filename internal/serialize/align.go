@@ -225,7 +225,7 @@ func collectMoveRanges(es *actions.EditScript, ms *engine.Mapping, srcLines []st
 			}
 		}
 
-		if !isInPlaceMonotonic && (!hasDst || sStart != dStart || sEnd-sStart != dEnd-dStart) {
+		if !isInPlaceMonotonic {
 			// Only let macro-structural moves drive line alignment. Micro-moves (like
 			// single identifiers or operators) shouldn't drag lines across the screen.
 			isMacroStructural := a.Node.Size() >= 4 ||
