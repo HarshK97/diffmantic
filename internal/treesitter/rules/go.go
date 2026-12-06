@@ -238,7 +238,6 @@ var golangRules = &Rules{
 		"composite_literal",
 		"expression_list",
 		"literal_value",
-		"parameter_declaration",
 		"parameter_list",
 		"type_arguments",
 		"type_parameter_list",

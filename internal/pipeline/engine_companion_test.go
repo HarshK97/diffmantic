@@ -4894,3 +4894,85 @@ func BottomUp(t1Root *Node, m *Mapping) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestGo_MovedFunctionParameterRename_AssertTagged(t *testing.T) {
+	src := `package mathutil
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	return v
+}
+
+func sum(values []int) int {
+	total := 0
+	for _, n := range values {
+		total += n
+	}
+	return total
+}
+`
+	dst := `package mathutil
+
+func sum(nums []int) int {
+	total := 0
+	for _, n := range nums {
+		total += n
+	}
+	return total
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	return v
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "a.go", "b.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package mathutil
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	return v
+}
+
+<mov>func sum(</mov><mUpd>values</mUpd><mov> []int) int {</mov>
+<mov>	total := 0</mov>
+<mov>	for _, n := range </mov><mUpd>values</mUpd><mov> {</mov>
+<mov>		total += n</mov>
+<mov>	}</mov>
+<mov>	return total</mov>
+<mov>}</mov>
+`
+	expectedRight := `package mathutil
+
+<mov>func sum(</mov><mUpd>nums</mUpd><mov> []int) int {</mov>
+<mov>	total := 0</mov>
+<mov>	for _, n := range </mov><mUpd>nums</mUpd><mov> {</mov>
+<mov>		total += n</mov>
+<mov>	}</mov>
+<mov>	return total</mov>
+<mov>}</mov>
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	return v
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
