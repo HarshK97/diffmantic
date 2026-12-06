@@ -4574,3 +4574,94 @@ end
 		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), `{ x = 99 }`)
 	})
 }
+
+func TestGo_ParameterDeclarationRename_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package mathutil
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	return v
+}
+
+func sum(values []int) int {
+	total := 0
+	for _, n := range values {
+		total += n
+	}
+	return total
+}
+`)
+		newSrc := []byte(`package mathutil
+
+func sum(nums []int) int {
+	total := 0
+	for _, n := range nums {
+		total += n
+	}
+	return total
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	return v
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// Parameter identifier in moved parameter_declaration should map as an update, not del+ins.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "values []int", "nums []int")
+		paramSrc, err := testutil.FindNodeByTextQuery(srcAST, oldSrc, testutil.TextQuery{
+			Text:       "values",
+			Type:       "identifier",
+			Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find src param identifier: %v", err)
+		}
+		paramDst, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       "nums",
+			Type:       "identifier",
+			Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find dst param identifier: %v", err)
+		}
+		if mr.Mappings.Src()[paramSrc] != paramDst {
+			t.Fatalf("expected parameter identifier 'values' to map to 'nums', got %v", mr.Mappings.Src()[paramSrc])
+		}
+
+		// Key context anchors.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"for _, n := range values",
+			"for _, n := range nums",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"func clamp(v, lo, hi int) int",
+			"func clamp(v, lo, hi int) int",
+		)
+	})
+}
