@@ -4976,3 +4976,51 @@ func clamp(v, lo, hi int) int {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_LuaDeletedClosureDoesNotStealSibling(t *testing.T) {
+	src := `local function execute()
+    local validate = function()
+        check()
+    end
+    local cleanup = function()
+        stop()
+    end
+    use(validate)
+    cleanup()
+end
+`
+	dst := `local function execute()
+    local cleanup = function()
+        stop()
+        check()
+    end
+    cleanup()
+end
+`
+	res, err := Run([]byte(src), []byte(dst), "test.lua", "test.lua", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `local function execute()
+    <del>local validate = function()</del>
+<del>        check()</del>
+<del>    end</del>
+    local cleanup = function()
+        stop()
+    end
+    <del>use(validate)</del>
+    cleanup()
+end
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `local function execute()
+    local cleanup = function()
+        stop()
+        <ins>check()</ins>
+    end
+    cleanup()
+end
+`)
+}

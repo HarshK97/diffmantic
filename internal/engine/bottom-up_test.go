@@ -5889,3 +5889,278 @@ func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bo
 			"block")
 	})
 }
+
+func TestBottomUp_DeletedClosureDoesNotStealSiblingRHS_FullEngine(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("Lua_DeletedValidateDoesNotStealCleanup", func(t *testing.T) {
+			oldSrc := []byte(`local function execute()
+    local validate = function()
+        check()
+    end
+    local cleanup = function()
+        stop()
+    end
+    use(validate)
+    cleanup()
+end
+`)
+			newSrc := []byte(`local function execute()
+    local cleanup = function()
+        stop()
+        check()
+    end
+    cleanup()
+end
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.lua")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.lua")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			m := mr.Mappings
+
+			// 1. Enclosing function and surviving cleanup closure map in place.
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"local function execute()", "local function execute()")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"local cleanup = function()\n        stop()\n    end",
+				"local cleanup = function()\n        stop()\n        check()\n    end",
+				"variable_declaration")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"function()\n        stop()\n    end",
+				"function()\n        stop()\n        check()\n    end",
+				"expression_list")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"function()\n        stop()\n    end",
+				"function()\n        stop()\n        check()\n    end",
+				"function_definition")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"stop()", "stop()", "function_call")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"cleanup()", "cleanup()", "function_call")
+
+			// 2. Deleted validate closure and its call must remain unmapped.
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"local validate = function()\n        check()\n    end", "variable_declaration")
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"function()\n        check()\n    end", "expression_list")
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"function()\n        check()\n    end", "function_definition")
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"use(validate)", "function_call")
+		})
+
+		t.Run("Go_DeletedValidateDoesNotStealCleanup", func(t *testing.T) {
+			oldSrc := []byte(`package main
+
+func execute() {
+	validate := func() {
+		check()
+	}
+	cleanup := func() {
+		stop()
+	}
+	use(validate)
+	cleanup()
+}
+`)
+			newSrc := []byte(`package main
+
+func execute() {
+	cleanup := func() {
+		stop()
+		check()
+	}
+	cleanup()
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.go")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.go")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			m := mr.Mappings
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"func execute()", "func execute()")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"cleanup := func() {\n\t\tstop()\n\t}",
+				"cleanup := func() {\n\t\tstop()\n\t\tcheck()\n\t}",
+				"short_var_declaration")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"func() {\n\t\tstop()\n\t}",
+				"func() {\n\t\tstop()\n\t\tcheck()\n\t}",
+				"func_literal")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"stop()", "stop()", "call_expression")
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"validate := func() {\n\t\tcheck()\n\t}", "short_var_declaration")
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"func() {\n\t\tcheck()\n\t}", "func_literal")
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"use(validate)", "call_expression")
+		})
+
+		t.Run("Lua_PositiveClosureRelocationControl", func(t *testing.T) {
+			oldSrc := []byte(`local function execute()
+    local handler = function()
+        prepare()
+        finish()
+    end
+    setup()
+    handler()
+end
+`)
+			newSrc := []byte(`local function execute()
+    setup()
+    local handler = function()
+        prepare()
+        verify()
+        finish()
+    end
+    handler()
+end
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.lua")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.lua")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			m := mr.Mappings
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"local handler = function()\n        prepare()\n        finish()\n    end",
+				"local handler = function()\n        prepare()\n        verify()\n        finish()\n    end",
+				"variable_declaration")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"function()\n        prepare()\n        finish()\n    end",
+				"function()\n        prepare()\n        verify()\n        finish()\n    end",
+				"function_definition")
+		})
+
+		t.Run("Lua_TopLevelDeletedValidateDoesNotStealCleanup", func(t *testing.T) {
+			oldSrc := []byte(`local validate = function()
+    check()
+end
+local cleanup = function()
+    stop()
+end
+use(validate)
+cleanup()
+`)
+			newSrc := []byte(`local cleanup = function()
+    stop()
+    check()
+end
+cleanup()
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.lua")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.lua")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			m := mr.Mappings
+
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"function()\n    check()\nend", "function_definition")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"function()\n    stop()\nend",
+				"function()\n    stop()\n    check()\nend",
+				"function_definition")
+		})
+
+		t.Run("Java_DeletedValidateDoesNotStealCleanup", func(t *testing.T) {
+			oldSrc := []byte(`class Main {
+    void execute() {
+        Runnable validate = () -> {
+            check();
+        };
+        Runnable cleanup = () -> {
+            stop();
+        };
+        use(validate);
+        cleanup.run();
+    }
+}
+`)
+			newSrc := []byte(`class Main {
+    void execute() {
+        Runnable cleanup = () -> {
+            stop();
+            check();
+        };
+        cleanup.run();
+    }
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "test.java")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "test.java")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+			}
+
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			m := mr.Mappings
+
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, m.Src(),
+				"() -> {\n            check();\n        }", "lambda_expression")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				"() -> {\n            stop();\n        }",
+				"() -> {\n            stop();\n            check();\n        }",
+				"lambda_expression")
+		})
+	})
+}
