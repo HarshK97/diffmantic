@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"os"
 	"testing"
 
 	"github.com/HarshK97/diffmantic/internal/testutil"
@@ -345,14 +344,88 @@ func TestMatchPairValuesDisparateJSXTags(t *testing.T) {
 }
 
 func TestBottomUpOuterAncestorPreservation(t *testing.T) {
-	srcBytes, err := os.ReadFile("../../tests/testdata/lua_neovim_write_spec_refactor/old.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dstBytes, err := os.ReadFile("../../tests/testdata/lua_neovim_write_spec_refactor/new.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
+	srcCode := `describe(':write', function()
+  it('appends FIFO file', function()
+    if is_os('win') or eval("executable('mkfifo')") == 0 then
+      pending('N/A: missing "mkfifo" command')
+    end
+    local text = 'some fifo text from write_spec'
+    assert(os.execute('mkfifo Xtest_fifo'))
+    insert(text)
+    feed_command('write >> Xtest_fifo')
+  end)
+
+  it('++p creates missing parent directories', function()
+    eq(0, eval("filereadable('p_opt.txt')"))
+    command('write ++p p_opt.txt')
+    eq(1, eval("filereadable('p_opt.txt')"))
+    os.remove('p_opt.txt')
+
+    eq(0, eval("filereadable('p_opt.txt')"))
+    command('write ++p ./p_opt.txt')
+    eq(1, eval("filereadable('p_opt.txt')"))
+    os.remove('p_opt.txt')
+
+    eq('Vim(write):E32: No file name', pcall_err(command, 'write ++p Xotherdir/'))
+    if not is_os('win') then
+      eq(
+        ('Vim(write):E17: "' .. fn.fnamemodify('.', ':p:h') .. '" is a directory'),
+        pcall_err(command, 'write ++p .')
+      )
+      eq(
+        ('Vim(write):E17: "' .. fn.fnamemodify('.', ':p:h') .. '" is a directory'),
+        pcall_err(command, 'write ++p ./')
+      )
+    end
+
+    t.matches(
+      'E474: Invalid argument',
+      pcall_err(command, 'write ++patate Xtest_write/garbage.txt')
+    )
+  end)
+end)
+`
+	dstCode := `describe(':write', function()
+  it('appends FIFO file', function()
+    if is_os('win') or eval("executable('mkfifo')") == 0 then
+      pending('N/A: missing "mkfifo" command')
+    end
+    local text = 'some fifo text from write_spec'
+    assert(os.execute('mkfifo Xtest_fifo'))
+    insert(text)
+    feed_command('write >> Xtest_fifo')
+  end)
+
+  it('++p creates missing parent directories', function()
+    eq(0, eval("filereadable('p_opt.txt')"))
+    command('write ++p p_opt.txt')
+    eq(1, eval("filereadable('p_opt.txt')"))
+    os.remove('p_opt.txt')
+
+    eq(0, eval("filereadable('p_opt.txt')"))
+    command('write ++p ./p_opt.txt')
+    eq(1, eval("filereadable('p_opt.txt')"))
+    os.remove('p_opt.txt')
+
+    eq('Vim(write):E32: No file name', pcall_err(command, 'write ++p Xotherdir/'))
+    eq(
+      ('Vim(write):E17: "' .. fn.fnamemodify('.', ':p:h') .. '" is a directory'),
+      pcall_err(command, 'write ++p .')
+    )
+    eq(
+      ('Vim(write):E17: "' .. fn.fnamemodify('.', ':p:h') .. '" is a directory'),
+      pcall_err(command, 'write ++p ./')
+    )
+
+    t.matches(
+      'E474: Invalid argument',
+      pcall_err(command, 'write ++patate Xtest_write/garbage.txt')
+    )
+  end)
+end)
+`
+	srcBytes := []byte(srcCode)
+	dstBytes := []byte(dstCode)
 
 	srcAST, err := treesitter.Parse(srcBytes, "test.lua")
 	if err != nil {
@@ -376,14 +449,74 @@ func TestBottomUpOuterAncestorPreservation(t *testing.T) {
 }
 
 func TestZipSpecChangeInsertedCallback(t *testing.T) {
-	srcBytes, err := os.ReadFile("../../tests/testdata/lua_neovim_zip_spec_change/old.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dstBytes, err := os.ReadFile("../../tests/testdata/lua_neovim_zip_spec_change/new.lua")
-	if err != nil {
-		t.Fatal(err)
-	}
+	srcCode := `describe('zip', function()
+  it('reuses augroup on resource', function()
+    clear_zip()
+    eq(
+      2,
+      exec_lua(function()
+        vim.cmd.runtime('plugin/zip.lua')
+        local ids = {}
+        for _, autocmd in ipairs(vim.api.nvim_get_autocmds({ group = 'nvim.zip' })) do
+          ids[autocmd.id] = true
+        end
+        return vim.tbl_count(ids)
+      end)
+    )
+  end)
+
+  it('reports an incorrect archive password', function()
+    local archive = stage(fixtures, 'encrypted.zip')
+    clear_zip()
+
+    -- Info-ZIP allows three attempts before giving up.
+    exec_lua(function(uri)
+      vim.api.nvim_input('no1<CR>no2<CR>no3<CR>')
+      vim.api.nvim_cmd({ cmd = 'edit', args = { uri }, magic = { file = false, bar = false } }, {})
+    end, ('zip://%s/secret.txt'):format(archive))
+    poke_eventloop()
+
+    eq(true, exec_capture('messages'):find('incorrect password', 1, true) ~= nil)
+  end)
+end)
+`
+	dstCode := `describe('zip', function()
+  it('reuses augroup on resource', function()
+    clear_zip()
+    eq(
+      2,
+      exec_lua(function()
+        vim.cmd.runtime('plugin/zip.lua')
+        local ids = {}
+        for _, autocmd in ipairs(vim.api.nvim_get_autocmds({ group = 'nvim.zip' })) do
+          ids[autocmd.id] = true
+        end
+        return vim.tbl_count(ids)
+      end)
+    )
+  end)
+
+  it('reports an incorrect archive password', function()
+    local archive = stage(fixtures, 'encrypted.zip')
+    clear_zip()
+
+    -- Info-ZIP allows three attempts before giving up. Failure msg is scheduled, so wait() for it.
+    local reported = exec_lua(function(uri)
+      vim.api.nvim_input('no1<CR>no2<CR>no3<CR>')
+      vim.api.nvim_cmd({ cmd = 'edit', args = { uri }, magic = { file = false, bar = false } }, {})
+      return vim.wait(1000, function()
+        return vim.api
+          .nvim_exec2('messages', { output = true }).output
+          :find('incorrect password', 1, true) ~= nil
+      end)
+    end, ('zip://%s/secret.txt'):format(archive))
+
+    eq(true, reported)
+  end)
+end)
+`
+	srcBytes := []byte(srcCode)
+	dstBytes := []byte(dstCode)
 
 	srcAST, err := treesitter.Parse(srcBytes, "test.lua")
 	if err != nil {

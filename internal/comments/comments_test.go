@@ -1,7 +1,6 @@
 package comments
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -183,14 +182,82 @@ func TestDiffCommentsMovedScope(t *testing.T) {
 }
 
 func TestDiffCommentsGinGo(t *testing.T) {
-	src, err := os.ReadFile("../../tests/testdata/go_gin_fix_1784/old.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst, err := os.ReadFile("../../tests/testdata/go_gin_fix_1784/new.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	src := []byte(`// Copyright 2014 Manu Martinez-Almeida.  All rights reserved.
+// Use of this source code is governed by a MIT style
+// license that can be found in the LICENSE file.
+package gin
+
+func TestContextReset(t *testing.T) {
+	c := allocateContext()
+	c.Error(errors.New("test")) // nolint: errcheck
+	c.reset()
+	assert.Len(t, c.Errors, 0)
+}
+
+// TestContextSetGet tests that a parameter is set correctly on the
+// current context and can be retrieved using Get.
+func TestContextSetGet(t *testing.T) {
+	c, _ := CreateTestContext()
+	c.Set("foo", "bar")
+	value, ok := c.Get("foo")
+	assert.Equal(t, "bar", value)
+	assert.True(t, ok)
+}
+
+func TestContextErrors(t *testing.T) {
+	c, _ := CreateTestContext()
+	assert.Empty(t, c.Errors)
+
+	c.Error(errors.New("first error")) // nolint: errcheck
+	assert.Len(t, c.Errors, 1)
+
+	c.Error(&Error{ // nolint: errcheck
+		Err:  errors.New("second error"),
+		Meta: "some data 2",
+		Type: ErrorTypePublic,
+	})
+	assert.Len(t, c.Errors, 2)
+}
+`)
+	dst := []byte(`// Copyright 2014 Manu Martinez-Almeida.  All rights reserved.
+// Use of this source code is governed by a MIT style
+// license that can be found in the LICENSE file.
+package gin
+
+func TestContextReset(t *testing.T) {
+	c := allocateContext()
+	c.Error(errors.New("test")) // nolint: errcheck
+	c.reset()
+	assert.Len(t, c.Errors, 0)
+}
+
+// TestContextSetGet tests that a parameter is set correctly on the
+// current context and can be retrieved using Get.
+func TestContextSetGet(t *testing.T) {
+	c, _ := CreateTestContext()
+	c.Set("foo", "bar")
+	value, ok := c.Get("foo")
+	assert.Equal(t, "bar", value)
+	assert.True(t, ok)
+}
+
+func TestContextErrors(t *testing.T) {
+	c, _ := CreateTestContext()
+	assert.Empty(t, c.Errors)
+
+	firstErr := errors.New("first error")
+	c.Error(firstErr) // nolint: errcheck
+	assert.Len(t, c.Errors, 1)
+
+	secondErr := errors.New("second error")
+	c.Error(&Error{ // nolint: errcheck
+		Err:  secondErr,
+		Meta: "some data 2",
+		Type: ErrorTypePublic,
+	})
+	assert.Len(t, c.Errors, 2)
+}
+`)
 
 	astA, err := treesitter.ParseWithLanguage(src, "go")
 	if err != nil {
