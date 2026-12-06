@@ -540,6 +540,62 @@ button:focus-visible {
   user-select: none;
 }
 
+@media (min-width: 1024px) {
+  .hero .hero-inner {
+    padding: clamp(10px, 2.5svh, 40px) 24px clamp(10px, 2svh, 40px);
+  }
+
+  .hero .hero-copy {
+    gap: clamp(6px, 1.4svh, 18px);
+  }
+
+  .hero .hero-title {
+    font-size: clamp(32px, 4.8svh, 48px);
+    line-height: 1.125;
+  }
+
+  .hero .hero-tagline {
+    font-size: clamp(14px, 1.8svh, 16px);
+    line-height: 1.4;
+  }
+
+  .hero .hero-subtitle {
+    font-size: clamp(14px, 1.8svh, 16px);
+    line-height: 1.45;
+  }
+
+  .hero .hero-actions {
+    gap: clamp(6px, 1.2svh, 14px);
+    padding-top: clamp(0px, 0.4svh, 4px);
+  }
+
+  .hero .install-box,
+  .hero .btn-primary,
+  .hero .btn-secondary {
+    height: clamp(38px, 4.8svh, 48px);
+  }
+
+  .hero .hero-diff {
+    margin: clamp(10px, 2svh, 32px) auto 0;
+  }
+
+  .hero .hero-diff-cmd {
+    padding: clamp(7px, 1.2svh, 14px) 22px clamp(3px, 0.5svh, 6px);
+    font-size: clamp(11px, 1.4svh, 13px);
+    line-height: clamp(15px, 2svh, 19px);
+  }
+
+  .hero .hero-diff-pre {
+    padding: 0 22px clamp(8px, 1.4svh, 16px);
+    font-size: clamp(10.5px, 1.4svh, 13px);
+    line-height: clamp(14px, 1.85svh, 19px);
+  }
+
+  .hero .hero-diff-legend {
+    margin: clamp(6px, 1.1svh, 12px) auto 0;
+  }
+}
+
 .diff-insert {
   color: var(--diff-insert);
 }
