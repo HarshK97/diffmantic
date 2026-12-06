@@ -19,6 +19,7 @@ import (
 	"github.com/HarshK97/diffmantic/internal/git"
 	"github.com/HarshK97/diffmantic/internal/pager"
 	"github.com/HarshK97/diffmantic/internal/pipeline"
+	"github.com/HarshK97/diffmantic/internal/renderutil"
 	"github.com/HarshK97/diffmantic/internal/serialize"
 	"github.com/HarshK97/diffmantic/internal/sidebyside"
 	"github.com/HarshK97/diffmantic/internal/streamdiff"
@@ -380,17 +381,12 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 	switch rc.format {
 	case "side-by-side":
 		if rc.showBanner {
-			significantWhitespace := treesitter.DetectSignificantWhitespace(srcFile, dstFile)
-			numIns, numDel, numUpd := sidebyside.CountLineStats(srcBytes, dstBytes, dr.Envelope, rc.sbsOpts.ShowStyleChanges, significantWhitespace)
-			bannerPath := dstFile
-			if bannerPath == "/dev/null" || bannerPath == "" {
-				bannerPath = srcFile
+			bannerOpts := fileBannerOptions{
+				showStyleChanges:   rc.sbsOpts.ShowStyleChanges,
+				disableAnnotations: rc.sbsOpts.DisableAnnotations,
+				colorMode:          rc.sbsOpts.Color,
 			}
-			bannerAnnotation := ""
-			if !rc.sbsOpts.DisableAnnotations && dr.Envelope != nil {
-				bannerAnnotation = dr.Envelope.FallbackAnnotation
-			}
-			if err := sidebyside.RenderFileBanner(bannerPath, numIns, numDel, numUpd, bannerAnnotation, rc.sbsOpts.Color, rc.writer); err != nil {
+			if err := renderFileBannerForResult(srcFile, dstFile, srcBytes, dstBytes, dr, bannerOpts, rc.writer); err != nil {
 				return err
 			}
 		}
@@ -403,7 +399,21 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 			return err
 		}
 	case "unified":
-		output := unified.Render(srcFile, dstFile, srcBytes, dstBytes, dr.Envelope, rc.unifiedOpts)
+		if rc.showBanner {
+			bannerOpts := fileBannerOptions{
+				showStyleChanges:   rc.unifiedOpts.ShowStyleChanges,
+				disableAnnotations: rc.unifiedOpts.DisableAnnotations,
+				colorMode:          rc.unifiedOpts.Color,
+			}
+			if err := renderFileBannerForResult(srcFile, dstFile, srcBytes, dstBytes, dr, bannerOpts, rc.writer); err != nil {
+				return err
+			}
+		}
+		unifiedOpts := rc.unifiedOpts
+		if rc.showBanner {
+			unifiedOpts.SuppressHunkFallbackAnnotation = true
+		}
+		output := unified.Render(srcFile, dstFile, srcBytes, dstBytes, dr.Envelope, unifiedOpts)
 		if output != "" {
 			if _, err := io.WriteString(rc.writer, output); err != nil {
 				return err
@@ -445,15 +455,44 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 	return nil
 }
 
+type fileBannerOptions struct {
+	showStyleChanges   bool
+	disableAnnotations bool
+	colorMode          bool
+}
+
+func resolveBannerPath(srcFile, dstFile string) string {
+	if dstFile == "/dev/null" || dstFile == "" {
+		return srcFile
+	}
+	return dstFile
+}
+
+// renderFileBannerForResult prints the shared file banner for side-by-side and unified diffs.
+func renderFileBannerForResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pipeline.DiffResult, opts fileBannerOptions, w io.Writer) error {
+	significantWhitespace := treesitter.DetectSignificantWhitespace(srcFile, dstFile)
+	numIns, numDel, numUpd := renderutil.CountLineStats(srcBytes, dstBytes, dr.Envelope, opts.showStyleChanges, significantWhitespace)
+	bannerPath := resolveBannerPath(srcFile, dstFile)
+	bannerAnnotation := ""
+	if !opts.disableAnnotations && dr.Envelope != nil {
+		bannerAnnotation = dr.Envelope.FallbackAnnotation
+	}
+	return renderutil.RenderFileBanner(bannerPath, numIns, numDel, numUpd, bannerAnnotation, opts.colorMode, w)
+}
+
 // renderBinaryDiff prints the "Binary files ... differ" notice for the active format.
 func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) {
+	bannerPath := resolveBannerPath(srcFile, dstFile)
 	switch rc.format {
 	case "side-by-side":
 		if rc.showBanner {
-			_ = sidebyside.RenderFileBanner(dstFile, 0, 0, 0, "", rc.sbsOpts.Color, rc.writer)
+			_ = renderutil.RenderFileBanner(bannerPath, 0, 0, 0, "", rc.sbsOpts.Color, rc.writer)
 		}
 		_, _ = fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
 	case "unified":
+		if rc.showBanner {
+			_ = renderutil.RenderFileBanner(bannerPath, 0, 0, 0, "", rc.unifiedOpts.Color, rc.writer)
+		}
 		_, _ = fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
 	case "json":
 		env := &serialize.Envelope{

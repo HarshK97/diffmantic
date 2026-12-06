@@ -19,10 +19,6 @@ type RenderOptions struct {
 	TerminalWidth int
 	// TabWidth sets spaces per tab stop (default: 4).
 	TabWidth int
-	// SrcLabel is an optional label appended to the source file header.
-	SrcLabel string
-	// DstLabel is an optional label appended to the destination file header.
-	DstLabel string
 	// ShowStyleChanges displays changes that only differ in whitespace or formatting.
 	ShowStyleChanges bool
 }

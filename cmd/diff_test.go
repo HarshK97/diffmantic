@@ -208,6 +208,12 @@ func TestRenderDiffResult_UnifiedPreservesFallbackAnnotationWhenShowBanner(t *te
 	}
 
 	out := buf.String()
+	if !strings.HasPrefix(out, "b.txt  [") {
+		t.Errorf("expected unified output to start with file banner when showBanner=true, got:\n%s", out)
+	}
+	if strings.Contains(out, "--- a/") || strings.Contains(out, "+++ b/") {
+		t.Errorf("expected unified output not to contain legacy --- a/ or +++ b/ headers, got:\n%s", out)
+	}
 	if !strings.Contains(out, serialize.FallbackAnnotationParseError) {
 		t.Errorf("expected unified output to preserve fallback annotation when showBanner=true, got:\n%s", out)
 	}

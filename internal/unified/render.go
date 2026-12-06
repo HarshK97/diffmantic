@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -15,10 +14,6 @@ import (
 	"github.com/HarshK97/diffmantic/internal/serialize"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
 )
-
-func isDevNull(path string) bool {
-	return path == "" || path == "/dev/null" || path == os.DevNull
-}
 
 type lineKind int
 
@@ -192,23 +187,6 @@ func Render(srcFile, dstFile string, srcBytes, dstBytes []byte, env *serialize.E
 
 	var out strings.Builder
 	out.Grow(len(srcBytes) + len(dstBytes))
-
-	srcHeaderPath := formatFilePath(srcFile, "a/")
-	dstHeaderPath := formatFilePath(dstFile, "b/")
-	if opts.SrcLabel != "" && !isDevNull(srcFile) {
-		srcHeaderPath = fmt.Sprintf("%s (%s)", srcHeaderPath, opts.SrcLabel)
-	}
-	if opts.DstLabel != "" && !isDevNull(dstFile) {
-		dstHeaderPath = fmt.Sprintf("%s (%s)", dstHeaderPath, opts.DstLabel)
-	}
-
-	if opts.Color {
-		out.WriteString(color.Bold + color.TextFg + "--- " + srcHeaderPath + color.Reset + "\n")
-		out.WriteString(color.Bold + color.TextFg + "+++ " + dstHeaderPath + color.Reset + "\n")
-	} else {
-		out.WriteString("--- " + srcHeaderPath + "\n")
-		out.WriteString("+++ " + dstHeaderPath + "\n")
-	}
 
 	extra := ""
 	if !opts.DisableAnnotations && !opts.SuppressHunkFallbackAnnotation && env.FallbackAnnotation != "" {
@@ -435,16 +413,4 @@ func formatLineGutter(srcLine, dstLine int, numWidth int, colorMode bool, kind l
 func formatContinuationGutter(numWidth int) string {
 	blankPad := strings.Repeat(" ", numWidth)
 	return blankPad + " " + blankPad + "  "
-}
-
-// formatFilePath builds standard diff headers like "a/foo.go" or "/dev/null".
-func formatFilePath(path, prefix string) string {
-	if isDevNull(path) {
-		return "/dev/null"
-	}
-	clean := filepath.ToSlash(filepath.Clean(path))
-	if strings.HasPrefix(clean, prefix) {
-		return clean
-	}
-	return prefix + strings.TrimPrefix(clean, "/")
 }
