@@ -1,7 +1,7 @@
 <p align="center">
   <h1 align="center">diffmantic</h1>
   <p align="center">
-    <strong>Stop Diffing Text, Start Diffing Logic.</strong>
+    <strong>Stop diffing text. Start diffing structure.</strong>
   </p>
   <p align="center">
     <a href="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml"><img src="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
