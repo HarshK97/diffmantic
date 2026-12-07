@@ -163,6 +163,7 @@ var luaRules = &Rules{
 	JumpStatements: []string{
 		"return_statement",
 		"break_statement",
+		"goto_statement",
 	},
 	TerminalCalls: []string{
 		"os.exit",

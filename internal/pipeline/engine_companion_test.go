@@ -5444,3 +5444,99 @@ func TestEngineCompanion_RustSuperKeywordUnrelatedLet(t *testing.T) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestPipeline_Python_TypeParameterAndReturnType(t *testing.T) {
+	src := `class Box[T]:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def get(self, x: T) -> T:
+        return x
+`
+	dst := `class Box[K, V]:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def get(self, x: K) -> list[K]:
+        return [x]
+`
+	res, err := Run([]byte(src), []byte(dst), "test.py", "test.py", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `class Box[<del>T</del>]:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def get(self, x: <upd>T</upd>) -> <upd>T</upd>:
+        return x
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `class Box[<ins>K, V</ins>]:
+    def __init__(self, label: str) -> None:
+        self.label = label
+
+    def get(self, x: <upd>K</upd>) -> <ins>list[</ins><upd>K</upd><ins>]</ins>:
+        return <ins>[</ins>x<ins>]</ins>
+`)
+}
+
+func TestPipeline_Lua_GotoGuardCrossScope(t *testing.T) {
+	src := `local function f(a)
+  if a == nil then
+    goto cleanup
+  end
+  work(a)
+  ::cleanup::
+end
+
+local function g(b)
+  other(b)
+end
+`
+	dst := `local function f(a)
+  work(a)
+end
+
+local function g(b)
+  if b == nil then
+    goto cleanup
+  end
+  other(b)
+  ::cleanup::
+end
+`
+	res, err := Run([]byte(src), []byte(dst), "test.lua", "test.lua", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `local function f(a)
+  <del>if a == nil then</del>
+<del>    goto cleanup</del>
+<del>  end</del>
+  work(a)
+  <del>::cleanup::</del>
+end
+
+local function g(b)
+  other(b)
+end
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `local function f(a)
+  work(a)
+end
+
+local function g(b)
+  <ins>if b == nil then</ins>
+<ins>    goto cleanup</ins>
+<ins>  end</ins>
+  other(b)
+  <ins>::cleanup::</ins>
+end
+`)
+}
