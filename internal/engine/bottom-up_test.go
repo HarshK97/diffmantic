@@ -6376,3 +6376,353 @@ func TestHasHollowEnclosingControlFlow_IfElseWrapperGuard_Rust(t *testing.T) {
 		"else if mapped_src.is_some() && mapped_src != decl1",
 		"else_clause")
 }
+
+func TestHasHollowEnclosingControlFlow_SharedConditionTokens(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		jsRules := rules.Get("javascript")
+		mustFind := func(root *treesitter.ASTNode, src []byte, text, typ string) *treesitter.ASTNode {
+			t.Helper()
+			n, err := testutil.FindNodeByText(root, src, text, typ)
+			if err != nil {
+				t.Fatalf("find %s %q: %v", typ, text, err)
+			}
+			return n
+		}
+
+		// Subcase 1: outer guard shares condition tokens (decl1, null, decl2) with target,
+		// while an unmapped inner if_statement in outer's else_clause owns target's body/chain.
+		targetSrc := []byte(`function f(decl1, decl2) {
+	if (decl1 != null && decl2 != null) {
+		contains(decl2);
+	} else {
+		const name1 = getDeclName(decl1);
+		const name2 = getDeclName(decl2);
+	}
+}
+`)
+		outerSrc := []byte(`function f(decl1, decl2) {
+	if (decl1 == null || decl2 == null) {
+		diffScope = true;
+	} else {
+		if (mappedDst != null) {
+			contains(decl2);
+		} else {
+			const name1 = getDeclName(decl1);
+			const name2 = getDeclName(decl2);
+		}
+	}
+}
+`)
+		targetRoot, err := treesitter.Parse(targetSrc, "target.js")
+		if err != nil {
+			t.Fatalf("parse target: %v", err)
+		}
+		outerRoot, err := treesitter.Parse(outerSrc, "outer.js")
+		if err != nil {
+			t.Fatalf("parse outer: %v", err)
+		}
+
+		target := mustFind(targetRoot, targetSrc, "if (decl1 != null && decl2 != null)", "if_statement")
+		outer := mustFind(outerRoot, outerSrc, "if (decl1 == null || decl2 == null)", "if_statement")
+
+		tBodyCall := mustFind(target, targetSrc, "contains(decl2)", "call_expression")
+		oBodyCall := mustFind(outer, outerSrc, "contains(decl2)", "call_expression")
+		tElseStmt1 := mustFind(target, targetSrc, "const name1 = getDeclName(decl1);", "lexical_declaration")
+		oElseStmt1 := mustFind(outer, outerSrc, "const name1 = getDeclName(decl1);", "lexical_declaration")
+		tElseStmt2 := mustFind(target, targetSrc, "const name2 = getDeclName(decl2);", "lexical_declaration")
+		oElseStmt2 := mustFind(outer, outerSrc, "const name2 = getDeclName(decl2);", "lexical_declaration")
+
+		tCond := mustFind(target, targetSrc, "(decl1 != null && decl2 != null)", "parenthesized_expression")
+		oCond := mustFind(outer, outerSrc, "(decl1 == null || decl2 == null)", "parenthesized_expression")
+		mustFindOcc := func(root *treesitter.ASTNode, src []byte, text, typ string, occ int) *treesitter.ASTNode {
+			t.Helper()
+			n, err := testutil.FindNodeByTextQuery(root, src, testutil.TextQuery{Type: typ, Text: text, Occurrence: occ})
+			if err != nil {
+				t.Fatalf("find %s %q (occ %d): %v", typ, text, occ, err)
+			}
+			return n
+		}
+
+		m := NewMapping()
+		m.Add(
+			mustFindOcc(tCond, targetSrc, "decl1", "identifier", 2),
+			mustFindOcc(oCond, outerSrc, "decl1", "identifier", 2),
+		)
+		m.Add(
+			mustFindOcc(tCond, targetSrc, "null", "null", 1),
+			mustFindOcc(oCond, outerSrc, "null", "null", 1),
+		)
+		m.Add(
+			mustFindOcc(tCond, targetSrc, "decl2", "identifier", 2),
+			mustFindOcc(oCond, outerSrc, "decl2", "identifier", 2),
+		)
+		addIsomorphicPairs(tBodyCall, oBodyCall, m)
+		addIsomorphicPairs(tElseStmt1, oElseStmt1, m)
+		addIsomorphicPairs(tElseStmt2, oElseStmt2, m)
+
+		if !hasHollowEnclosingControlFlow(target, outer, m, jsRules) {
+			t.Fatal("expected hasHollowEnclosingControlFlow to block outer guard sharing condition tokens when inner if owns target descendants")
+		}
+
+		// Subcase 2 (negative): outer's own body owns the majority of target's descendants.
+		target2Src := []byte(`function f(cond) {
+	if (cond) {
+		callA(a, b, c);
+		callB(d, e, f);
+		x();
+	}
+}
+`)
+		outer2Src := []byte(`function f(cond) {
+	if (cond) {
+		callA(a, b, c);
+		callB(d, e, f);
+	} else if (other) {
+		x();
+	}
+}
+`)
+		target2Root, err := treesitter.Parse(target2Src, "target2.js")
+		if err != nil {
+			t.Fatalf("parse target2: %v", err)
+		}
+		outer2Root, err := treesitter.Parse(outer2Src, "outer2.js")
+		if err != nil {
+			t.Fatalf("parse outer2: %v", err)
+		}
+
+		target2 := mustFind(target2Root, target2Src, "if (cond)", "if_statement")
+		outer2 := mustFind(outer2Root, outer2Src, "if (cond)", "if_statement")
+
+		m2 := NewMapping()
+		addIsomorphicPairs(
+			mustFind(target2, target2Src, "callA(a, b, c);", "expression_statement"),
+			mustFind(outer2, outer2Src, "callA(a, b, c);", "expression_statement"),
+			m2,
+		)
+		addIsomorphicPairs(
+			mustFind(target2, target2Src, "callB(d, e, f);", "expression_statement"),
+			mustFind(outer2, outer2Src, "callB(d, e, f);", "expression_statement"),
+			m2,
+		)
+		addIsomorphicPairs(
+			mustFind(target2, target2Src, "x();", "expression_statement"),
+			mustFind(outer2, outer2Src, "x();", "expression_statement"),
+			m2,
+		)
+
+		if hasHollowEnclosingControlFlow(target2, outer2, m2, jsRules) {
+			t.Fatal("expected hasHollowEnclosingControlFlow to allow outer when its own body owns the majority of target descendants")
+		}
+	})
+
+	t.Run("FullEngine_JS", func(t *testing.T) {
+		oldSrc := []byte(`function f(decl1, decl2, m) {
+    if (decl1 != null && decl2 != null) {
+        let diffScope = false;
+        if (m.src(decl1) != null && m.src(decl1) !== decl2) {
+            if (!m.src(decl1).contains(decl2)) {
+                diffScope = true;
+            }
+        } else if (m.dst(decl2) != null && m.dst(decl2) !== decl1) {
+            if (!m.dst(decl2).contains(decl1)) {
+                diffScope = true;
+            }
+        } else {
+            const name1 = getDeclName(decl1);
+            const name2 = getDeclName(decl2);
+            if (name1 !== "" && name2 !== "" && name1 !== name2 && m.src(decl1) !== decl2) {
+                diffScope = true;
+            }
+        }
+        if (diffScope) {
+            return -1.0;
+        }
+    }
+    return 0.0;
+}
+`)
+		newSrc := []byte(`function f(decl1, decl2, m) {
+    if (decl1 != null || decl2 != null) {
+        let diffScope = false;
+        if (decl1 == null || decl2 == null) {
+            diffScope = true;
+        } else {
+            const mappedDst = m.src(decl1);
+            const mappedSrc = m.dst(decl2);
+            if (mappedDst != null && mappedDst !== decl2) {
+                if (!mappedDst.contains(decl2)) {
+                    diffScope = true;
+                }
+            } else if (mappedSrc != null && mappedSrc !== decl1) {
+                if (!mappedSrc.contains(decl1)) {
+                    diffScope = true;
+                }
+            } else {
+                const name1 = getDeclName(decl1);
+                const name2 = getDeclName(decl2);
+                if (name1 !== "" && name2 !== "" && name1 !== name2 && mappedDst !== decl2) {
+                    diffScope = true;
+                }
+            }
+        }
+        if (diffScope) {
+            return -1.0;
+        }
+    }
+    return 0.0;
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.js")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.js")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"function f(decl1, decl2, m)", "function f(decl1, decl2, m)", "function_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"let diffScope = false;", "let diffScope = false;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (diffScope)", "if (diffScope)", "if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"return 0.0;", "return 0.0;")
+
+		// The newly added outer guard must remain unmapped.
+		testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(), "if (decl1 == null || decl2 == null)", "if_statement")
+
+		// The original if/else-if/else chain must map to the inner chain inside the else block.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (m.src(decl1) != null && m.src(decl1) !== decl2)",
+			"if (mappedDst != null && mappedDst !== decl2)",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (m.dst(decl2) != null && m.dst(decl2) !== decl1)",
+			"if (mappedSrc != null && mappedSrc !== decl1)",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"const name1 = getDeclName(decl1);",
+			"const name1 = getDeclName(decl1);")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"const name2 = getDeclName(decl2);",
+			"const name2 = getDeclName(decl2);")
+	})
+
+	t.Run("FullEngine_C", func(t *testing.T) {
+		oldSrc := []byte(`int f(void *decl1, void *decl2, Map *m) {
+    if (decl1 != NULL && decl2 != NULL) {
+        bool diffScope = false;
+        if (m_src(m, decl1) != NULL && m_src(m, decl1) != decl2) {
+            if (!contains(m_src(m, decl1), decl2)) {
+                diffScope = true;
+            }
+        } else if (m_dst(m, decl2) != NULL && m_dst(m, decl2) != decl1) {
+            if (!contains(m_dst(m, decl2), decl1)) {
+                diffScope = true;
+            }
+        } else {
+            const char *name1 = getDeclName(decl1);
+            const char *name2 = getDeclName(decl2);
+            if (name1[0] != '\0' && name2[0] != '\0' && strcmp(name1, name2) != 0 && m_src(m, decl1) != decl2) {
+                diffScope = true;
+            }
+        }
+        if (diffScope) {
+            return -1;
+        }
+    }
+    return 0;
+}
+`)
+		newSrc := []byte(`int f(void *decl1, void *decl2, Map *m) {
+    if (decl1 != NULL || decl2 != NULL) {
+        bool diffScope = false;
+        if (decl1 == NULL || decl2 == NULL) {
+            diffScope = true;
+        } else {
+            void *mappedDst = m_src(m, decl1);
+            void *mappedSrc = m_dst(m, decl2);
+            if (mappedDst != NULL && mappedDst != decl2) {
+                if (!contains(mappedDst, decl2)) {
+                    diffScope = true;
+                }
+            } else if (mappedSrc != NULL && mappedSrc != decl1) {
+                if (!contains(mappedSrc, decl1)) {
+                    diffScope = true;
+                }
+            } else {
+                const char *name1 = getDeclName(decl1);
+                const char *name2 = getDeclName(decl2);
+                if (name1[0] != '\0' && name2[0] != '\0' && strcmp(name1, name2) != 0 && mappedDst != decl2) {
+                    diffScope = true;
+                }
+            }
+        }
+        if (diffScope) {
+            return -1;
+        }
+    }
+    return 0;
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.c")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.c")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"int f(void *decl1, void *decl2, Map *m)", "int f(void *decl1, void *decl2, Map *m)", "function_definition")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"bool diffScope = false;", "bool diffScope = false;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (diffScope)", "if (diffScope)", "if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"return 0;", "return 0;")
+
+		testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(), "if (decl1 == NULL || decl2 == NULL)", "if_statement")
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (m_src(m, decl1) != NULL && m_src(m, decl1) != decl2)",
+			"if (mappedDst != NULL && mappedDst != decl2)",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (m_dst(m, decl2) != NULL && m_dst(m, decl2) != decl1)",
+			"if (mappedSrc != NULL && mappedSrc != decl1)",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"const char *name1 = getDeclName(decl1);",
+			"const char *name1 = getDeclName(decl1);")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"const char *name2 = getDeclName(decl2);",
+			"const char *name2 = getDeclName(decl2);")
+	})
+}
