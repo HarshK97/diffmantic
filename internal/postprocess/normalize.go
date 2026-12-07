@@ -705,6 +705,19 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 			return true
 		}
 		bodyRetention := computeMoveRetention(srcBody, dstBody, ms, r, evicted)
+		if bodyRetention < 0.25 {
+			// For if/else chains, an else/else-if branch may carry the surviving body
+			// even when the first then-branch was rewritten.
+			for _, ch := range src.Children {
+				if r.IsClause(ch.Type) || ch.FieldName() == "alternative" {
+					if altDst := ms.Src()[ch]; altDst != nil && dst.Contains(altDst) {
+						if altRet := computeMoveRetention(ch, altDst, ms, r, evicted); altRet > bodyRetention {
+							bodyRetention = altRet
+						}
+					}
+				}
+			}
+		}
 		if bodyRetention == 0.0 {
 			return true
 		}

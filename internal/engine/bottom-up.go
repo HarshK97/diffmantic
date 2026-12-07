@@ -1615,15 +1615,6 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 			n2 := getDeclarationName(target)
 			return n1 != "" && n2 != "" && n1 == n2
 		}
-		isExpr := (r != nil && r.IsExpression(outer.Type)) || (r == nil && rules.IsExpression(outer.Type))
-		if isExpr {
-			op1 := findOperatorGlue(outer, r)
-			op2 := findOperatorGlue(target, r)
-			if op1 != nil && op2 != nil {
-				return op1.Label == op2.Label
-			}
-			return true
-		}
 		if outerBody, targetBody := findBodyBlock(outer, r), findBodyBlock(target, r); outerBody != nil && targetBody != nil {
 			hasBodyOverlap := func(b1, b2 *treesitter.ASTNode) bool {
 				for _, d := range b1.Descendants() {
@@ -1639,6 +1630,15 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 			// Do not let an unmapped outer wrapper block inner when inner already owns target's body.
 			if innerBody := findBodyBlock(inner, r); innerBody != nil && hasBodyOverlap(innerBody, targetBody) {
 				return false
+			}
+			return true
+		}
+		isExpr := (r != nil && r.IsExpression(outer.Type)) || (r == nil && rules.IsExpression(outer.Type))
+		if isExpr {
+			op1 := findOperatorGlue(outer, r)
+			op2 := findOperatorGlue(target, r)
+			if op1 != nil && op2 != nil {
+				return op1.Label == op2.Label
 			}
 			return true
 		}
@@ -1823,7 +1823,40 @@ func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rul
 		return false
 	}
 	r = cmp.Or(r, rulesFor(t1))
-	if !TypesMatch(t1.Type, c.Type, r) || findBodyBlock(t1, r) == nil || findBodyBlock(c, r) == nil {
+	if !TypesMatch(t1.Type, c.Type, r) {
+		return false
+	}
+	isClause := (r != nil && r.IsClause(t1.Type)) || (r == nil && rules.IsClause(t1.Type))
+	if isClause {
+		checkHollowClause := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+			outerDesc := outer.Descendants()
+			for _, inner := range outerDesc {
+				if inner == outer || partnerMap[inner] != nil || !TypesMatch(target.Type, inner.Type, r) {
+					continue
+				}
+				innerMatches, outsideMatches := 0, 0
+				for _, d := range outerDesc {
+					p, ok := partnerMap[d]
+					if !ok || (p != target && !target.Contains(p)) {
+						continue
+					}
+					if d == inner || inner.Contains(d) {
+						innerMatches++
+					} else {
+						outsideMatches++
+					}
+				}
+				if innerMatches > 0 && innerMatches > outsideMatches*2 {
+					return true
+				}
+			}
+			return false
+		}
+		if checkHollowClause(c, t1, m.Dst()) || checkHollowClause(t1, c, m.Src()) {
+			return true
+		}
+	}
+	if findBodyBlock(t1, r) == nil || findBodyBlock(c, r) == nil {
 		return false
 	}
 

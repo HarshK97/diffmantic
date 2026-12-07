@@ -6270,3 +6270,109 @@ func f() float64 {
 			"name2 := getDeclarationName(decl2)")
 	})
 }
+
+func TestHasHollowEnclosingControlFlow_IfElseWrapperGuard_Rust(t *testing.T) {
+	oldSrc := []byte(`fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64 {
+    if decl1.is_some() && decl2.is_some() {
+        let mut diff_scope = false;
+        if m.src(decl1).is_some() && m.src(decl1) != decl2 {
+            if !m.src(decl1).unwrap().contains(decl2) {
+                diff_scope = true;
+            }
+        } else if m.dst(decl2).is_some() && m.dst(decl2) != decl1 {
+            if !m.dst(decl2).unwrap().contains(decl1) {
+                diff_scope = true;
+            }
+        } else {
+            let name1 = get_decl_name(decl1);
+            let name2 = get_decl_name(decl2);
+            if !name1.is_empty() && !name2.is_empty() && name1 != name2 && m.src(decl1) != decl2 {
+                diff_scope = true;
+            }
+        }
+        if diff_scope {
+            return -1.0;
+        }
+    }
+    0.0
+}
+`)
+	newSrc := []byte(`fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64 {
+    if decl1.is_some() || decl2.is_some() {
+        let mut diff_scope = false;
+        if decl1.is_none() || decl2.is_none() {
+            diff_scope = true;
+        } else {
+            let mapped_dst = m.src(decl1);
+            let mapped_src = m.dst(decl2);
+            if mapped_dst.is_some() && mapped_dst != decl2 {
+                if !mapped_dst.unwrap().contains(decl2) {
+                    diff_scope = true;
+                }
+            } else if mapped_src.is_some() && mapped_src != decl1 {
+                if !mapped_src.unwrap().contains(decl1) {
+                    diff_scope = true;
+                }
+            } else {
+                let name1 = get_decl_name(decl1);
+                let name2 = get_decl_name(decl2);
+                if !name1.is_empty() && !name2.is_empty() && name1 != name2 && mapped_dst != decl2 {
+                    diff_scope = true;
+                }
+            }
+        }
+        if diff_scope {
+            return -1.0;
+        }
+    }
+    0.0
+}
+`)
+
+	srcAST, err := treesitter.Parse(oldSrc, "test.rs")
+	if err != nil {
+		t.Fatalf("parse oldSrc: %v", err)
+	}
+	dstAST, err := treesitter.Parse(newSrc, "test.rs")
+	if err != nil {
+		t.Fatalf("parse newSrc: %v", err)
+	}
+	if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+		t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+	}
+
+	part := NewLinePartition(oldSrc, newSrc)
+	mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+	if mr == nil || mr.Mappings == nil {
+		t.Fatal("Match returned nil")
+	}
+	m := mr.Mappings
+
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64",
+		"fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64",
+		"function_item")
+
+	// The newly prepended guard if_expression must remain unmapped on the destination side.
+	testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(), "if decl1.is_none() || decl2.is_none()", "if_expression")
+
+	// The original inner if-else chain must map to the inner if-else chain inside the else block.
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"if m.src(decl1).is_some() && m.src(decl1) != decl2",
+		"if mapped_dst.is_some() && mapped_dst != decl2",
+		"if_expression")
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"if m.dst(decl2).is_some() && m.dst(decl2) != decl1",
+		"if mapped_src.is_some() && mapped_src != decl1",
+		"if_expression")
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"let name1 = get_decl_name(decl1);",
+		"let name1 = get_decl_name(decl1);")
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"let name2 = get_decl_name(decl2);",
+		"let name2 = get_decl_name(decl2);")
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"else if m.dst(decl2).is_some() && m.dst(decl2) != decl1",
+		"else if mapped_src.is_some() && mapped_src != decl1",
+		"else_clause")
+}
