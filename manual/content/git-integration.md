@@ -1,6 +1,6 @@
 ---
 title: Git
-description: Use diffm as your Git pager, pipe git diff/log streams, or configure per-extension drivers.
+description: Use diffm as your Git pager or pipe git diff and git log streams.
 ---
 
 # Git

@@ -18,7 +18,7 @@ No. `diffm` is built for reading diffs, not generating POSIX patches. Use `git d
 - A file exceeds `--size-limit` (default `1024` KB) or `--node-limit` (default `100000` CST nodes)
 - Tree-sitter hits more syntax errors than `--parse-error-limit` allows (default `0`)
 
-Binary files short-circuit with a `Binary files ... differ` notice instead of diffing lines (pass `--text` to force a text diff). Run `diffm -f json <old> <new>` and check `fallback_reason` if you want to see which fallback triggered.
+Binary files short-circuit with a `Binary files ... differ` notice instead of diffing lines. Run `diffm -f json <old> <new>` and check `fallback_reason` if you want to see which fallback triggered.
 
 ## What about parse errors?
 

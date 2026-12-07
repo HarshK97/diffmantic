@@ -25,7 +25,7 @@ Before parsing anything, `diffm` checks if AST diffing makes sense for the pair:
 
 | Check | Default limit | What happens |
 | :--- | :--- | :--- |
-| Binary files | Any | Prints `Binary files ... differ` (unless `--text`) |
+| Binary files | Any | Prints `Binary files ... differ` |
 | Merge conflict markers | Any | Falls back to line diff |
 | Unsupported or mismatched languages | `.go` vs `.txt`, etc. | Falls back to line diff |
 | File size or CST node count | Over 1 MB or 100,000 CST nodes | Falls back to line diff |
