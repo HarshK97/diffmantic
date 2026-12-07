@@ -23,7 +23,7 @@ description: Languages, Tree-sitter grammars, and file extensions supported by d
 
 ## Compressed suffixes
 
-If a filename ends with `.gz`, `.zst`, `.xz`, or `.bz2` (for example `main.go.zst` or `script.py.gz`), `diffm` inspects the inner extension to detect the language.
+If a filename ends with `.gz`, `.zst`, `.xz`, or `.bz2` (for example `main.go.zst` or `script.py.gz`), `diffm` inspects the inner extension to detect the language. This exists for Git `--textconv` filters, where Git passes the decompressed source bytes while keeping the original compressed filename. `diffm` does not decompress binary archives itself.
 
 ## Line-diff fallback
 

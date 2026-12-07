@@ -22,7 +22,6 @@ description: Schema v1 specification for diffm -f json, --ui, and --full output.
 | `version` | `string` | Schema version (`"v1"`) |
 | `is_binary` | `bool` | `true` when binary content is detected (omitted if `false`) |
 | `fallback_reason` | `string` | Set when AST diffing fell back to line diffing |
-| `fallback_annotation` | `string` | Human-readable fallback notice |
 | `actions` | `Action[]` | AST edit script operations |
 | `line_alignment` | `[int, int][]` | 0-indexed `[left_line, right_line]` pairs (`-1` for filler rows) |
 | `left_highlights` | `HighlightSpan[]` | Pre-resolved highlight spans for the left file |
