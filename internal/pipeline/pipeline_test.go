@@ -8,56 +8,50 @@ import (
 	"github.com/HarshK97/diffmantic/internal/testutil"
 )
 
-func TestPipeline_LineLimitFallback(t *testing.T) {
-	// Build a small Go file with 12 lines
-	var lines []string
-	for i := 0; i < 12; i++ {
-		lines = append(lines, "package main")
-	}
-	content := []byte(strings.Join(lines, "\n"))
+func TestPipeline_NodeLimitFallback(t *testing.T) {
+	src := []byte("package main\nfunc f() int {\n\tx := 1 + 2 + 3 + 4 + 5\n\treturn x\n}\n")
 
-	// With maxLines=10 and 12-line file, it should fall back to line diff (no AST).
-	res, err := Run(content, content, "main.go", "main.go", DiffOptions{
-		MaxASTFileLines: 10,
+	res, err := Run(src, src, "main.go", "main.go", DiffOptions{
+		MaxASTNodes: 5,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if res.SrcAST != nil || res.DstAST != nil {
-		t.Errorf("expected AST nil on line limit fallback, got non-nil")
+		t.Errorf("expected AST nil on node limit fallback, got non-nil")
 	}
 	if res.Envelope == nil {
-		t.Fatal("expected non-nil Envelope on line limit fallback")
+		t.Fatal("expected non-nil Envelope on node limit fallback")
 	}
-	if res.Envelope.FallbackReason != serialize.FallbackReasonLineLimit {
-		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonLineLimit, res.Envelope.FallbackReason)
+	if res.Envelope.FallbackReason != serialize.FallbackReasonNodeLimit {
+		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonNodeLimit, res.Envelope.FallbackReason)
 	}
-	expectedLineAnnotation := serialize.FormatFallbackAnnotationLineLimit(12)
-	if res.Envelope.FallbackAnnotation != expectedLineAnnotation {
-		t.Errorf("expected FallbackAnnotation %q, got %q", expectedLineAnnotation, res.Envelope.FallbackAnnotation)
+	if !strings.Contains(res.Envelope.FallbackAnnotation, "DIFFM_NODE_LIMIT") {
+		t.Errorf("expected FallbackAnnotation to mention DIFFM_NODE_LIMIT, got %q", res.Envelope.FallbackAnnotation)
 	}
 
-	// With DisableLineLimit=true, AST should parse regardless.
-	resUnlimited, err := Run(content, content, "main.go", "main.go", DiffOptions{
-		MaxASTFileLines:  10,
-		DisableLineLimit: true,
+	resUnlimited, err := Run(src, src, "main.go", "main.go", DiffOptions{
+		MaxASTNodes:      5,
+		DisableNodeLimit: true,
 	})
 	if err != nil {
-		t.Fatalf("unexpected error with disabled limit: %v", err)
+		t.Fatalf("unexpected error with disabled node limit: %v", err)
 	}
 	if resUnlimited.SrcAST == nil {
-		t.Errorf("expected AST parsed when line limit disabled")
+		t.Errorf("expected AST parsed when node limit disabled")
 	}
 
-	// With higher limit of 20, file has fewer lines - should parse as AST.
-	resHigher, err := Run(content, content, "main.go", "main.go", DiffOptions{
-		MaxASTFileLines: 20,
+	resUnderLimit, err := Run(src, src, "main.go", "main.go", DiffOptions{
+		MaxASTNodes: 500,
 	})
 	if err != nil {
-		t.Fatalf("unexpected error with higher limit: %v", err)
+		t.Fatalf("unexpected error under node limit: %v", err)
 	}
-	if resHigher.SrcAST == nil {
-		t.Errorf("expected AST parsed when file is under line limit")
+	if resUnderLimit.SrcAST == nil {
+		t.Errorf("expected AST parsed when under node limit")
+	}
+	if resUnderLimit.Envelope != nil && resUnderLimit.Envelope.FallbackReason != "" {
+		t.Errorf("expected no fallback under node limit, got %q", resUnderLimit.Envelope.FallbackReason)
 	}
 }
 

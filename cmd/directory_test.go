@@ -49,7 +49,6 @@ func TestProcessDirectoryJob(t *testing.T) {
 	ctx := t.Context()
 	diffOpts := pipeline.DiffOptions{
 		DisableSizeLimit: true,
-		DisableLineLimit: true,
 		EnvelopeOpts:     serialize.EnvelopeOptions{IncludeActions: true, IncludeAlignment: true, IncludeHighlights: true},
 	}
 	processDiffJob(ctx, &job, diffOpts, renderConfig{format: "unified"})
@@ -134,7 +133,7 @@ func TestRunDirectoryDiff_ConcurrentOrdering(t *testing.T) {
 		_, _ = buf.ReadFrom(r)
 	}()
 
-	runDirectoryDiff(rootCmd, dirA, dirB, "unified" /* ignoreComments */, false /* parseErrorLimit */, 0 /* sizeLimitKB */, 1024 /* lineLimitLines */, 10000 /* noPager */, true)
+	runDirectoryDiff(rootCmd, dirA, dirB, "unified" /* ignoreComments */, false /* parseErrorLimit */, 0 /* sizeLimitKB */, 1024 /* noPager */, true)
 
 	_ = w.Close()
 	<-readDone
@@ -206,7 +205,7 @@ func TestRunDirectoryDiff_HeterogeneousWorkload(t *testing.T) {
 		_, _ = buf.ReadFrom(r)
 	}()
 
-	hadErrors := runDirectoryDiff(rootCmd, dirA, dirB, "unified" /* ignoreComments */, false /* parseErrorLimit */, 0 /* sizeLimitKB */, 1024 /* lineLimitLines */, 10000 /* noPager */, true)
+	hadErrors := runDirectoryDiff(rootCmd, dirA, dirB, "unified" /* ignoreComments */, false /* parseErrorLimit */, 0 /* sizeLimitKB */, 1024 /* noPager */, true)
 
 	_ = w.Close()
 	<-readDone
@@ -234,7 +233,7 @@ func TestRunDirectoryDiff_HeterogeneousWorkload(t *testing.T) {
 
 // Non-existent directories should return an error status rather than calling os.Exit.
 func TestRunDirectoryDiff_ErrorPropagation(t *testing.T) {
-	hadErrors := runDirectoryDiff(rootCmd, "/non/existent/path/a", "/non/existent/path/b", "unified" /* ignoreComments */, false /* parseErrorLimit */, 0 /* sizeLimitKB */, 1024 /* lineLimitLines */, 10000 /* noPager */, true)
+	hadErrors := runDirectoryDiff(rootCmd, "/non/existent/path/a", "/non/existent/path/b", "unified" /* ignoreComments */, false /* parseErrorLimit */, 0 /* sizeLimitKB */, 1024 /* noPager */, true)
 	if !hadErrors {
 		t.Error("expected runDirectoryDiff to return true (hadErrors) for non-existent directories")
 	}

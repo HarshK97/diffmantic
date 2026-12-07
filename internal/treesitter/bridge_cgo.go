@@ -81,13 +81,32 @@ func getLanguageSymbols(langName string) (unsafe.Pointer, []string, error) {
 	return ptr, symbols, nil
 }
 
+// NodeLimitError is returned when a parsed CST exceeds the configured node limit.
+type NodeLimitError struct {
+	Count int
+}
+
+func (e *NodeLimitError) Error() string {
+	return fmt.Sprintf("ast node count %d exceeded limit", e.Count)
+}
+
 // ParseWithLanguage parses source bytes for a given language name.
 func ParseWithLanguage(src []byte, langName string) (*ASTNode, error) {
 	ptr, symbols, err := getLanguageSymbols(langName)
 	if err != nil {
 		return nil, err
 	}
-	return ParseWithNativeFlatBuffer(src, ptr, langName, symbols)
+	return parseWithNativeFlatBuffer(src, ptr, langName, symbols, 0)
+}
+
+// ParseWithNodeLimit parses source bytes for a given language name, aborting
+// before Go AST ingestion if the native flat-buffer node count exceeds maxNodes.
+func ParseWithNodeLimit(src []byte, langName string, maxNodes int) (*ASTNode, error) {
+	ptr, symbols, err := getLanguageSymbols(langName)
+	if err != nil {
+		return nil, err
+	}
+	return parseWithNativeFlatBuffer(src, ptr, langName, symbols, maxNodes)
 }
 
 // ParseCST parses source bytes into flat Tree-sitter nodes and symbols for CST debugging dumps.
@@ -183,9 +202,7 @@ func NativeLanguageFields(tsLangPtr unsafe.Pointer) []string {
 	return fields
 }
 
-// ParseWithNativeFlatBuffer parses source code using the native Tree-sitter engine
-// and converts the resulting flat buffer into an ASTNode tree.
-func ParseWithNativeFlatBuffer(src []byte, tsLangPtr unsafe.Pointer, langName string, symbols []string) (*ASTNode, error) {
+func parseWithNativeFlatBuffer(src []byte, tsLangPtr unsafe.Pointer, langName string, symbols []string, maxNodes int) (*ASTNode, error) {
 	if tsLangPtr == nil {
 		return nil, errors.New("nil native language pointer")
 	}
@@ -211,6 +228,10 @@ func ParseWithNativeFlatBuffer(src []byte, tsLangPtr unsafe.Pointer, langName st
 
 	// Release the C flat buffer on return, even if ingestion panics.
 	defer C.free_flat_ast(res)
+
+	if maxNodes > 0 && int(res.node_count) > maxNodes {
+		return nil, &NodeLimitError{Count: int(res.node_count)}
+	}
 
 	var nodes []FlatNode
 	if res.node_count > 0 && res.nodes_ptr != nil {

@@ -33,7 +33,6 @@ func runDirectoryDiff(
 	ignoreComments bool,
 	parseErrorLimit int,
 	sizeLimitKB int,
-	lineLimitLines int,
 	noPager bool,
 ) (hadErrors bool) {
 	filesA, err := listDirectoryFiles(dirA)
@@ -202,13 +201,14 @@ func runDirectoryDiff(
 		sbsOpts:     sbsOpts,
 	}
 
+	nodeLimit := resolveNodeLimit(cmd)
 	diffOpts := pipeline.DiffOptions{
 		ParseErrorLimit:  parseErrorLimit,
 		IgnoreComments:   ignoreComments,
 		DisableSizeLimit: sizeLimitKB <= 0,
 		MaxASTFileSize:   sizeLimitKB * 1024,
-		DisableLineLimit: lineLimitLines <= 0,
-		MaxASTFileLines:  lineLimitLines,
+		DisableNodeLimit: nodeLimit <= 0,
+		MaxASTNodes:      nodeLimit,
 		EnvelopeOpts:     opts,
 	}
 

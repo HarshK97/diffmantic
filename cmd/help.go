@@ -225,9 +225,9 @@ func RenderLongHelp(cmd *cobra.Command, colorize bool) string {
 	buf.WriteString("    " + bold("DIFFM_SIZE_LIMIT") + "\n")
 	buf.WriteString("        Maximum file size in KB for AST parsing before fallback (0 to disable,\n")
 	buf.WriteString("        default: 1024).\n\n")
-	buf.WriteString("    " + bold("DIFFM_LINE_LIMIT") + "\n")
-	buf.WriteString("        Maximum line count for AST parsing before fallback (0 to disable,\n")
-	buf.WriteString("        default: 10000).\n\n")
+	buf.WriteString("    " + bold("DIFFM_NODE_LIMIT") + "\n")
+	buf.WriteString("        Maximum CST node count before fallback (0 to disable,\n")
+	buf.WriteString("        default: 100000).\n\n")
 	buf.WriteString("    " + bold("DIFFM_NO_PAGER") + "\n")
 	buf.WriteString("        If set to any non-empty value, disables the interactive terminal pager.\n\n")
 
@@ -395,8 +395,8 @@ func flagPlaceholder(f *pflag.Flag) string {
 		return "<n>"
 	case "size-limit":
 		return "<kb>"
-	case "line-limit":
-		return "<lines>"
+	case "node-limit":
+		return "<n>"
 	case "wrap-width":
 		return "<cols>"
 	case "tab-width":
