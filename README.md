@@ -7,7 +7,7 @@
     <a href="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml"><img src="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/HarshK97/diffmantic/releases/latest"><img src="https://img.shields.io/github/v/release/HarshK97/diffmantic?label=release" alt="Latest Release"></a>
     <a href="https://github.com/HarshK97/diffmantic/blob/main/LICENSE"><img src="https://img.shields.io/github/license/HarshK97/diffmantic" alt="License: MIT"></a>
-    <a href="https://pkg.go.dev/github.com/HarshK97/diffmantic"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go Version"></a>
+    <a href="https://github.com/HarshK97/diffmantic/blob/main/go.mod"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go Version"></a>
   </p>
 </p>
 
@@ -26,6 +26,7 @@
 ```bash
 # Install script (Linux / macOS)
 curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh
+```
 
 This installs the `diffm` binary to `~/.local/bin`. Make sure it's in your `$PATH`.
 
@@ -38,7 +39,6 @@ curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh
 # Install a specific version
 curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh -s -- --version=v0.19.0
 ```
-
 
 ### Homebrew
 
@@ -141,7 +141,7 @@ In Git pager mode, combined diffs (`diff --cc` / `diff --combined`) pass straigh
 
 ### Can I use diffmantic as an editor backend?
 
-Yes. `diffm -f json` (`--ui`, `--full`) outputs a stable `v1` schema with AST actions, line alignment, and character highlight spans (see [JSON Schema](manual/content/json-schema.md)):
+Yes. `diffm -f json` (`--ui`, `--full`) outputs a stable `v1` schema with AST actions, line alignment, and character highlight spans (see [JSON Schema](manual/content/json-schema.md)).
 
 ## Editor Integrations
 
