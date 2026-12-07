@@ -36,7 +36,6 @@ description: Complete reference for diffm command-line flags, environment variab
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--cached` | `false` | Show only staged changes in Git mode |
-| `--pager` | `false` | Process incoming Git diff stream from stdin |
 | `--textconv` | `false` | Run Git `textconv` filters when comparing binary files |
 | `--ui` | `false` | Include line alignment and highlight spans in `-f json` |
 | `--full` | `false` | Include actions, line alignment, and highlight spans in `-f json` |
@@ -64,8 +63,7 @@ Command-line flags always override environment variables.
 | `DIFFM_PARSE_ERROR_LIMIT` | Default `--parse-error-limit` |
 | `DIFFM_SIZE_LIMIT` | Default `--size-limit` (KB) |
 | `DIFFM_NODE_LIMIT` | Default `--node-limit` |
-| `DIFFM_PAGER` | Pager command to use (overrides `$GIT_PAGER` and `$PAGER`) |
-| `DIFFM_NO_PAGER` | Any non-empty value disables the pager |
+| `DIFFM_PAGER` | Pager command to use (overrides `$GIT_PAGER` and `$PAGER`; set to `cat`, `none`, or `never` to disable) |
 
 ## Exit status
 

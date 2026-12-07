@@ -28,7 +28,7 @@ git config --global pager.log  diffm
 
 If you prefer unified diffs by default, pass `-u` (for example `pager.diff = diffm -u`). Non-interactive environments (scripts, pipes, CI) bypass the pager and get standard Git output.
 
-`diffm` resolves your underlying terminal pager in order: `$DIFFM_PAGER`, `$GIT_PAGER`, `core.pager`, `$PAGER`, then `less -RFX`.
+`diffm` resolves your underlying terminal pager in order: `$DIFFM_PAGER`, `$GIT_PAGER`, `core.pager`, `$PAGER`, then `less -RFX` (set `DIFFM_PAGER=cat` or `none` to disable).
 
 ## Piped Git streams
 
@@ -40,7 +40,7 @@ git log -p -n 5 | diffm
 git show HEAD | diffm
 ```
 
-`diffm` intercepts `diff --git` hunks, fetches the underlying blobs via Git, and passes commit headers and log metadata through as-is. Pass `--pager` to force stream mode explicitly when reading from stdin.
+`diffm` intercepts `diff --git` hunks, fetches the underlying blobs via Git, and passes commit headers and log metadata through as-is.
 
 ## External diff driver (legacy)
 

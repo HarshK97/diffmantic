@@ -181,7 +181,7 @@ func renderGitPagerExample(absIn string, opts buildOptions) (*landingExample, er
 	}
 
 	runPager := func(format string, width int) (string, error) {
-		c := exec.Command(bin, "--pager", "-f", format, "--color=always")
+		c := exec.Command(bin, "-f", format, "--color=always")
 		c.Dir = tmpDir
 		c.Env = append(cleanDiffmEnv(width), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		c.Stdin = bytes.NewReader(patchStream)
@@ -189,7 +189,7 @@ func renderGitPagerExample(absIn string, opts buildOptions) (*landingExample, er
 		c.Stdout = &out
 		c.Stderr = &errBuf
 		if err := c.Run(); err != nil {
-			return "", fmt.Errorf("diffm --pager (%s): %w (%s)", format, err, strings.TrimSpace(errBuf.String()))
+			return "", fmt.Errorf("diffm stream (%s): %w (%s)", format, err, strings.TrimSpace(errBuf.String()))
 		}
 		return ansiToHTML(strings.TrimRight(out.String(), "\n")), nil
 	}
