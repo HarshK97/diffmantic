@@ -5,13 +5,18 @@ All notable changes to Diffmantic will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.19.0] - 2026-12-07
 
-### Performance
-- Sped up bottom-up AST matching on large files (like multi-thousand-line TSX diffs) by stopping redundant ancestor walks once an ancestor node has already been visited and skipping repeated language rule lookups.
+### Diffing
+- Added word-level diffing for string literals, keeping unchanged text and quotes quiet on single-line, multiline, and moved strings.
+- Replaced `--line-limit` / `DIFFM_LINE_LIMIT` with a 100k CST node limit (`--node-limit` / `DIFFM_NODE_LIMIT`) so sparse large files keep structural diffs while dense files fall back cleanly.
+- Faster AST parsing and matching via slab-allocated AST nodes, `O(1)` subtree containment checks, and cached per-node lookups.
+- Improved matching and move isolation for closures, `if`/`else` guards and init statements, delimited siblings, variable declarations, and comment anchors.
 
-### Fixed
-- Adding or deleting code beneath an unchanged comment (like inserting a `use` import under a file header, or adding or removing a statement under a block comment) won't mark the comment as deleted and re-added anymore. Comments separated by a blank line don't bind to the code below them, and unchanged comments above changed imports or adjacent statements stay matched as context.
+### Display
+- Unified diffs now share the same `path [+ins -del ~upd]` file banner and stats as side-by-side diffs.
+- Moved edits (`move_update`) now render in italic yellow so edits inside moved code stand out clearly.
+- Lowered side-by-side minimum column width from 35 to 25 columns and improved stacking for unmapped multi-line statements.
 
 ## [0.18.0] - 2026-11-29
 
@@ -541,7 +546,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Initial baseline release security check.
 
-[Unreleased]: https://github.com/HarshK97/diffmantic/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/HarshK97/diffmantic/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/HarshK97/diffmantic/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/HarshK97/diffmantic/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/HarshK97/diffmantic/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/HarshK97/diffmantic/compare/v0.15.0...v0.16.0
