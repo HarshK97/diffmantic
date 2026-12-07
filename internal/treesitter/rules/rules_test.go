@@ -1080,3 +1080,13 @@ func TestRulesIsSelector(t *testing.T) {
 		}
 	})
 }
+
+func TestRustRules_SuperKeywordAndConstBlock(t *testing.T) {
+	r := Get("rust")
+	if !r.IsKeyword("super", "super") {
+		t.Errorf("expected rust IsKeyword(\"super\", \"super\") to be true")
+	}
+	if !r.IsBlock("const_block") {
+		t.Errorf("expected rust IsBlock(\"const_block\") to be true")
+	}
+}

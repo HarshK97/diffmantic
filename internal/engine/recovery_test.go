@@ -4665,3 +4665,49 @@ func clamp(v, lo, hi int) int {
 		)
 	})
 }
+
+func TestRustSuperKeyword_UnrelatedLetNotPaired(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`fn compute() {
+    let keep_before = 1;
+    let old_val = super::alpha();
+    let keep_after = 2;
+}
+`)
+		newSrc := []byte(`fn compute() {
+    let keep_before = 1;
+    let new_res = super::beta();
+    let keep_after = 2;
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// super is a keyword and must not act as a shared substantive leaf pairing unrelated let declarations.
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), "let old_val = super::alpha();")
+		testutil.AssertUnmappedText(t, dstAST, newSrc, mr.Mappings.Dst(), "let new_res = super::beta();")
+
+		// Key context anchors remain mapped.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "fn compute()", "fn compute()")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "let keep_before = 1;", "let keep_before = 1;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "let keep_after = 2;", "let keep_after = 2;")
+	})
+}
