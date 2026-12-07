@@ -366,6 +366,9 @@ func canPairSandwichedNode(c1, c2, parent *treesitter.ASTNode, m *Mapping, r *ru
 		if !TypesMatch(w1.Type, w2.Type, r) {
 			return false
 		}
+		if findBodyBlock(w1, r) != nil || findBodyBlock(w2, r) != nil {
+			return false
+		}
 
 		sim := max(substantiveLeafSimilarity(c1, c2, r), substantiveLeafSimilarity(w1, w2, r))
 		if sim > 0 {
@@ -1167,6 +1170,15 @@ func uniqueTypePairs(
 			// Skip body-bearing statements (like if/for) when headers don't match and no children are mapped yet.
 			hasBodyBlock := findBodyBlock(n1, r) != nil && findBodyBlock(n2, r) != nil
 			if isStmt && hasBodyBlock && !isomorphicHeader(n1, n2, r) && !labelIsomorphic(n1, n2) && diceSrc == 0.0 {
+				continue
+			}
+			// Never let a hollow outer control-flow guard steal an inner construct in SimpleRecovery.
+			cf1, cf2 := n1, n2
+			if r != nil && r.IsExpressionStatement(cf1.Type) && r.IsExpressionStatement(cf2.Type) {
+				cf1 = unwrapTransparentWrapper(statementPrimaryChild(cf1, r), r)
+				cf2 = unwrapTransparentWrapper(statementPrimaryChild(cf2, r), r)
+			}
+			if hasHollowEnclosingControlFlow(cf1, cf2, m, r) {
 				continue
 			}
 			isCall := (r != nil && r.IsCall(n1.Type)) || (r == nil && rules.IsCall(n1.Type))

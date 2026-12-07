@@ -5158,3 +5158,128 @@ func f() float64 {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestIfElseWrapperGuard_Visual_Rust(t *testing.T) {
+	src := `fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64 {
+    if decl1.is_some() && decl2.is_some() {
+        let mut diff_scope = false;
+        if m.src(decl1).is_some() && m.src(decl1) != decl2 {
+            if !m.src(decl1).unwrap().contains(decl2) {
+                diff_scope = true;
+            }
+        } else if m.dst(decl2).is_some() && m.dst(decl2) != decl1 {
+            if !m.dst(decl2).unwrap().contains(decl1) {
+                diff_scope = true;
+            }
+        } else {
+            let name1 = get_decl_name(decl1);
+            let name2 = get_decl_name(decl2);
+            if !name1.is_empty() && !name2.is_empty() && name1 != name2 && m.src(decl1) != decl2 {
+                diff_scope = true;
+            }
+        }
+        if diff_scope {
+            return -1.0;
+        }
+    }
+    0.0
+}
+`
+	dst := `fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64 {
+    if decl1.is_some() || decl2.is_some() {
+        let mut diff_scope = false;
+        if decl1.is_none() || decl2.is_none() {
+            diff_scope = true;
+        } else {
+            let mapped_dst = m.src(decl1);
+            let mapped_src = m.dst(decl2);
+            if mapped_dst.is_some() && mapped_dst != decl2 {
+                if !mapped_dst.unwrap().contains(decl2) {
+                    diff_scope = true;
+                }
+            } else if mapped_src.is_some() && mapped_src != decl1 {
+                if !mapped_src.unwrap().contains(decl1) {
+                    diff_scope = true;
+                }
+            } else {
+                let name1 = get_decl_name(decl1);
+                let name2 = get_decl_name(decl2);
+                if !name1.is_empty() && !name2.is_empty() && name1 != name2 && mapped_dst != decl2 {
+                    diff_scope = true;
+                }
+            }
+        }
+        if diff_scope {
+            return -1.0;
+        }
+    }
+    0.0
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "a.rs", "b.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64 {
+    if decl1.is_some() <upd>&&</upd> decl2.is_some() {
+        let mut diff_scope = false;
+        <mov>if </mov><del>m.src(decl1).</del><mov>is_some() && </mov><del>m.src(decl1)</del><mov> != decl2 {</mov>
+            <mov>if !</mov><del>m.src(decl1).</del><mov>unwrap().contains(decl2)</mov> <del>{</del>
+                <mov>diff_scope = true;</mov>
+            <del>}</del>
+        <mov>} else if </mov><del>m.dst(decl2).</del><mov>is_some() && </mov><del>m.dst(decl2)</del><mov> != decl1 {</mov>
+            <mov>if !</mov><del>m.dst(decl2).</del><mov>unwrap().contains(decl1)</mov> <del>{</del>
+                <mov1>diff_scope = true;</mov1>
+            <del>}</del>
+        <mov>} else {</mov>
+<mov>            let name1 = get_decl_name(decl1);</mov>
+<mov>            let name2 = get_decl_name(decl2);</mov>
+<mov>            if !name1.is_empty() && !name2.is_empty() && name1 != name2 && </mov><del>m.src(decl1)</del><mov> != decl2 {</mov>
+<mov>                diff_scope = true;</mov>
+<mov>            }</mov>
+<mov>        }</mov>
+        if diff_scope {
+            return -1.0;
+        }
+    }
+    0.0
+}
+`
+	expectedRight := `fn f(decl1: Option<&Node>, decl2: Option<&Node>, m: &Mapping) -> f64 {
+    if decl1.is_some() <upd>||</upd> decl2.is_some() {
+        let mut diff_scope = false;
+        <ins>if decl1.is_none() || decl2.is_none() {</ins>
+<ins>            diff_scope = true;</ins>
+<ins>        } else {</ins>
+            <ins>let mapped_dst = m.src(decl1);</ins>
+            <ins>let mapped_src = m.dst(decl2);</ins>
+            <mov>if </mov><ins>mapped_dst.</ins><mov>is_some() && </mov><ins>mapped_dst</ins><mov> != decl2 {</mov>
+                <mov>if !</mov><ins>mapped_dst.</ins><mov>unwrap().contains(decl2) </mov><ins>{</ins>
+                    <mov1>diff_scope = true;</mov1>
+                <ins>}</ins>
+            <mov>} else if </mov><ins>mapped_src.</ins><mov>is_some() && </mov><ins>mapped_src</ins><mov> != decl1 {</mov>
+                <mov>if !</mov><ins>mapped_src.</ins><mov>unwrap().contains(decl1) </mov><ins>{</ins>
+                    <mov>diff_scope = true;</mov>
+                <ins>}</ins>
+            <mov>} else {</mov>
+<mov>                let name1 = get_decl_name(decl1);</mov>
+<mov>                let name2 = get_decl_name(decl2);</mov>
+<mov>                if !name1.is_empty() && !name2.is_empty() && name1 != name2 && </mov><ins>mapped_dst</ins><mov> != decl2 {</mov>
+<mov>                    diff_scope = true;</mov>
+<mov>                }</mov>
+<mov>            }</mov>
+        <ins>}</ins>
+        if diff_scope {
+            return -1.0;
+        }
+    }
+    0.0
+}
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
