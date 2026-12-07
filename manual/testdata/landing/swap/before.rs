@@ -1,14 +1,17 @@
-pub fn process(port: u16) -> Result<u16, &'static str> {
-    if port == 0 {
-        return Err("port must be non-zero");
+async fn handle_webhook(
+    state: &AppState,
+    req: WebhookReq,
+) -> Result<Status, Error> {
+    for event in &req.events {
+        let tenant = state.tenants.find(&req.org_id)?;
+        if event.is_paid() {
+            dispatch_invoice(tenant, event).await?;
+        }
     }
-    Ok(port)
-}
-
-pub fn default_host() -> &'static str {
-    "127.0.0.1"
-}
-
-pub fn default_timeout() -> u64 {
-    30
+    let req_id = req.header("x-request-id");
+    let sig = req.header("x-signature");
+    verify_hmac(&state.secret, sig, &req.body)?;
+    state.metrics.incr("webhook.received");
+    audit_log(req_id, &req.org_id);
+    Ok(Status::Accepted)
 }

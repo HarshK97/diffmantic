@@ -38,6 +38,8 @@ func isDiffmFence(info string) bool {
 type landingExample struct {
 	Title           string
 	Description     string
+	GitDiffCommand  string
+	GitDiffHTML     template.HTML
 	Command         string
 	UnifiedCommand  string
 	DiffHTML        template.HTML
@@ -56,25 +58,28 @@ func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, e
 	}
 
 	defs := []struct {
-		dir   string
-		old   string
-		new   string
-		title string
-		desc  string
+		dir        string
+		old        string
+		new        string
+		title      string
+		desc       string
+		compareGit bool
 	}{
 		{
-			dir:   "move-edit",
-			old:   "before.ts",
-			new:   "after.ts",
-			title: "Moved and edited in one pass",
-			desc:  "The coupon guard moves up before computing tax in cyan, while subtotal switches to cart.subtotal and \"10%\" updates to \"15%\" in yellow.",
+			dir:        "move-edit",
+			old:        "before.ts",
+			new:        "after.ts",
+			title:      "Moved and edited in one pass",
+			desc:       "git diff treats the reordered lines as disconnected deletions and additions. diffm tracks the coupon guard moving up in cyan, while subtotal switches to cart.subtotal and \"10%\" updates to \"15%\" in yellow.",
+			compareGit: true,
 		},
 		{
-			dir:   "swap",
-			old:   "before.rs",
-			new:   "after.rs",
-			title: "2-color move tracking with move badges",
-			desc:  "process moves from line 1 to line 16 in cyan (→ L16 / ↳ L1), while the extracted validation block diverges into validate_port in magenta.",
+			dir:        "swap",
+			old:        "before.rs",
+			new:        "after.rs",
+			title:      "2-color move tracking",
+			desc:       "git diff turns the moved loop and hoisted tenant lookup into disconnected red deletions and green additions. diffm tracks the for loop moving down in cyan while highlighting let tenant hoisting out of the loop in magenta.",
+			compareGit: true,
 		},
 		{
 			dir:   "comments-strings",
@@ -96,14 +101,23 @@ func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, e
 		if err != nil {
 			return nil, fmt.Errorf("render unified landing example %s: %w", d.dir, err)
 		}
-		examples = append(examples, landingExample{
+		ex := landingExample{
 			Title:           d.title,
 			Description:     d.desc,
 			Command:         "diffm " + d.old + " " + d.new,
 			UnifiedCommand:  "diffm -u " + d.old + " " + d.new,
 			DiffHTML:        template.HTML(sbs),
 			DiffUnifiedHTML: template.HTML(uni),
-		})
+		}
+		if d.compareGit {
+			gitHTML, err := runGitDiffHTMLInDir(exDir, d.old, d.new)
+			if err != nil {
+				return nil, fmt.Errorf("render git diff for %s: %w", d.dir, err)
+			}
+			ex.GitDiffCommand = "git diff --no-index " + d.old + " " + d.new
+			ex.GitDiffHTML = template.HTML(gitHTML)
+		}
+		examples = append(examples, ex)
 	}
 	return examples, nil
 }
@@ -129,11 +143,11 @@ func renderGitPagerExample(absIn string, opts buildOptions) (*landingExample, er
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=Harsh Kapse",
-		"GIT_AUTHOR_EMAIL=harsh@diffmantic.dev",
+		"GIT_AUTHOR_EMAIL=harshkapse.dev@gmail.com",
 		"GIT_COMMITTER_NAME=Harsh Kapse",
-		"GIT_COMMITTER_EMAIL=harsh@diffmantic.dev",
-		"GIT_AUTHOR_DATE=2026-12-02T14:30:00Z",
-		"GIT_COMMITTER_DATE=2026-12-02T14:30:00Z",
+		"GIT_COMMITTER_EMAIL=harshkapse.dev@gmail.com",
+		"GIT_AUTHOR_DATE=2026-12-07T13:45:00+05:30",
+		"GIT_COMMITTER_DATE=2026-12-07T13:45:00+05:30",
 	)
 
 	runGit := func(args ...string) ([]byte, error) {
@@ -152,26 +166,66 @@ func renderGitPagerExample(absIn string, opts buildOptions) (*landingExample, er
 	if _, err := runGit("init", "-q"); err != nil {
 		return nil, err
 	}
-	filePath := filepath.Join(tmpDir, "cache.go")
-	v1 := "package cache\n\nfunc clearCache() {\n\tstore = map[string]entry{}\n}\n\nfunc get(k string) (string, bool) {\n\tv, ok := store[k]\n\treturn v.val, ok\n}\n"
+	filePath := filepath.Join(tmpDir, "handler.go")
+	v1 := `package api
+
+func HandleJob(w http.ResponseWriter, r *http.Request) {
+	body, err := readBody(r.Body, 1<<20)
+	if err != nil {
+		http.Error(w, "invalid request payload", 400)
+		return
+	}
+	var job JobPayload
+	if err := json.Unmarshal(body, &job); err != nil {
+		http.Error(w, "malformed json payload", 400)
+		return
+	}
+	if !verifyToken(r.Header.Get("X-API-Key")) {
+		metrics.Incr("auth.rejected", r.RemoteAddr)
+		http.Error(w, "unauthorized request", 401)
+		return
+	}
+	enqueueJob(r.Context(), job)
+}
+`
 	if err := os.WriteFile(filePath, []byte(v1), 0o600); err != nil {
 		return nil, err
 	}
-	if _, err := runGit("add", "cache.go"); err != nil {
+	if _, err := runGit("add", "handler.go"); err != nil {
 		return nil, err
 	}
-	if _, err := runGit("commit", "-q", "-m", "cache: initial store"); err != nil {
+	if _, err := runGit("commit", "-q", "-m", "api: initial job webhook handler"); err != nil {
 		return nil, err
 	}
 
-	v2 := "package cache\n\nfunc get(k string) (string, bool) {\n\tv, ok := store[k]\n\tif !ok || v.expired() {\n\t\treturn \"\", false\n\t}\n\treturn v.val, true\n}\n\nfunc clearCache() {\n\tstore = map[string]entry{}\n}\n"
+	v2 := `package api
+
+func HandleJob(w http.ResponseWriter, r *http.Request) {
+	if !verifyToken(r.Header.Get("X-API-Key")) {
+		metrics.Incr("auth.rejected", r.RemoteAddr)
+		http.Error(w, "forbidden: invalid key", 403)
+		return
+	}
+	body, err := readBody(r.Body, 2<<20)
+	if err != nil {
+		http.Error(w, "invalid request payload", 400)
+		return
+	}
+	var job JobPayload
+	if err := json.Unmarshal(body, &job); err != nil {
+		http.Error(w, "malformed json payload", 400)
+		return
+	}
+	enqueueJob(r.Context(), job)
+}
+`
 	if err := os.WriteFile(filePath, []byte(v2), 0o600); err != nil {
 		return nil, err
 	}
-	if _, err := runGit("add", "cache.go"); err != nil {
+	if _, err := runGit("add", "handler.go"); err != nil {
 		return nil, err
 	}
-	if _, err := runGit("commit", "-q", "-m", "cache: reject expired entries in get"); err != nil {
+	if _, err := runGit("commit", "-q", "-m", "api: hoist token check before body read"); err != nil {
 		return nil, err
 	}
 
@@ -487,6 +541,35 @@ func runDiffmHTMLInDir(bin, dir, oldPath, newPath, format string, width int) (st
 
 	rendered := strings.TrimRight(stdout.String(), "\n")
 	return ansiToHTML(rendered), nil
+}
+
+func runGitDiffHTMLInDir(dir, oldPath, newPath string) (string, error) {
+	cmd := exec.Command("git", "-c", "color.diff=always", "diff", "--no-index", "--", oldPath, newPath)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = cleanDiffmEnv(defaultDocDiffWidth)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return "", fmt.Errorf("run git diff: %w (%s)", err, strings.TrimSpace(stderr.String()))
+		}
+	}
+
+	raw := strings.TrimRight(stdout.String(), "\n")
+	// Strip the 4-line git diff --no-index file header so the preview starts at @@.
+	if idx := strings.Index(raw, "@@"); idx >= 0 {
+		if lineStart := strings.LastIndex(raw[:idx], "\n"); lineStart >= 0 {
+			raw = raw[lineStart+1:]
+		} else {
+			raw = raw[idx:]
+		}
+	}
+	return ansiToHTML(raw), nil
 }
 
 func resolveDiffmBinary(absIn, explicit string) (string, error) {

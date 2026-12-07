@@ -81,6 +81,12 @@
                 <h3>{{.Title}}</h3>
                 <p>{{.Description}}</p>
               </div>
+              {{if .GitDiffHTML}}
+              <div class="hero-diff hero-diff-git" aria-label="{{.Title}} git diff output">
+                <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.GitDiffCommand}}</div>
+                <pre class="hero-diff-pre"><code>{{.GitDiffHTML}}</code></pre>
+              </div>
+              {{end}}
               <div class="hero-diff hero-diff-sbs" aria-label="{{.Title}} diff preview">
                 <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.Command}}</div>
                 <pre class="hero-diff-pre"><code>{{.DiffHTML}}</code></pre>

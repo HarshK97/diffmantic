@@ -1470,6 +1470,11 @@ button:focus-visible {
   line-height: 20px;
 }
 
+.hero-diff-git {
+  border-style: dashed;
+  opacity: 0.9;
+}
+
 .lang-pills {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
