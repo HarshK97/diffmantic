@@ -36,7 +36,7 @@ func getTTL(mode string) int {
 }
 ```
 
-When a second pane would just be empty space (a new or deleted file, a pure-addition/deletion hunk, or a terminal narrower than 80 columns), `-f sbs` automatically switches that hunk to a single-column **hybrid** layout:
+When a second pane would just be empty space (a new or deleted file, or a pure-addition/deletion hunk), `-f sbs` automatically switches that hunk to a single-column **hybrid** layout (and on terminals narrower than 80 columns, `-f sbs` falls back to unified mode unless `--force-sbs` is passed):
 
 ```diffm lang=go cmd="diffm -f sbs before.go after.go"
 package cache

@@ -64,7 +64,7 @@ Each entry in `left_highlights` and `right_highlights` is serialized as a 4-elem
 | :--- | :--- |
 | `"parse_error"` | Tree-sitter parse errors exceeded `--parse-error-limit` |
 | `"file_size_limit"` | File exceeded `--size-limit` |
-| `"line_limit"` | File exceeded `--line-limit` |
+| `"node_limit"` | File exceeded `--node-limit` |
 | `"merge_conflict"` | Unresolved Git merge conflict markers detected |
 | `"unsupported_language"` | File extension has no Tree-sitter grammar |
 | `"mismatched_languages"` | Left and right files have different languages |

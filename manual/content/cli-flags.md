@@ -28,7 +28,7 @@ description: Complete reference for diffm command-line flags, environment variab
 | `-C`, `--ignore-comments` | `false` | Ignore all comments when diffing |
 | `--show-style-changes` | `false` | Show whitespace-only or formatting shifts |
 | `--size-limit <kb>` | `1024` | Max file size in KB before line-diff fallback (`0` disables) |
-| `--line-limit <lines>` | `10000` | Max line count before line-diff fallback (`0` disables) |
+| `--node-limit <n>` | `100000` | Max CST node count before line-diff fallback (`0` disables) |
 | `-e`, `--parse-error-limit <n>` | `0` | Max Tree-sitter parse errors allowed before fallback |
 
 ## Git and JSON
@@ -63,7 +63,7 @@ Command-line flags always override environment variables.
 | `DIFFM_SHOW_STYLE_CHANGES` | Boolean (`1`, `true`, `yes`) for `--show-style-changes` |
 | `DIFFM_PARSE_ERROR_LIMIT` | Default `--parse-error-limit` |
 | `DIFFM_SIZE_LIMIT` | Default `--size-limit` (KB) |
-| `DIFFM_LINE_LIMIT` | Default `--line-limit` |
+| `DIFFM_NODE_LIMIT` | Default `--node-limit` |
 | `DIFFM_PAGER` | Pager command to use (overrides `$GIT_PAGER` and `$PAGER`) |
 | `DIFFM_NO_PAGER` | Any non-empty value disables the pager |
 

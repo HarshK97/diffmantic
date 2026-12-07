@@ -12,7 +12,7 @@ Regular diff tools compare files line by line. Move a function or rename a varia
 ```mermaid
 flowchart TD
     A["Two files"] --> B["1. Pre-flight checks"]
-    B -->|"binary, too big, unsupported"| F["Line diff fallback"]
+    B -->|"conflicts, too big, unsupported"| F["Line diff fallback"]
     B --> C["2. Parse and lock untouched code"]
     C --> D["3. Match what changed (top-down + bottom-up)"]
     D --> E["4. Filter fake moves"]
@@ -25,10 +25,11 @@ Before parsing anything, `diffm` checks if AST diffing makes sense for the pair:
 
 | Check | Default limit | What happens |
 | :--- | :--- | :--- |
-| Binary files or conflict markers | Any | Falls back to line diff |
+| Binary files | Any | Prints `Binary files ... differ` (unless `--text`) |
+| Merge conflict markers | Any | Falls back to line diff |
 | Unsupported or mismatched languages | `.go` vs `.txt`, etc. | Falls back to line diff |
-| File size or line count | Over 1 MB or 10,000 lines | Falls back to line diff |
-| Too many syntax errors | Exceeds parse-error limit | Falls back to line diff |
+| File size or CST node count | Over 1 MB or 100,000 CST nodes | Falls back to line diff |
+| Too many syntax errors | Exceeds parse-error limit (`0` default) | Falls back to line diff |
 
 ## 2. Parse and lock untouched code
 

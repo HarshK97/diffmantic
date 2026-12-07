@@ -13,12 +13,12 @@ No. `diffm` is built for reading diffs, not generating POSIX patches. Use `git d
 
 `diffm` skips AST matching and falls back to a line diff when any of these happen:
 
-- Either file is binary or contains merge conflict markers
+- Either file contains merge conflict markers
 - The file extension isn't supported, or the two files use different languages
-- A file exceeds `--size-limit` (default `1024` KB) or `--line-limit` (default `10000` lines)
+- A file exceeds `--size-limit` (default `1024` KB) or `--node-limit` (default `100000` CST nodes)
 - Tree-sitter hits more syntax errors than `--parse-error-limit` allows (default `0`)
 
-Run `diffm -f json <old> <new>` and check `fallback_reason` if you want to see which one triggered.
+Binary files short-circuit with a `Binary files ... differ` notice instead of diffing lines (pass `--text` to force a text diff). Run `diffm -f json <old> <new>` and check `fallback_reason` if you want to see which fallback triggered.
 
 ## What about parse errors?
 
