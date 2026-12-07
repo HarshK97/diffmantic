@@ -1860,13 +1860,18 @@ func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rul
 		return false
 	}
 
-	hasHeaderOrBodyMatch := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
-		body := findBodyBlock(outer, r)
+	countBodyMatches := func(body, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) int {
+		matches := 0
 		for _, d := range body.Descendants() {
 			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
-				return true
+				matches++
 			}
 		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, body, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) int {
+		matches := 0
 		for _, ch := range outer.Children {
 			if ch == body || ch.IsKeyword {
 				continue
@@ -1878,21 +1883,26 @@ func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rul
 				continue
 			}
 			if p, ok := partnerMap[ch]; ok && (p == target || target.Contains(p)) {
-				return true
+				matches++
 			}
 			for _, d := range ch.Descendants() {
 				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
-					return true
+					matches++
 				}
 			}
 		}
-		return false
+		return matches
 	}
 
 	check := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
-		if hasHeaderOrBodyMatch(outer, target, partnerMap) {
+		body := findBodyBlock(outer, r)
+		bodyMatches := countBodyMatches(body, target, partnerMap)
+		// An outer block with >= 8 matched descendants has real body continuity,
+		// so it isn't a hollow wrapper even if an inner branch also matches.
+		if bodyMatches >= 8 {
 			return false
 		}
+		headerBodyMatches := bodyMatches + countHeaderMatches(outer, body, target, partnerMap)
 		for _, inner := range outer.Descendants() {
 			if inner == outer || partnerMap[inner] != nil {
 				continue
@@ -1900,10 +1910,16 @@ func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rul
 			if !TypesMatch(target.Type, inner.Type, r) || findBodyBlock(inner, r) == nil {
 				continue
 			}
+			innerMatches := 0
 			for _, d := range inner.Descendants() {
 				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
-					return true
+					innerMatches++
 				}
+			}
+			// Require the inner construct to hold more than 2x the outer header+body
+			// matches so incidental shared condition tokens don't anchor a hollow guard.
+			if innerMatches > 0 && innerMatches > headerBodyMatches*2 {
+				return true
 			}
 		}
 		return false

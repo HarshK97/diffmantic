@@ -5283,3 +5283,128 @@ func TestIfElseWrapperGuard_Visual_Rust(t *testing.T) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestIfElseWrapperGuard_Visual_JS(t *testing.T) {
+	src := `function f(decl1, decl2, m) {
+    if (decl1 != null && decl2 != null) {
+        let diffScope = false;
+        if (m.src(decl1) != null && m.src(decl1) !== decl2) {
+            if (!m.src(decl1).contains(decl2)) {
+                diffScope = true;
+            }
+        } else if (m.dst(decl2) != null && m.dst(decl2) !== decl1) {
+            if (!m.dst(decl2).contains(decl1)) {
+                diffScope = true;
+            }
+        } else {
+            const name1 = getDeclName(decl1);
+            const name2 = getDeclName(decl2);
+            if (name1 !== "" && name2 !== "" && name1 !== name2 && m.src(decl1) !== decl2) {
+                diffScope = true;
+            }
+        }
+        if (diffScope) {
+            return -1.0;
+        }
+    }
+    return 0.0;
+}
+`
+	dst := `function f(decl1, decl2, m) {
+    if (decl1 != null || decl2 != null) {
+        let diffScope = false;
+        if (decl1 == null || decl2 == null) {
+            diffScope = true;
+        } else {
+            const mappedDst = m.src(decl1);
+            const mappedSrc = m.dst(decl2);
+            if (mappedDst != null && mappedDst !== decl2) {
+                if (!mappedDst.contains(decl2)) {
+                    diffScope = true;
+                }
+            } else if (mappedSrc != null && mappedSrc !== decl1) {
+                if (!mappedSrc.contains(decl1)) {
+                    diffScope = true;
+                }
+            } else {
+                const name1 = getDeclName(decl1);
+                const name2 = getDeclName(decl2);
+                if (name1 !== "" && name2 !== "" && name1 !== name2 && mappedDst !== decl2) {
+                    diffScope = true;
+                }
+            }
+        }
+        if (diffScope) {
+            return -1.0;
+        }
+    }
+    return 0.0;
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "a.js", "b.js", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `function f(decl1, decl2, m) {
+    if (decl1 != null <upd>&&</upd> decl2 != null) {
+        let diffScope = false;
+        <mov>if (</mov><del>m.src(decl1)</del><mov> != null && </mov><del>m.src(decl1)</del><mov> !== decl2) {</mov>
+            <mov>if (!</mov><del>m.src(decl1).</del><mov>contains(decl2))</mov> <del>{</del>
+                <mov>diffScope = true;</mov>
+            <del>}</del>
+        <mov>} else if (</mov><del>m.dst(decl2)</del><mov> != null && </mov><del>m.dst(decl2)</del><mov> !== decl1) {</mov>
+            <mov>if (!</mov><del>m.dst(decl2).</del><mov>contains(decl1))</mov> <del>{</del>
+                <mov1>diffScope = true;</mov1>
+            <del>}</del>
+        <mov>} else {</mov>
+<mov>            const name1 = getDeclName(decl1);</mov>
+<mov>            const name2 = getDeclName(decl2);</mov>
+<mov>            if (name1 !== "" && name2 !== "" && name1 !== name2 && </mov><del>m.src(decl1)</del><mov> !== decl2) {</mov>
+<mov>                diffScope = true;</mov>
+<mov>            }</mov>
+<mov>        }</mov>
+        if (diffScope) {
+            return -1.0;
+        }
+    }
+    return 0.0;
+}
+`
+	expectedRight := `function f(decl1, decl2, m) {
+    if (decl1 != null <upd>||</upd> decl2 != null) {
+        let diffScope = false;
+        <ins>if (decl1 == null || decl2 == null) {</ins>
+<ins>            diffScope = true;</ins>
+<ins>        } else {</ins>
+            <ins>const mappedDst = m.src(decl1);</ins>
+            <ins>const mappedSrc = m.dst(decl2);</ins>
+            <mov>if (</mov><ins>mappedDst</ins><mov> != null && </mov><ins>mappedDst</ins><mov> !== decl2) {</mov>
+                <mov>if (!</mov><ins>mappedDst.</ins><mov>contains(decl2))</mov> <ins>{</ins>
+                    <mov1>diffScope = true;</mov1>
+                <ins>}</ins>
+            <mov>} else if (</mov><ins>mappedSrc</ins><mov> != null && </mov><ins>mappedSrc</ins><mov> !== decl1) {</mov>
+                <mov>if (!</mov><ins>mappedSrc.</ins><mov>contains(decl1))</mov> <ins>{</ins>
+                    <mov>diffScope = true;</mov>
+                <ins>}</ins>
+            <mov>} else {</mov>
+<mov>                const name1 = getDeclName(decl1);</mov>
+<mov>                const name2 = getDeclName(decl2);</mov>
+<mov>                if (name1 !== "" && name2 !== "" && name1 !== name2 && </mov><ins>mappedDst</ins><mov> !== decl2) {</mov>
+<mov>                    diffScope = true;</mov>
+<mov>                }</mov>
+<mov>            }</mov>
+        <ins>}</ins>
+        if (diffScope) {
+            return -1.0;
+        }
+    }
+    return 0.0;
+}
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
