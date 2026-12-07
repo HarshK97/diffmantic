@@ -5024,3 +5024,137 @@ end
 end
 `)
 }
+
+func TestIfElseWrapperGuard_Visual(t *testing.T) {
+	src := `package p
+
+func f() float64 {
+	if decl1 != nil && decl2 != nil {
+		diffScope := false
+		if m.Src()[decl1] != nil && m.Src()[decl1] != decl2 {
+			if !m.Src()[decl1].Contains(decl2) {
+				diffScope = true
+			}
+		} else if m.Dst()[decl2] != nil && m.Dst()[decl2] != decl1 {
+			if !m.Dst()[decl2].Contains(decl1) {
+				diffScope = true
+			}
+		} else {
+			name1 := getDeclarationName(decl1)
+			name2 := getDeclarationName(decl2)
+			if name1 != "" && name2 != "" && name1 != name2 && m.Src()[decl1] != decl2 {
+				diffScope = true
+			}
+		}
+		if diffScope {
+			return -1.0
+		}
+	}
+	return 0.0
+}
+`
+	dst := `package p
+
+func f() float64 {
+	if decl1 != nil || decl2 != nil {
+		diffScope := false
+		if decl1 == nil || decl2 == nil {
+			diffScope = true
+		} else {
+			mappedDst := m.Src()[decl1]
+			mappedSrc := m.Dst()[decl2]
+			if mappedDst != nil && mappedDst != decl2 {
+				if !mappedDst.Contains(decl2) {
+					diffScope = true
+				}
+			} else if mappedSrc != nil && mappedSrc != decl1 {
+				if !mappedSrc.Contains(decl1) {
+					diffScope = true
+				}
+			} else {
+				name1 := getDeclarationName(decl1)
+				name2 := getDeclarationName(decl2)
+				if name1 != "" && name2 != "" && name1 != name2 && mappedDst != decl2 {
+					diffScope = true
+				}
+			}
+		}
+		if diffScope {
+			return -1.0
+		}
+	}
+	return 0.0
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "a.go", "b.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package p
+
+func f() float64 {
+	if decl1 != nil <upd>&&</upd> decl2 != nil {
+		diffScope := false
+		<mov>if </mov><del>m.Src()[</del><mUpd>decl1</mUpd><del>]</del><mov> != nil && </mov><del>m.Src()[</del><mUpd>decl1</mUpd><del>]</del><mov> != decl2 {</mov>
+<mov>			if !</mov><del>m.Src()[decl1].</del><mov>Contains(decl2) {</mov>
+<mov>				diffScope = true</mov>
+<mov>			}</mov>
+<mov>		} else if </mov><del>m.Dst()[</del><mUpd>decl2</mUpd><del>]</del><mov> != nil && </mov><del>m.Dst()[</del><mUpd>decl2</mUpd><del>]</del><mov> != decl1 {</mov>
+<mov>			if !</mov><del>m.Dst()[decl2].</del><mov>Contains(decl1) {</mov>
+<mov>				diffScope = true</mov>
+<mov>			}</mov>
+<mov>		} else {</mov>
+<mov>			name1 := getDeclarationName(decl1)</mov>
+<mov>			name2 := getDeclarationName(decl2)</mov>
+<mov>			if name1 != "" && name2 != "" && name1 != name2 && </mov><del>m.Src()[</del><mUpd>decl1</mUpd><del>]</del><mov> != decl2 {</mov>
+<mov>				diffScope = true</mov>
+<mov>			}</mov>
+<mov>		}</mov>
+		if diffScope {
+			return -1.0
+		}
+	}
+	return 0.0
+}
+`
+	expectedRight := `package p
+
+func f() float64 {
+	if decl1 != nil <upd>||</upd> decl2 != nil {
+		diffScope := false
+		<ins>if decl1 == nil || decl2 == nil {</ins>
+<ins>			diffScope = true</ins>
+<ins>		} else {</ins>
+			<ins>mappedDst := m.Src()[decl1]</ins>
+			<ins>mappedSrc := m.Dst()[decl2]</ins>
+			<mov>if </mov><mUpd>mappedDst</mUpd><mov> != nil && </mov><mUpd>mappedDst</mUpd><mov> != decl2 {</mov>
+<mov>				if !</mov><ins>mappedDst.</ins><mov>Contains(decl2) {</mov>
+<mov>					diffScope = true</mov>
+<mov>				}</mov>
+<mov>			} else if </mov><mUpd>mappedSrc</mUpd><mov> != nil && </mov><mUpd>mappedSrc</mUpd><mov> != decl1 {</mov>
+<mov>				if !</mov><ins>mappedSrc.</ins><mov>Contains(decl1) {</mov>
+<mov>					diffScope = true</mov>
+<mov>				}</mov>
+<mov>			} else {</mov>
+<mov>				name1 := getDeclarationName(decl1)</mov>
+<mov>				name2 := getDeclarationName(decl2)</mov>
+<mov>				if name1 != "" && name2 != "" && name1 != name2 && </mov><mUpd>mappedDst</mUpd><mov> != decl2 {</mov>
+<mov>					diffScope = true</mov>
+<mov>				}</mov>
+<mov>			}</mov>
+		<ins>}</ins>
+		if diffScope {
+			return -1.0
+		}
+	}
+	return 0.0
+}
+`
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}

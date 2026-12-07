@@ -6164,3 +6164,109 @@ cleanup()
 		})
 	})
 }
+
+func TestHasHollowEnclosingControlFlow_IfElseWrapperGuard(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package p
+
+func f() float64 {
+	if decl1 != nil && decl2 != nil {
+		diffScope := false
+		if m.Src()[decl1] != nil && m.Src()[decl1] != decl2 {
+			if !m.Src()[decl1].Contains(decl2) {
+				diffScope = true
+			}
+		} else if m.Dst()[decl2] != nil && m.Dst()[decl2] != decl1 {
+			if !m.Dst()[decl2].Contains(decl1) {
+				diffScope = true
+			}
+		} else {
+			name1 := getDeclarationName(decl1)
+			name2 := getDeclarationName(decl2)
+			if name1 != "" && name2 != "" && name1 != name2 && m.Src()[decl1] != decl2 {
+				diffScope = true
+			}
+		}
+		if diffScope {
+			return -1.0
+		}
+	}
+	return 0.0
+}
+`)
+		newSrc := []byte(`package p
+
+func f() float64 {
+	if decl1 != nil || decl2 != nil {
+		diffScope := false
+		if decl1 == nil || decl2 == nil {
+			diffScope = true
+		} else {
+			mappedDst := m.Src()[decl1]
+			mappedSrc := m.Dst()[decl2]
+			if mappedDst != nil && mappedDst != decl2 {
+				if !mappedDst.Contains(decl2) {
+					diffScope = true
+				}
+			} else if mappedSrc != nil && mappedSrc != decl1 {
+				if !mappedSrc.Contains(decl1) {
+					diffScope = true
+				}
+			} else {
+				name1 := getDeclarationName(decl1)
+				name2 := getDeclarationName(decl2)
+				if name1 != "" && name2 != "" && name1 != name2 && mappedDst != decl2 {
+					diffScope = true
+				}
+			}
+		}
+		if diffScope {
+			return -1.0
+		}
+	}
+	return 0.0
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"func f() float64", "func f() float64", "function_declaration")
+
+		// The newly prepended guard if-statement must remain unmapped on the destination side.
+		testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(), "if decl1 == nil || decl2 == nil", "if_statement")
+
+		// The original outer if-else chain must map to the inner if-else chain inside the else block.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if m.Src()[decl1] != nil && m.Src()[decl1] != decl2",
+			"if mappedDst != nil && mappedDst != decl2",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if m.Dst()[decl2] != nil && m.Dst()[decl2] != decl1",
+			"if mappedSrc != nil && mappedSrc != decl1",
+			"if_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"name1 := getDeclarationName(decl1)",
+			"name1 := getDeclarationName(decl1)")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"name2 := getDeclarationName(decl2)",
+			"name2 := getDeclarationName(decl2)")
+	})
+}

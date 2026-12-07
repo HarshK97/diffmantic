@@ -383,6 +383,9 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 	if isCall && hasHollowEnclosingCall(t1, c, m, r) {
 		return -1.0
 	}
+	if hasHollowEnclosingControlFlow(t1, c, m, r) {
+		return -1.0
+	}
 	if hasHollowEnclosingSelector(t1, c, m, r) {
 		return -1.0
 	}
@@ -1114,12 +1117,14 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 	treesitter.EnsureIndex(t2Root)
 	r := rulesFor(t1Root)
 	parentCounts := make(map[*treesitter.ASTNode]int)
+	checkedControlFlow := make(map[*treesitter.ASTNode]bool)
 	for _, t1 := range t1Root.PostOrder() {
 		if m.Has(t1) || len(t1.Children) == 0 {
 			continue
 		}
 
 		clear(parentCounts)
+		clear(checkedControlFlow)
 		var bestParent *treesitter.ASTNode
 		bestCount := 0
 		isWrapper := (r != nil && r.IsWrapper(t1.Type)) || (r == nil && rules.IsWrapper(t1.Type))
@@ -1170,6 +1175,14 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 					continue
 				}
 				if isCallNode(t1, r) && (!hasCallCalleeOrArgMatch(t1, targetParent, m, r) || hasHollowEnclosingCall(t1, targetParent, m, r)) {
+					continue
+				}
+				hasHollow, checked := checkedControlFlow[targetParent]
+				if !checked {
+					hasHollow = hasHollowEnclosingControlFlow(t1, targetParent, m, r)
+					checkedControlFlow[targetParent] = hasHollow
+				}
+				if hasHollow {
 					continue
 				}
 				weight := c.Size()
@@ -1579,7 +1592,7 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 		return (r != nil && r.IsWrapper(t)) || (r == nil && rules.IsWrapper(t))
 	}
 
-	areConstructsCompatible := func(outer, target *treesitter.ASTNode) bool {
+	areConstructsCompatible := func(outer, inner, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
 		if !TypesMatch(outer.Type, target.Type, r) {
 			return false
 		}
@@ -1611,6 +1624,24 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 			}
 			return true
 		}
+		if outerBody, targetBody := findBodyBlock(outer, r), findBodyBlock(target, r); outerBody != nil && targetBody != nil {
+			hasBodyOverlap := func(b1, b2 *treesitter.ASTNode) bool {
+				for _, d := range b1.Descendants() {
+					if p, ok := partnerMap[d]; ok && (p == b2 || b2.Contains(p)) {
+						return true
+					}
+				}
+				return false
+			}
+			if !hasBodyOverlap(outerBody, targetBody) {
+				return false
+			}
+			// Do not let an unmapped outer wrapper block inner when inner already owns target's body.
+			if innerBody := findBodyBlock(inner, r); innerBody != nil && hasBodyOverlap(innerBody, targetBody) {
+				return false
+			}
+			return true
+		}
 		return isBlock(outer.Type) || isWrapper(outer.Type)
 	}
 
@@ -1623,7 +1654,7 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 		if d1, ok := m.Dst()[d2]; ok {
 			if !inSubtree(t1, d1) {
 				for a1 := t1.Parent; a1 != nil; a1 = a1.Parent {
-					if !m.Has(a1) && a1.Contains(d1) && areConstructsCompatible(a1, c) {
+					if !m.Has(a1) && a1.Contains(d1) && areConstructsCompatible(a1, t1, c, m.Src()) {
 						return true
 					}
 				}
@@ -1636,7 +1667,7 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 		if d2, ok := m.Src()[d1]; ok {
 			if !inSubtree(c, d2) {
 				for a2 := c.Parent; a2 != nil; a2 = a2.Parent {
-					if !m.HasDst(a2) && a2.Contains(d2) && areConstructsCompatible(a2, t1) {
+					if !m.HasDst(a2) && a2.Contains(d2) && areConstructsCompatible(a2, c, t1, m.Dst()) {
 						return true
 					}
 				}
@@ -1776,6 +1807,70 @@ func hasHollowEnclosingCall(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rule
 			}
 			if hasMappedDesc && !hasOutsideDesc {
 				return true
+			}
+		}
+		return false
+	}
+
+	return check(c, t1, m.Dst()) || check(t1, c, m.Src())
+}
+
+// hasHollowEnclosingControlFlow prevents a newly added outer wrapper construct
+// (such as an early-return guard if-else) from stealing the identity of an inner
+// construct that already holds the matching subtree.
+func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if t1 == nil || c == nil || m == nil {
+		return false
+	}
+	r = cmp.Or(r, rulesFor(t1))
+	if !TypesMatch(t1.Type, c.Type, r) || findBodyBlock(t1, r) == nil || findBodyBlock(c, r) == nil {
+		return false
+	}
+
+	hasHeaderOrBodyMatch := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+		body := findBodyBlock(outer, r)
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				return true
+			}
+		}
+		for _, ch := range outer.Children {
+			if ch == body || ch.IsKeyword {
+				continue
+			}
+			isBranch := (r != nil && (r.IsBlock(ch.Type) || r.IsClause(ch.Type))) ||
+				(r == nil && (rules.IsBlock(ch.Type) || rules.IsClause(ch.Type))) ||
+				findBodyBlock(ch, r) != nil
+			if isBranch {
+				continue
+			}
+			if p, ok := partnerMap[ch]; ok && (p == target || target.Contains(p)) {
+				return true
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	check := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+		if hasHeaderOrBodyMatch(outer, target, partnerMap) {
+			return false
+		}
+		for _, inner := range outer.Descendants() {
+			if inner == outer || partnerMap[inner] != nil {
+				continue
+			}
+			if !TypesMatch(target.Type, inner.Type, r) || findBodyBlock(inner, r) == nil {
+				continue
+			}
+			for _, d := range inner.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					return true
+				}
 			}
 		}
 		return false
