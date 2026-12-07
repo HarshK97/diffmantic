@@ -30,10 +30,21 @@ import (
 )
 
 const (
-	defaultTabWidth       = 4
-	defaultSizeLimitKB    = 1024
-	defaultLineLimitLines = 10000
+	defaultTabWidth    = 4
+	defaultSizeLimitKB = 1024
+	defaultNodeLimit   = 100000
 )
+
+func resolveNodeLimit(cmd *cobra.Command) int {
+	if cmd == nil {
+		return defaultNodeLimit
+	}
+	v, _ := cmd.Flags().GetInt("node-limit")
+	if !cmd.Flags().Changed("node-limit") {
+		v = getEnvInt("DIFFM_NODE_LIMIT", defaultNodeLimit)
+	}
+	return v
+}
 
 func isTerminal(f *os.File) bool {
 	fi, err := f.Stat()
@@ -121,11 +132,6 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 			sizeLimitKB = getEnvInt("DIFFM_SIZE_LIMIT", defaultSizeLimitKB)
 		}
 
-		lineLimitLines, _ := cmd.Flags().GetInt("line-limit")
-		if !cmd.Flags().Changed("line-limit") {
-			lineLimitLines = getEnvInt("DIFFM_LINE_LIMIT", defaultLineLimitLines)
-		}
-
 		parseTree, _ := cmd.Flags().GetBool("parse-tree")
 		isCST, _ := cmd.Flags().GetBool("cst")
 		if parseTree || isCST {
@@ -168,7 +174,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 			if !cmd.Flags().Changed("no-pager") {
 				noPager = true
 			}
-			if runFileDiff(cmd, oldFile, newFile, pathA, pathB, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+			if runFileDiff(cmd, oldFile, newFile, pathA, pathB, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 				os.Exit(1)
 			}
 			return
@@ -185,7 +191,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 					fmt.Fprintf(os.Stderr, "Error: when comparing directories, both arguments must be directories\n")
 					os.Exit(1)
 				}
-				if runDirectoryDiff(cmd, argA, argB, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+				if runDirectoryDiff(cmd, argA, argB, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 					os.Exit(1)
 				}
 				return
@@ -193,7 +199,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 
 			// Case 1: Both exist on disk as files or /dev/null
 			if isFileOrDevNull(argA) && isFileOrDevNull(argB) {
-				if runFileDiff(cmd, argA, argB, "", "", normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+				if runFileDiff(cmd, argA, argB, "", "", normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 					os.Exit(1)
 				}
 				return
@@ -206,7 +212,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 
 				// Case 2: Two Git revisions (e.g. diffm main feature-branch)
 				if isRevA && isRevB {
-					if runGitMode(cmd, []string{argA, argB}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+					if runGitMode(cmd, []string{argA, argB}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 						os.Exit(1)
 					}
 					return
@@ -216,13 +222,13 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 
 				// Case 3: One revision and one tracked/existing file path (e.g. diffm main internal/git/git.go)
 				if isRevA && isTrackedOrFileB {
-					if runGitMode(cmd, []string{argA, argB}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+					if runGitMode(cmd, []string{argA, argB}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 						os.Exit(1)
 					}
 					return
 				}
 				if isRevB && isTrackedOrFileA {
-					if runGitMode(cmd, []string{argB, argA}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+					if runGitMode(cmd, []string{argB, argA}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 						os.Exit(1)
 					}
 					return
@@ -264,14 +270,14 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 		// Stream mode kicks in when diffm is piped (git diff | diffm) or invoked as a Git pager.
 		pagerFlag, _ := cmd.Flags().GetBool("pager")
 		if len(args) == 0 && (isPipedInput(os.Stdin) || pagerFlag) {
-			if runStreamMode(cmd, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+			if runStreamMode(cmd, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 				os.Exit(1)
 			}
 			return
 		}
 		// In a git repo, launch git mode (optionally filtered by ref or path)
 		if git.IsGitRepository(".") {
-			if runGitMode(cmd, args, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, lineLimitLines, noPager) {
+			if runGitMode(cmd, args, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 				os.Exit(1)
 			}
 			return
@@ -516,7 +522,7 @@ func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) {
 }
 
 // runGitMode diffs Git revisions or working tree changes, returning true if any file had errors.
-func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, lineLimitLines int, noPager bool) (hadErrors bool) {
+func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, noPager bool) (hadErrors bool) {
 	stagedOnly, _ := cmd.Flags().GetBool("cached")
 
 	var refs, paths []string
@@ -585,13 +591,14 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 		sbsOpts:     sbsOpts,
 	}
 
+	nodeLimit := resolveNodeLimit(cmd)
 	diffOpts := pipeline.DiffOptions{
 		ParseErrorLimit:  parseErrorLimit,
 		IgnoreComments:   ignoreComments,
 		DisableSizeLimit: sizeLimitKB <= 0,
 		MaxASTFileSize:   sizeLimitKB * 1024,
-		DisableLineLimit: lineLimitLines <= 0,
-		MaxASTFileLines:  lineLimitLines,
+		DisableNodeLimit: nodeLimit <= 0,
+		MaxASTNodes:      nodeLimit,
 		EnvelopeOpts:     opts,
 	}
 
@@ -961,7 +968,7 @@ func validateNoMisplacedFlags(args []string) error {
 
 // runFileDiff runs the diff pipeline for two files, supporting separate display paths for git external diff.
 // Returns true if any errors occurred during processing.
-func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB string, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, lineLimitLines int, noPager bool) bool {
+func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB string, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, noPager bool) bool {
 	uiMode, _ := cmd.Flags().GetBool("ui")
 	fullMode, _ := cmd.Flags().GetBool("full")
 
@@ -1080,13 +1087,14 @@ func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB st
 		}
 	}
 
+	nodeLimit := resolveNodeLimit(cmd)
 	dr, err := pipeline.Run(srcBytes, dstBytes, displayA, displayB, pipeline.DiffOptions{
 		ParseErrorLimit:  parseErrorLimit,
 		IgnoreComments:   ignoreComments,
 		DisableSizeLimit: sizeLimitKB <= 0,
 		MaxASTFileSize:   sizeLimitKB * 1024,
-		DisableLineLimit: lineLimitLines <= 0,
-		MaxASTFileLines:  lineLimitLines,
+		DisableNodeLimit: nodeLimit <= 0,
+		MaxASTNodes:      nodeLimit,
 		ForceBinary:      forceBinary,
 		ForceText:        forceText,
 		EnvelopeOpts:     opts,
@@ -1162,7 +1170,6 @@ func runStreamMode(
 	ignoreComments bool,
 	parseErrorLimit int,
 	sizeLimitKB int,
-	lineLimitLines int,
 	noPager bool,
 ) bool {
 	format = cmp.Or(format, "side-by-side")
@@ -1178,13 +1185,14 @@ func runStreamMode(
 		ShowStyleChanges:  resolveShowStyleChanges(cmd),
 	}
 
+	nodeLimit := resolveNodeLimit(cmd)
 	diffOpts := pipeline.DiffOptions{
 		ParseErrorLimit:  parseErrorLimit,
 		IgnoreComments:   ignoreComments,
 		DisableSizeLimit: sizeLimitKB <= 0,
 		MaxASTFileSize:   sizeLimitKB * 1024,
-		DisableLineLimit: lineLimitLines <= 0,
-		MaxASTFileLines:  lineLimitLines,
+		DisableNodeLimit: nodeLimit <= 0,
+		MaxASTNodes:      nodeLimit,
 		EnvelopeOpts:     opts,
 	}
 
@@ -1317,7 +1325,7 @@ func init() {
 	rootCmd.Flags().BoolP("ignore-comments", "C", false, "Ignore all comments when diffing")
 	rootCmd.Flags().IntP("parse-error-limit", "e", 0, "Maximum parse errors allowed before falling back to line diffing")
 	rootCmd.Flags().Int("size-limit", 1024, "Maximum file size in KB for AST parsing before falling back to line diff (0 to disable limit)")
-	rootCmd.Flags().Int("line-limit", 10000, "Maximum line count for AST parsing before falling back to line diff (0 to disable limit)")
+	rootCmd.Flags().Int("node-limit", 100000, "Maximum CST node count before falling back to line diff (0 to disable limit)")
 	rootCmd.Flags().Bool("ui", false, "Include line alignment and highlight spans in JSON output")
 	rootCmd.Flags().Bool("full", false, "Include actions, line alignment, and highlight spans in JSON output")
 	rootCmd.Flags().Bool("cached", false, "Show only staged changes in Git mode")

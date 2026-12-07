@@ -379,42 +379,42 @@ func TestRunFileDiff(t *testing.T) {
 	}
 
 	t.Run("NonExistentFileAReturnsTrue", func(t *testing.T) {
-		hadErrors := runFileDiff(rootCmd, "/non/existent/a.go", fileB, "", "", "side-by-side", false, 0, 0, 0, true)
+		hadErrors := runFileDiff(rootCmd, "/non/existent/a.go", fileB, "", "", "side-by-side", false, 0, 0, true)
 		if !hadErrors {
 			t.Error("expected runFileDiff to return true (hadErrors) when fileA does not exist")
 		}
 	})
 
 	t.Run("NonExistentFileBReturnsTrue", func(t *testing.T) {
-		hadErrors := runFileDiff(rootCmd, fileA, "/non/existent/b.go", "", "", "side-by-side", false, 0, 0, 0, true)
+		hadErrors := runFileDiff(rootCmd, fileA, "/non/existent/b.go", "", "", "side-by-side", false, 0, 0, true)
 		if !hadErrors {
 			t.Error("expected runFileDiff to return true (hadErrors) when fileB does not exist")
 		}
 	})
 
 	t.Run("IdenticalFilesReturnsFalse", func(t *testing.T) {
-		hadErrors := runFileDiff(rootCmd, fileA, fileA, "", "", "side-by-side", false, 0, 0, 0, true)
+		hadErrors := runFileDiff(rootCmd, fileA, fileA, "", "", "side-by-side", false, 0, 0, true)
 		if hadErrors {
 			t.Error("expected runFileDiff to return false for identical files")
 		}
 	})
 
 	t.Run("ValidSideBySideDiffReturnsFalse", func(t *testing.T) {
-		hadErrors := runFileDiff(rootCmd, fileA, fileB, "", "", "side-by-side", false, 0, 0, 0, true)
+		hadErrors := runFileDiff(rootCmd, fileA, fileB, "", "", "side-by-side", false, 0, 0, true)
 		if hadErrors {
 			t.Error("expected runFileDiff to return false for valid side-by-side diff")
 		}
 	})
 
 	t.Run("ValidUnifiedDiffReturnsFalse", func(t *testing.T) {
-		hadErrors := runFileDiff(rootCmd, fileA, fileB, "", "", "unified", false, 0, 0, 0, true)
+		hadErrors := runFileDiff(rootCmd, fileA, fileB, "", "", "unified", false, 0, 0, true)
 		if hadErrors {
 			t.Error("expected runFileDiff to return false for valid unified diff")
 		}
 	})
 
 	t.Run("ValidDevNullDiffReturnsFalse", func(t *testing.T) {
-		hadErrors := runFileDiff(rootCmd, os.DevNull, fileB, "", "", "side-by-side", false, 0, 0, 0, true)
+		hadErrors := runFileDiff(rootCmd, os.DevNull, fileB, "", "", "side-by-side", false, 0, 0, true)
 		if hadErrors {
 			t.Error("expected runFileDiff to return false when diffing /dev/null against valid file")
 		}

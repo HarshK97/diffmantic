@@ -29,6 +29,98 @@ type scoredPair struct {
 	hasContainer            bool
 }
 
+type topDownCache struct {
+	leafLabels     map[*treesitter.ASTNode]map[string]int
+	ancestorLabels map[*treesitter.ASTNode]map[string]bool
+	scopeName      map[*treesitter.ASTNode]string
+	containerScope map[*treesitter.ASTNode]string
+	construct      map[*treesitter.ASTNode]*treesitter.ASTNode
+	immediateStmt  map[*treesitter.ASTNode]*treesitter.ASTNode
+}
+
+func newTopDownCache() *topDownCache {
+	return &topDownCache{
+		leafLabels:     make(map[*treesitter.ASTNode]map[string]int),
+		ancestorLabels: make(map[*treesitter.ASTNode]map[string]bool),
+		scopeName:      make(map[*treesitter.ASTNode]string),
+		containerScope: make(map[*treesitter.ASTNode]string),
+		construct:      make(map[*treesitter.ASTNode]*treesitter.ASTNode),
+		immediateStmt:  make(map[*treesitter.ASTNode]*treesitter.ASTNode),
+	}
+}
+
+func (c *topDownCache) getLeafLabels(n *treesitter.ASTNode) map[string]int {
+	if n == nil {
+		return nil
+	}
+	if v, ok := c.leafLabels[n]; ok {
+		return v
+	}
+	v := n.LeafLabels()
+	c.leafLabels[n] = v
+	return v
+}
+
+func (c *topDownCache) leafSimilarity(a, b *treesitter.ASTNode) float64 {
+	if a == nil || b == nil {
+		return 0.0
+	}
+	return leafSimilarityFromMaps(c.getLeafLabels(a), c.getLeafLabels(b))
+}
+
+func (c *topDownCache) ancestorNameSimilarity(t1, t2 *treesitter.ASTNode) int {
+	if t1 == nil || t2 == nil {
+		return 0
+	}
+	l1, ok := c.ancestorLabels[t1]
+	if !ok {
+		l1 = collectAncestorLabels(t1)
+		c.ancestorLabels[t1] = l1
+	}
+	l2, ok := c.ancestorLabels[t2]
+	if !ok {
+		l2 = collectAncestorLabels(t2)
+		c.ancestorLabels[t2] = l2
+	}
+	return ancestorNameSimilarityFromMaps(l1, l2)
+}
+
+func (c *topDownCache) getScope(t *treesitter.ASTNode) string {
+	if v, ok := c.scopeName[t]; ok {
+		return v
+	}
+	v := getScopeName(t)
+	c.scopeName[t] = v
+	return v
+}
+
+func (c *topDownCache) getContainerScope(t *treesitter.ASTNode) string {
+	if v, ok := c.containerScope[t]; ok {
+		return v
+	}
+	v := getContainerScopeName(t)
+	c.containerScope[t] = v
+	return v
+}
+
+func (c *topDownCache) getConstruct(t *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if v, ok := c.construct[t]; ok {
+		return v
+	}
+	v := getEnclosingConstruct(t, r)
+	c.construct[t] = v
+	return v
+}
+
+func (c *topDownCache) getImmediateStmt(t *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if v, ok := c.immediateStmt[t]; ok {
+		return v
+	}
+	v := FindImmediateStatement(t, r)
+	c.immediateStmt[t] = v
+	return v
+}
+
 // TopDown matches largest isomorphic subtrees top-down by height.
 func TopDown(
 	t1Root, t2Root *treesitter.ASTNode,
@@ -145,14 +237,15 @@ func TopDown(
 		}
 	}
 
+	cache := newTopDownCache()
 	scored := make([]scoredPair, 0, len(A))
 	for _, pair := range A {
 		t1, t2 := pair[0], pair[1]
 
-		name1 := getScopeName(t1)
-		name2 := getScopeName(t2)
-		cont1 := getContainerScopeName(t1)
-		cont2 := getContainerScopeName(t2)
+		name1 := cache.getScope(t1)
+		name2 := cache.getScope(t2)
+		cont1 := cache.getContainerScope(t1)
+		cont2 := cache.getContainerScope(t2)
 
 		sameContainer := cont1 != "" && cont2 != "" && cont1 == cont2
 		hasContainer := cont1 != "" || cont2 != ""
@@ -166,8 +259,8 @@ func TopDown(
 		isFallback := false
 		r1 := rulesFor(t1)
 		r2 := rulesFor(t2)
-		c1 := getEnclosingConstruct(t1, r1)
-		c2 := getEnclosingConstruct(t2, r2)
+		c1 := cache.getConstruct(t1, r1)
+		c2 := cache.getConstruct(t2, r2)
 		if di == 0 && nameMatched {
 			if c1 != nil && c2 != nil && (c1 != t1.Parent || c2 != t2.Parent) {
 				if f := Dice(c1, c2, m.Src()) * 0.5; f > 0 {
@@ -177,19 +270,19 @@ func TopDown(
 			}
 		}
 
-		s1 := FindImmediateStatement(t1, r1)
-		s2 := FindImmediateStatement(t2, r2)
+		s1 := cache.getImmediateStmt(t1, r1)
+		s2 := cache.getImmediateStmt(t2, r2)
 		assignTargetMatch := sameContainer && hasMatchingAssignTarget(t1, t2, s1, s2, r1, r2)
-		stmtSim := LeafSimilarity(s1, s2)
+		stmtSim := cache.leafSimilarity(s1, s2)
 		constructSim := stmtSim
 		if s1 != c1 || s2 != c2 {
-			constructSim = LeafSimilarity(c1, c2)
+			constructSim = cache.leafSimilarity(c1, c2)
 		}
 		stmtAffinity := 0.5*stmtSim + 0.5*constructSim
 
-		si := AncestorNameSimilarity(t1, t2)
+		si := cache.ancestorNameSimilarity(t1, t2)
 		li := parentLineageSimilarity(t1, t2)
-		pls := LeafSimilarity(t1.Parent, t2.Parent)
+		pls := cache.leafSimilarity(t1.Parent, t2.Parent)
 		var hs float64
 		if nameMatched {
 			hs = enclosingCallableHeaderSim(t1, t2)
@@ -207,7 +300,7 @@ func TopDown(
 
 		if nameMatched && anchor1 != nil && anchor2 != nil {
 			isCompatible := anchor1.Type == anchor2.Type &&
-				(LeafSimilarity(anchor1, anchor2) >= 0.30 || Dice(anchor1, anchor2, m.Src()) >= 0.30)
+				(cache.leafSimilarity(anchor1, anchor2) >= 0.30 || Dice(anchor1, anchor2, m.Src()) >= 0.30)
 
 			if !isCompatible {
 				d1 := getEnclosingDriftScope(t1, r1)

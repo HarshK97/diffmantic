@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -18,8 +19,8 @@ import (
 // MaxASTFileSize caps the file size for AST parsing before falling back to line diffing.
 const MaxASTFileSize = 1024 * 1024
 
-// MaxASTFileLines caps the line count for AST parsing before falling back to line diffing.
-const MaxASTFileLines = 10000
+// MaxASTNodes caps the native CST node count before Go AST ingestion and matching.
+const MaxASTNodes = 100000
 
 // DiffOptions configures parsing limits, comment handling, and output options.
 type DiffOptions struct {
@@ -27,8 +28,8 @@ type DiffOptions struct {
 	DisableErrorFallback bool
 	DisableSizeLimit     bool
 	MaxASTFileSize       int
-	DisableLineLimit     bool
-	MaxASTFileLines      int
+	DisableNodeLimit     bool
+	MaxASTNodes          int
 	IsConflict           bool
 	IgnoreComments       bool
 	ForceBinary          bool
@@ -132,7 +133,6 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 	}
 
 	maxSize := cmp.Or(opts.MaxASTFileSize, MaxASTFileSize)
-	maxLines := cmp.Or(opts.MaxASTFileLines, MaxASTFileLines)
 
 	exceedsSize := !opts.DisableSizeLimit && (len(srcBytes) > maxSize || len(dstBytes) > maxSize)
 	if exceedsSize {
@@ -142,33 +142,29 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 		)
 	}
 
-	if !opts.DisableLineLimit && maxLines > 0 {
-		srcLines := countFileLines(srcBytes)
-		dstLines := countFileLines(dstBytes)
-		if srcLines > maxLines || dstLines > maxLines {
-			return fallbackResult(
-				serialize.FallbackReasonLineLimit,
-				serialize.FormatFallbackAnnotationLineLimit(max(srcLines, dstLines)),
-			)
-		}
+	maxNodes := 0
+	if !opts.DisableNodeLimit {
+		maxNodes = cmp.Or(opts.MaxASTNodes, MaxASTNodes)
 	}
 
 	var (
 		srcAST      *treesitter.ASTNode
 		dstAST      *treesitter.ASTNode
+		srcErr      error
+		dstErr      error
 		srcComments []comments.CommentBlock
 		dstComments []comments.CommentBlock
 		wg          sync.WaitGroup
 	)
 
 	wg.Go(func() {
-		srcAST, _ = treesitter.ParseWithLanguage(srcBytes, langA.Name)
+		srcAST, srcErr = treesitter.ParseWithNodeLimit(srcBytes, langA.Name, maxNodes)
 		if !opts.IgnoreComments && srcAST != nil {
 			srcComments = comments.ExtractComments(srcAST)
 		}
 	})
 	wg.Go(func() {
-		dstAST, _ = treesitter.ParseWithLanguage(dstBytes, langB.Name)
+		dstAST, dstErr = treesitter.ParseWithNodeLimit(dstBytes, langB.Name, maxNodes)
 		if !opts.IgnoreComments && dstAST != nil {
 			dstComments = comments.ExtractComments(dstAST)
 		}
@@ -176,6 +172,21 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 
 	part := engine.NewLinePartition(srcBytes, dstBytes)
 	wg.Wait()
+
+	var srcNodeErr, dstNodeErr *treesitter.NodeLimitError
+	if errors.As(srcErr, &srcNodeErr) || errors.As(dstErr, &dstNodeErr) {
+		maxCount := 0
+		if srcNodeErr != nil {
+			maxCount = srcNodeErr.Count
+		}
+		if dstNodeErr != nil && dstNodeErr.Count > maxCount {
+			maxCount = dstNodeErr.Count
+		}
+		return fallbackResult(
+			serialize.FallbackReasonNodeLimit,
+			serialize.FormatFallbackAnnotationNodeLimit(maxCount),
+		)
+	}
 
 	hasParseError := !opts.DisableErrorFallback && ((srcAST != nil && srcAST.ParseErrorCount > opts.ParseErrorLimit) ||
 		(dstAST != nil && dstAST.ParseErrorCount > opts.ParseErrorLimit))
@@ -244,16 +255,4 @@ func RunFiles(fileA, fileB string, opts DiffOptions) (*DiffResult, error) {
 		return nil, fmt.Errorf("reading %s: %w", fileB, err)
 	}
 	return Run(srcBytes, dstBytes, fileA, fileB, opts)
-}
-
-// countFileLines returns the line count, including a final line without a trailing newline.
-func countFileLines(data []byte) int {
-	if len(data) == 0 {
-		return 0
-	}
-	n := bytes.Count(data, []byte{'\n'})
-	if data[len(data)-1] != '\n' {
-		n++
-	}
-	return n
 }

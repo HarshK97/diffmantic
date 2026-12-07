@@ -57,7 +57,7 @@ const (
 	FallbackReasonNone                FallbackReason = ""
 	FallbackReasonParseError          FallbackReason = "parse_error"
 	FallbackReasonFileSizeLimit       FallbackReason = "file_size_limit"
-	FallbackReasonLineLimit           FallbackReason = "line_limit"
+	FallbackReasonNodeLimit           FallbackReason = "node_limit"
 	FallbackReasonConflict            FallbackReason = "merge_conflict"
 	FallbackReasonMergeConflict                      = FallbackReasonConflict
 	FallbackReasonUnsupportedLanguage FallbackReason = "unsupported_language"
@@ -75,9 +75,9 @@ func FormatFallbackAnnotationSizeLimit(sizeBytes int) string {
 	return fmt.Sprintf("[%s exceeded DIFFM_SIZE_LIMIT, falling back to line diff]", formatByteSize(sizeBytes))
 }
 
-// FormatFallbackAnnotationLineLimit returns the terminal badge text when line count exceeds DIFFM_LINE_LIMIT.
-func FormatFallbackAnnotationLineLimit(lines int) string {
-	return fmt.Sprintf("[%s lines exceeded DIFFM_LINE_LIMIT, falling back to line diff]", formatLineCount(lines))
+// FormatFallbackAnnotationNodeLimit returns the terminal badge text when AST node count exceeds DIFFM_NODE_LIMIT.
+func FormatFallbackAnnotationNodeLimit(nodes int) string {
+	return fmt.Sprintf("[%s AST nodes exceeded DIFFM_NODE_LIMIT, falling back to line diff]", formatLineCount(nodes))
 }
 
 func formatByteSize(n int) string {

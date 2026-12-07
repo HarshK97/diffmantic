@@ -3137,20 +3137,20 @@ func TestFormatFallbackAnnotation(t *testing.T) {
 		}
 	})
 
-	t.Run("LineLimit", func(t *testing.T) {
+	t.Run("NodeLimit", func(t *testing.T) {
 		tests := []struct {
-			lines int
+			nodes int
 			want  string
 		}{
-			{10, "[10 lines exceeded DIFFM_LINE_LIMIT, falling back to line diff]"},
-			{999, "[999 lines exceeded DIFFM_LINE_LIMIT, falling back to line diff]"},
-			{1000, "[1,000 lines exceeded DIFFM_LINE_LIMIT, falling back to line diff]"},
-			{10500, "[10,500 lines exceeded DIFFM_LINE_LIMIT, falling back to line diff]"},
-			{1234567, "[1,234,567 lines exceeded DIFFM_LINE_LIMIT, falling back to line diff]"},
+			{10, "[10 AST nodes exceeded DIFFM_NODE_LIMIT, falling back to line diff]"},
+			{999, "[999 AST nodes exceeded DIFFM_NODE_LIMIT, falling back to line diff]"},
+			{1000, "[1,000 AST nodes exceeded DIFFM_NODE_LIMIT, falling back to line diff]"},
+			{150000, "[150,000 AST nodes exceeded DIFFM_NODE_LIMIT, falling back to line diff]"},
+			{1234567, "[1,234,567 AST nodes exceeded DIFFM_NODE_LIMIT, falling back to line diff]"},
 		}
 		for _, tt := range tests {
-			if got := FormatFallbackAnnotationLineLimit(tt.lines); got != tt.want {
-				t.Errorf("FormatFallbackAnnotationLineLimit(%d) = %q, want %q", tt.lines, got, tt.want)
+			if got := FormatFallbackAnnotationNodeLimit(tt.nodes); got != tt.want {
+				t.Errorf("FormatFallbackAnnotationNodeLimit(%d) = %q, want %q", tt.nodes, got, tt.want)
 			}
 		}
 	})

@@ -417,52 +417,41 @@ func isContainerDeclaration(r *rules.Rules, typ string) bool {
 	return rules.IsContainerDeclaration(typ)
 }
 
-// AncestorNameSimilarity counts matching ancestor identifiers to break ties
-// in top-down matching. Stops at the nearest container declaration so file-level
-// globals don't leak into local scope comparisons.
-func AncestorNameSimilarity(t1, t2 *treesitter.ASTNode) int {
-	if t1 == nil || t2 == nil {
-		return 0
-	}
-	r1 := rulesFor(t1)
-	r2 := rulesFor(t2)
-
-	collectLabels := func(t *treesitter.ASTNode, r *rules.Rules) map[string]bool {
-		labels := make(map[string]bool, 8)
-		curr := t.Parent
-		for curr != nil {
-			if name := getDeclarationName(curr); name != "" {
-				labels[name] = true
+func collectAncestorLabels(t *treesitter.ASTNode) map[string]bool {
+	r := rulesFor(t)
+	labels := make(map[string]bool, 8)
+	curr := t.Parent
+	for curr != nil {
+		if name := getDeclarationName(curr); name != "" {
+			labels[name] = true
+		}
+		if key := getKeyLabel(curr); key != "" {
+			labels[key] = true
+		}
+		for _, child := range curr.Children {
+			if child.Label != "" && isIdentifier(r, child.Type) {
+				labels[child.Label] = true
 			}
-			if key := getKeyLabel(curr); key != "" {
-				labels[key] = true
-			}
-			for _, child := range curr.Children {
-				if child.Label != "" && isIdentifier(r, child.Type) {
-					labels[child.Label] = true
-				}
-				if child.IsScaffolding() {
-					for _, sub := range child.Children {
-						if sub.Label != "" && isIdentifier(r, sub.Type) {
-							labels[sub.Label] = true
-						}
-						if key := getKeyLabel(sub); key != "" {
-							labels[key] = true
-						}
+			if child.IsScaffolding() {
+				for _, sub := range child.Children {
+					if sub.Label != "" && isIdentifier(r, sub.Type) {
+						labels[sub.Label] = true
+					}
+					if key := getKeyLabel(sub); key != "" {
+						labels[key] = true
 					}
 				}
 			}
-			if isContainerDeclaration(r, curr.Type) {
-				break
-			}
-			curr = curr.Parent
 		}
-		return labels
+		if isContainerDeclaration(r, curr.Type) {
+			break
+		}
+		curr = curr.Parent
 	}
+	return labels
+}
 
-	labels1 := collectLabels(t1, r1)
-	labels2 := collectLabels(t2, r2)
-
+func ancestorNameSimilarityFromMaps(labels1, labels2 map[string]bool) int {
 	overlap := 0
 	for l := range labels2 {
 		if labels1[l] {
@@ -470,6 +459,16 @@ func AncestorNameSimilarity(t1, t2 *treesitter.ASTNode) int {
 		}
 	}
 	return overlap
+}
+
+// AncestorNameSimilarity counts matching ancestor identifiers to break ties
+// in top-down matching. Stops at the nearest container declaration so file-level
+// globals don't leak into local scope comparisons.
+func AncestorNameSimilarity(t1, t2 *treesitter.ASTNode) int {
+	if t1 == nil || t2 == nil {
+		return 0
+	}
+	return ancestorNameSimilarityFromMaps(collectAncestorLabels(t1), collectAncestorLabels(t2))
 }
 
 // CommentSimilarity returns the bigram Dice coefficient for two cleaned comment strings.
@@ -547,12 +546,7 @@ func isQuotedLiteral(s string) bool {
 	return false
 }
 
-// LeafSimilarity returns the Dice coefficient of non-trivial leaf labels between subtrees a and b.
-func LeafSimilarity(a, b *treesitter.ASTNode) float64 {
-	if a == nil || b == nil {
-		return 0.0
-	}
-	l1, l2 := a.LeafLabels(), b.LeafLabels()
+func leafSimilarityFromMaps(l1, l2 map[string]int) float64 {
 	intersection, total1, total2 := 0, 0, 0
 	for label, count1 := range l1 {
 		if !hasWordChar(label) && !isQuotedLiteral(label) {
@@ -572,6 +566,14 @@ func LeafSimilarity(a, b *treesitter.ASTNode) float64 {
 		return 0.0
 	}
 	return 2.0 * float64(intersection) / float64(total1+total2)
+}
+
+// LeafSimilarity returns the Dice coefficient of non-trivial leaf labels between subtrees a and b.
+func LeafSimilarity(a, b *treesitter.ASTNode) float64 {
+	if a == nil || b == nil {
+		return 0.0
+	}
+	return leafSimilarityFromMaps(a.LeafLabels(), b.LeafLabels())
 }
 
 // HasLongLeafToken reports whether a subtree contains any non-trivial leaf label with length > 3.

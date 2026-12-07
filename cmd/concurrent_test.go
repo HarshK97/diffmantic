@@ -15,7 +15,7 @@ import (
 
 func TestRunConcurrentDiffJobs_Empty(t *testing.T) {
 	rc := renderConfig{format: "unified", writer: &bytes.Buffer{}}
-	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true, DisableLineLimit: true}
+	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true}
 	hadErrors, filesRendered := runConcurrentDiffJobs(nil, nil, rc, diffOpts)
 	if hadErrors {
 		t.Error("expected hadErrors to be false for empty jobs")
@@ -51,7 +51,6 @@ func TestRunConcurrentDiffJobs_StrictOrdering(t *testing.T) {
 	}
 	diffOpts := pipeline.DiffOptions{
 		DisableSizeLimit: true,
-		DisableLineLimit: true,
 		EnvelopeOpts:     serialize.EnvelopeOptions{IncludeActions: true, IncludeAlignment: true, IncludeHighlights: true},
 	}
 
@@ -95,7 +94,6 @@ func TestRunConcurrentDiffJobs_MemoryFreed(t *testing.T) {
 	rc := renderConfig{format: "unified", writer: &buf}
 	diffOpts := pipeline.DiffOptions{
 		DisableSizeLimit: true,
-		DisableLineLimit: true,
 		EnvelopeOpts:     serialize.EnvelopeOptions{IncludeActions: true, IncludeAlignment: true, IncludeHighlights: true},
 	}
 
@@ -127,7 +125,7 @@ func TestProcessDiffJob_SkipIdentical(t *testing.T) {
 		done:     make(chan struct{}),
 	}
 
-	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true, DisableLineLimit: true}
+	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true}
 	processDiffJob(t.Context(), &job, diffOpts, renderConfig{format: "unified"})
 	<-job.done
 
@@ -174,7 +172,6 @@ func TestRunConcurrentDiffJobs_HeterogeneousStarvation(t *testing.T) {
 	}
 	diffOpts := pipeline.DiffOptions{
 		DisableSizeLimit: true,
-		DisableLineLimit: true,
 		EnvelopeOpts:     serialize.EnvelopeOptions{IncludeActions: true, IncludeAlignment: true, IncludeHighlights: true},
 	}
 
@@ -237,7 +234,7 @@ func TestRunConcurrentDiffJobs_ErrorPropagation(t *testing.T) {
 		writer:      &buf,
 		unifiedOpts: unified.RenderOptions{},
 	}
-	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true, DisableLineLimit: true}
+	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true}
 
 	hadErrors, filesRendered := runConcurrentDiffJobs(jobs, nil, rc, diffOpts)
 	if !hadErrors {
@@ -267,7 +264,7 @@ func TestRunConcurrentDiffJobs_BinaryFilePreservesDisplayPaths(t *testing.T) {
 		format: "unified",
 		writer: &buf,
 	}
-	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true, DisableLineLimit: true}
+	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true}
 
 	hadErrors, filesRendered := runConcurrentDiffJobs(jobs, nil, rc, diffOpts)
 	if hadErrors {
@@ -304,7 +301,7 @@ func TestRunConcurrentDiffJobs_DeletedFileBannerShowsSourcePath(t *testing.T) {
 		showBanner: true,
 		writer:     &buf,
 	}
-	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true, DisableLineLimit: true}
+	diffOpts := pipeline.DiffOptions{DisableSizeLimit: true}
 
 	hadErrors, filesRendered := runConcurrentDiffJobs(jobs, nil, rc, diffOpts)
 	if hadErrors {

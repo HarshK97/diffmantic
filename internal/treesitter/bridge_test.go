@@ -57,7 +57,10 @@ func TestNativeFlatBufferParsing_AllLanguages(t *testing.T) {
 			}
 
 			symbols := treesitter.NativeLanguageSymbols(ptr)
-			ast, err := treesitter.ParseWithNativeFlatBuffer([]byte(tc.src), ptr, tc.lang, symbols)
+			if len(symbols) == 0 {
+				t.Fatalf("empty symbol table for %s", tc.lang)
+			}
+			ast, err := treesitter.ParseWithLanguage([]byte(tc.src), tc.lang)
 			if err != nil {
 				t.Fatalf("native parse error for %s: %v", tc.lang, err)
 			}
