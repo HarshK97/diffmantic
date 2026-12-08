@@ -46,6 +46,7 @@ func Match(t1, t2 *treesitter.ASTNode, srcA, srcB []byte, part *LinePartition) *
 	reconcileClauseWrappers(t1, mappings)
 	recoverPostRollupSiblings(t1, mappings)
 	RecoverCohortSiblings(t1, t2, mappings)
+	recoverPrecedingSiblingEmptyStatements(t1, mappings)
 	MatchContainerKeywords(t1, t2, mappings)
 
 	if !mappings.Has(t1) && !mappings.HasDst(t2) {
@@ -318,7 +319,7 @@ func RecoverCohortSiblings(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 		}
 
 		for _, sc := range srcBlock.Children {
-			if m.Has(sc) || sc.IsKeyword || isGlueToken(sc, r) {
+			if m.Has(sc) || sc.IsKeyword || isGlueToken(sc, r) || isContentlessLeafStatement(sc, r) {
 				continue
 			}
 			candidates := dstByType[sc.Type]
