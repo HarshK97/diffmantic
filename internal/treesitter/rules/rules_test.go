@@ -1090,3 +1090,24 @@ func TestRustRules_SuperKeywordAndConstBlock(t *testing.T) {
 		t.Errorf("expected rust IsBlock(\"const_block\") to be true")
 	}
 }
+
+func TestPythonAndLuaRules_TypeParamReturnTypeAndGoto(t *testing.T) {
+	py := Get("python")
+	if !py.IsScaffolding("type_parameter") {
+		t.Errorf("expected python IsScaffolding(\"type_parameter\") to be true")
+	}
+	if !py.IsWrapper("type_parameter") {
+		t.Errorf("expected python IsWrapper(\"type_parameter\") to be true")
+	}
+	if !py.IsDelimitedContainer("type_parameter") {
+		t.Errorf("expected python IsDelimitedContainer(\"type_parameter\") to be true")
+	}
+	if py.FieldRole("return_type") != RoleType {
+		t.Errorf("expected python FieldRole(\"return_type\") == RoleType, got %v", py.FieldRole("return_type"))
+	}
+
+	lua := Get("lua")
+	if !lua.IsJumpStatement("goto_statement") {
+		t.Errorf("expected lua IsJumpStatement(\"goto_statement\") to be true")
+	}
+}
