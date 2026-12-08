@@ -30,6 +30,7 @@ func Recover(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 	if !shouldBypassZS(t1, t2, r) && t1.Size() < 20 && t2.Size() < 20 {
 		RunZSRecovery(t1, t2, m)
+		recoverAnchoredEmptyStatements(t1, nil, m, r)
 	} else {
 		SimpleRecovery(t1, t2, m)
 	}
@@ -111,7 +112,7 @@ func reclaimInParentIsomorphicChildren(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 	r := rulesFor(t1)
 	for _, c1 := range t1.Children {
-		if m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) {
+		if m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) || isContentlessLeafStatement(c1, r) {
 			continue
 		}
 		for _, c2 := range t2.Children {
@@ -149,15 +150,15 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 		recoverDelimitedSiblingSequences(t1, t2, m, r)
 	}
 
-	uc1 := unmatchedChildren(t1, m.Has)
-	uc2 := unmatchedChildren(t2, m.HasDst)
+	uc1 := unmatchedMatchableChildren(t1, m.Has, r)
+	uc2 := unmatchedMatchableChildren(t2, m.HasDst, r)
 
 	for _, pair := range LCSLabel(uc1, uc2) {
 		addIsomorphicPairs(pair[0], pair[1], m)
 	}
 
-	uc1 = unmatchedChildren(t1, m.Has)
-	uc2 = unmatchedChildren(t2, m.HasDst)
+	uc1 = unmatchedMatchableChildren(t1, m.Has, r)
+	uc2 = unmatchedMatchableChildren(t2, m.HasDst, r)
 
 	if !isDelimited || isBlock {
 		for _, pair := range LCSStructure(uc1, uc2, m) {
@@ -169,8 +170,8 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 
 	recoverTransparentWrappers(t1, t2, m, r)
 
-	uc1 = unmatchedChildren(t1, m.Has)
-	uc2 = unmatchedChildren(t2, m.HasDst)
+	uc1 = unmatchedMatchableChildren(t1, m.Has, r)
+	uc2 = unmatchedMatchableChildren(t2, m.HasDst, r)
 
 	for _, pair := range uniqueTypePairs(uc1, uc2, m) {
 		m.Add(pair[0], pair[1])
@@ -178,6 +179,7 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 
 	recoverBlockWrappedStatements(t1, t2, m, r)
+	recoverAnchoredEmptyStatements(t1, t2, m, r)
 }
 
 // recoverSandwichedNodes matches unmatched children sitting between the same
@@ -1107,6 +1109,80 @@ func unmatchedChildren(t *treesitter.ASTNode, hasFn func(*treesitter.ASTNode) bo
 		}
 	}
 	return out
+}
+
+// unmatchedMatchableChildren returns unmatched children of t excluding contentless
+// leaf statements, which are paired separately by preceding-sibling anchoring.
+func unmatchedMatchableChildren(t *treesitter.ASTNode, hasFn func(*treesitter.ASTNode) bool, r *rules.Rules) []*treesitter.ASTNode {
+	var out []*treesitter.ASTNode
+	for _, c := range t.Children {
+		if !hasFn(c) && !isContentlessLeafStatement(c, r) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// isContentlessLeafStatement reports whether n is a childless, labelless
+// statement or scaffolding node (such as an empty_statement `;` in Rust/JS/Go)
+// that carries no independent semantic identity.
+func isContentlessLeafStatement(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil || len(n.Children) > 0 || n.Label != "" || n.IsKeyword {
+		return false
+	}
+	if isBlockNode(n, r) || isDelimitedContainerNode(n, r) {
+		return false
+	}
+	scaffolding := (r != nil && r.IsScaffolding(n.Type)) || (r == nil && n.IsScaffolding())
+	return isStatementNode(n, r) || scaffolding
+}
+
+// recoverAnchoredEmptyStatements pairs contentless leaf statements under t1
+// when their immediately preceding sibling is already matched. If requiredDstParent
+// is non-nil, the partner's preceding sibling must live directly under it.
+func recoverAnchoredEmptyStatements(t1, requiredDstParent *treesitter.ASTNode, m *Mapping, r *rules.Rules) {
+	if t1 == nil || m == nil {
+		return
+	}
+	for i := 1; i < len(t1.Children); i++ {
+		c1 := t1.Children[i]
+		if m.Has(c1) || !isContentlessLeafStatement(c1, r) {
+			continue
+		}
+		prev1 := t1.Children[i-1]
+		prev2 := m.Src()[prev1]
+		if prev2 == nil || prev2.Parent == nil {
+			continue
+		}
+		if requiredDstParent != nil && prev2.Parent != requiredDstParent {
+			continue
+		}
+		j := prev2.ChildIndex()
+		if j < 0 || j+1 >= len(prev2.Parent.Children) {
+			continue
+		}
+		c2 := prev2.Parent.Children[j+1]
+		if m.HasDst(c2) || !Isomorphic(c1, c2) {
+			continue
+		}
+		if treesitter.IsMutuallyExclusiveField(c1.FieldName(), c2.FieldName()) {
+			continue
+		}
+		m.Add(c1, c2)
+	}
+}
+
+// recoverPrecedingSiblingEmptyStatements pairs remaining contentless leaf
+// statements across the tree whose immediately preceding sibling is matched
+// (including statements that moved to another container).
+func recoverPrecedingSiblingEmptyStatements(t1Root *treesitter.ASTNode, m *Mapping) {
+	if t1Root == nil || m == nil {
+		return
+	}
+	r := rulesFor(t1Root)
+	for _, t1 := range t1Root.PreOrder() {
+		recoverAnchoredEmptyStatements(t1, nil, m, r)
+	}
 }
 
 func uniqueTypePairs(

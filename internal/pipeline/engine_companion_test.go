@@ -5540,3 +5540,75 @@ local function g(b)
 end
 `)
 }
+
+func TestPipeline_RustMacroEmptyStatementNoSteal(t *testing.T) {
+	t.Run("InsertMacroInModTests", func(t *testing.T) {
+		src := `mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`
+		dst := `mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(inserted, "x", vec![Literal('x')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.rs", "test.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    <ins>syntax!(inserted, "x", vec![Literal('x')]);</ins>
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`)
+	})
+
+	t.Run("MoveMacroInModTests", func(t *testing.T) {
+		src := `mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`
+		dst := `mod tests {
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+    syntax!(literal1, "a", vec![Literal('a')]);
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.rs", "test.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `mod tests {
+    <mov>syntax!(literal1, "a", vec![Literal('a')]);</mov>
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `mod tests {
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+    <mov>syntax!(literal1, "a", vec![Literal('a')]);</mov>
+}
+`)
+	})
+}

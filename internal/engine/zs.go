@@ -43,7 +43,9 @@ func RunZSRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 		if pair[0] != 0 && pair[1] != 0 {
 			srcg := nodes1[pair[0]-1]
 			dstg := nodes2[pair[1]-1]
-			if TypesMatch(srcg.Type, dstg.Type, r) && CompatiblePairRoles(srcg, dstg) && !m.Has(srcg) && !m.HasDst(dstg) {
+			if TypesMatch(srcg.Type, dstg.Type, r) && CompatiblePairRoles(srcg, dstg) &&
+				!isContentlessLeafStatement(srcg, r) && !isContentlessLeafStatement(dstg, r) &&
+				!m.Has(srcg) && !m.HasDst(dstg) {
 				m.Add(srcg, dstg)
 			}
 		}

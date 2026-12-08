@@ -4433,6 +4433,12 @@ func TestSimpleRecovery_DelimitedSiblingTriviaOrder_FullEngine(t *testing.T) {
 		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
 			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
 		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
 
 		part := NewLinePartition(oldSrc, newSrc)
 		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
@@ -4694,6 +4700,12 @@ func TestRustSuperKeyword_UnrelatedLetNotPaired(t *testing.T) {
 		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
 			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
 		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
 
 		part := NewLinePartition(oldSrc, newSrc)
 		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
@@ -4709,5 +4721,211 @@ func TestRustSuperKeyword_UnrelatedLetNotPaired(t *testing.T) {
 		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "fn compute()", "fn compute()")
 		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "let keep_before = 1;", "let keep_before = 1;")
 		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(), "let keep_after = 2;", "let keep_after = 2;")
+	})
+}
+
+func TestSimpleRecovery_RustMacroEmptyStatement_FullEngine(t *testing.T) {
+	t.Run("FullEngine_InsertInDeclarationList", func(t *testing.T) {
+		oldSrc := []byte(`mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`)
+		newSrc := []byte(`mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(inserted, "x", vec![Literal('x')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// The semicolon after syntax!(literal1, ...) must map to the first semicolon
+		// in newSrc, not get stolen by the inserted syntax!(inserted, ...) line.
+		srcSemi1, err := testutil.FindNodeByTextQuery(srcAST, oldSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find src semi 1: %v", err)
+		}
+		dstSemi1, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find dst semi 1: %v", err)
+		}
+		if mr.Mappings.Src()[srcSemi1] != dstSemi1 {
+			t.Fatalf("expected first empty_statement to map to first empty_statement, got %v", mr.Mappings.Src()[srcSemi1])
+		}
+
+		// The semicolon after the inserted macro_invocation must remain unmapped.
+		dstSemiInserted, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 2,
+		})
+		if err != nil {
+			t.Fatalf("find inserted dst semi: %v", err)
+		}
+		if mr.Mappings.HasDst(dstSemiInserted) {
+			t.Fatalf("expected inserted empty_statement to remain unmapped, got %v", mr.Mappings.Dst()[dstSemiInserted])
+		}
+	})
+
+	t.Run("FullEngine_MoveInDeclarationList", func(t *testing.T) {
+		oldSrc := []byte(`mod tests {
+    syntax!(literal1, "a", vec![Literal('a')]);
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+}
+`)
+		newSrc := []byte(`mod tests {
+    syntax!(literal2, "ab", vec![Literal('a'), Literal('b')]);
+    syntax!(any1, "?", vec![Any]);
+    syntax!(literal1, "a", vec![Literal('a')]);
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.rs")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.rs")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		srcSemi1, err := testutil.FindNodeByTextQuery(srcAST, oldSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find src semi 1: %v", err)
+		}
+		dstSemi3, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 3,
+		})
+		if err != nil {
+			t.Fatalf("find dst semi 3: %v", err)
+		}
+		if mr.Mappings.Src()[srcSemi1] != dstSemi3 {
+			t.Fatalf("expected moved macro's empty_statement to follow it to occurrence 3, got %v", mr.Mappings.Src()[srcSemi1])
+		}
+	})
+
+	t.Run("FullEngine_GoEmptyStatement", func(t *testing.T) {
+		oldSrc := []byte(`package p
+
+func f() {
+	alpha();;
+	beta();
+	gamma();
+}
+`)
+		newSrc := []byte(`package p
+
+func f() {
+	alpha();;
+	inserted();;
+	beta();
+	gamma();
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		srcSemi1, err := testutil.FindNodeByTextQuery(srcAST, oldSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 2,
+		})
+		if err != nil {
+			t.Fatalf("find src semi 1: %v", err)
+		}
+		dstSemi1, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 2,
+		})
+		if err != nil {
+			t.Fatalf("find dst semi 1: %v", err)
+		}
+		if mr.Mappings.Src()[srcSemi1] != dstSemi1 {
+			t.Fatalf("expected first empty_statement to map to first empty_statement, got %v", mr.Mappings.Src()[srcSemi1])
+		}
+
+		dstSemiInserted, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       ";",
+			Type:       "empty_statement",
+			Occurrence: 4,
+		})
+		if err != nil {
+			t.Fatalf("find inserted dst semi: %v", err)
+		}
+		if mr.Mappings.HasDst(dstSemiInserted) {
+			t.Fatalf("expected inserted empty_statement to remain unmapped, got %v", mr.Mappings.Dst()[dstSemiInserted])
+		}
 	})
 }
