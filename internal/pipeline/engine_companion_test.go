@@ -5408,3 +5408,39 @@ func TestIfElseWrapperGuard_Visual_JS(t *testing.T) {
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestEngineCompanion_RustSuperKeywordUnrelatedLet(t *testing.T) {
+	src := `fn compute() {
+    let keep_before = 1;
+    let old_val = super::alpha();
+    let keep_after = 2;
+}
+`
+	dst := `fn compute() {
+    let keep_before = 1;
+    let new_res = super::beta();
+    let keep_after = 2;
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "a.rs", "b.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `fn compute() {
+    let keep_before = 1;
+    <del>let old_val = super::alpha();</del>
+    let keep_after = 2;
+}
+`
+	expectedRight := `fn compute() {
+    let keep_before = 1;
+    <ins>let new_res = super::beta();</ins>
+    let keep_after = 2;
+}
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}

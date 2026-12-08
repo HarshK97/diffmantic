@@ -126,7 +126,7 @@ var rustRules = &Rules{
 		"pub",
 		"crate",
 		"self",
-		"Super",
+		"super",
 		"if",
 		"else",
 		"match",
@@ -194,6 +194,7 @@ var rustRules = &Rules{
 		"match_block",
 		"unsafe_block",
 		"async_block",
+		"const_block",
 	},
 	Wrappers: []string{
 		"parenthesized_expression",
