@@ -92,6 +92,38 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 		checkField("Attributes", r.Attributes)
 		checkField("Declarators", r.Declarators)
 		checkField("Implementations", r.Implementations)
+		checkField("Flattened", r.Flattened)
+		checkField("OpeningDelimiters", r.OpeningDelimiters)
+		checkField("ClosingDelimiters", r.ClosingDelimiters)
+		checkField("Separators", r.Separators)
+
+		for _, item := range r.Ignored {
+			// "\n" is a whitespace token and "?." in JS is matched as the label of optional_chain.
+			if item == "\n" || (l.name == "javascript" && item == "?.") {
+				continue
+			}
+			if !grammarSymbols[item] {
+				t.Errorf("[%s] Ignored item %q does NOT exist in native grammar", l.name, item)
+			}
+		}
+
+		for aliasSrc := range r.Aliased {
+			// "#undef" in C/C++ is matched on the label of preproc_directive.
+			if (l.name == "c" || l.name == "cpp") && aliasSrc == "#undef" {
+				continue
+			}
+			if !grammarSymbols[aliasSrc] {
+				t.Errorf("[%s] Aliased key %q does NOT exist in native grammar", l.name, aliasSrc)
+			}
+		}
+
+		for i, group := range r.EquivalentTypes {
+			for _, item := range group {
+				if !grammarSymbols[item] {
+					t.Errorf("[%s] EquivalentTypes[%d] item %q does NOT exist in native grammar", l.name, i, item)
+				}
+			}
+		}
 
 		for selType := range r.SelectorDelimiters {
 			if !grammarSymbols[selType] {
