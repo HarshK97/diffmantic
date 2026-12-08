@@ -2584,3 +2584,129 @@ func renderFencedCodeBlock(w BufWriter, source []byte, node astNode, entering bo
 		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 	})
 }
+
+func TestCppOptionalTypeParameterDeclaration_FullEngine(t *testing.T) {
+	src := `#include <vector>
+
+template <typename T>
+struct Box {
+	T val;
+	T get() const { return val; }
+};
+`
+	dst := `#include <vector>
+
+template <typename T = int>
+struct Box {
+	T val;
+	T get() const { return val; }
+};
+`
+
+	res, err := Run([]byte(src), []byte(dst), "box.cpp", "box.cpp", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `#include <vector>
+
+template <typename T <ins>= int</ins>>
+struct Box {
+	T val;
+	T get() const { return val; }
+};
+`)
+}
+
+func TestCPreprocElifdefToElifndef_FullEngine(t *testing.T) {
+	src := `#ifdef FOO
+int x = 1;
+#elifdef BAR
+int y = 2;
+#else
+int z = 3;
+#endif
+`
+	dst := `#ifdef FOO
+int x = 1;
+#elifndef BAR
+int y = 2;
+#else
+int z = 3;
+#endif
+`
+
+	res, err := Run([]byte(src), []byte(dst), "preproc.c", "preproc.c", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `#ifdef FOO
+int x = 1;
+<upd>#elifdef</upd> BAR
+int y = 2;
+#else
+int z = 3;
+#endif
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `#ifdef FOO
+int x = 1;
+<upd>#elifndef</upd> BAR
+int y = 2;
+#else
+int z = 3;
+#endif
+`)
+}
+
+func TestCAttributeDeclarationMoveSuppressed_FullEngine(t *testing.T) {
+	src := `[[nodiscard]]
+int foo(int x) {
+	return x + 1;
+}
+
+int bar(int y) {
+	return y + 2;
+}
+`
+	dst := `int foo(int x) {
+	return x + 1;
+}
+
+[[nodiscard]]
+int bar(int y) {
+	return y + 2;
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "attr.c", "attr.c", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `<del>[[nodiscard]]</del>
+int foo(int x) {
+	return x + 1;
+}
+
+int bar(int y) {
+	return y + 2;
+}
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `int foo(int x) {
+	return x + 1;
+}
+
+<ins>[[nodiscard]]</ins>
+int bar(int y) {
+	return y + 2;
+}
+`)
+}
