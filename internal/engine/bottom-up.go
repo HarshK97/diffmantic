@@ -423,36 +423,8 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 
 	// Don't match nodes across different functions unless the functions map
 	// to each other or the nodes share >= 60% similarity.
-	decl1 := getEnclosingScopeDeclaration(t1, r)
-	decl2 := getEnclosingScopeDeclaration(c, r)
-	if decl1 != nil || decl2 != nil {
-		diffScope := false
-		if decl1 == nil || decl2 == nil {
-			diffScope = true
-		} else {
-			mappedDst := m.Src()[decl1]
-			mappedSrc := m.Dst()[decl2]
-			if mappedDst != nil && mappedDst != decl2 {
-				if !mappedDst.Contains(decl2) {
-					diffScope = true
-				}
-			} else if mappedSrc != nil && mappedSrc != decl1 {
-				if !mappedSrc.Contains(decl1) {
-					diffScope = true
-				}
-			} else {
-				name1 := getDeclarationName(decl1)
-				name2 := getDeclarationName(decl2)
-				if name1 != "" && name2 != "" && name1 != name2 && mappedDst != decl2 {
-					diffScope = true
-				}
-			}
-		}
-		if diffScope {
-			if m.DiceSrc(t1, c) < 0.60 && ChawatheSimilarity(t1, c, m.Src()) < 0.60 {
-				return -1.0
-			}
-		}
+	if hasCrossScopeMismatch(t1, c, m, r) {
+		return -1.0
 	}
 
 	// Keep anonymous callbacks from matching unrelated named functions (and vice versa).
@@ -557,6 +529,120 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 	}
 
 	return (w.Sim * sim) + (w.Dice * dice) + (w.Scope * scopeScore) + (w.Pos * posScore) + (w.Label * lblScore) + keyBonus + opScore - depthPenalty
+}
+
+// hasCrossScopeMismatch reports whether t1 and c reside in different enclosing
+// scopes that are not mapped to each other and share < 60% similarity.
+func hasCrossScopeMismatch(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	decl1 := getEnclosingScopeDeclaration(t1, r)
+	decl2 := getEnclosingScopeDeclaration(c, r)
+	if decl1 == nil && decl2 == nil {
+		return false
+	}
+	diffScope := false
+	if decl1 == nil || decl2 == nil {
+		diffScope = true
+	} else {
+		mappedDst := m.Src()[decl1]
+		mappedSrc := m.Dst()[decl2]
+		if mappedDst != nil && mappedDst != decl2 {
+			if !mappedDst.Contains(decl2) {
+				diffScope = true
+			}
+		} else if mappedSrc != nil && mappedSrc != decl1 {
+			if !mappedSrc.Contains(decl1) {
+				diffScope = true
+			}
+		} else {
+			name1 := getDeclarationName(decl1)
+			name2 := getDeclarationName(decl2)
+			if name1 == "" && name2 == "" {
+				c1 := callScopeName(decl1, r)
+				c2 := callScopeName(decl2, r)
+				if c1 != "" && c2 != "" && c1 != c2 && !sameParentScope(decl1, decl2, m, r) {
+					name1, name2 = c1, c2
+				}
+			} else {
+				if name1 == "" {
+					name1 = callScopeName(decl1, r)
+				}
+				if name2 == "" {
+					name2 = callScopeName(decl2, r)
+				}
+			}
+			if name1 != "" && name2 != "" && name1 != name2 && mappedDst != decl2 {
+				diffScope = true
+			}
+		}
+	}
+	if !diffScope {
+		return false
+	}
+	return m.DiceSrc(t1, c) < 0.60 && ChawatheSimilarity(t1, c, m.Src()) < 0.60
+}
+
+func sameParentScope(decl1, decl2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	p1 := getEnclosingScopeDeclaration(decl1, r)
+	p2 := getEnclosingScopeDeclaration(decl2, r)
+	if p1 == nil || p2 == nil {
+		return p1 == nil && p2 == nil
+	}
+	if m.Src()[p1] == p2 || m.Dst()[p2] == p1 {
+		return true
+	}
+	n1 := cmp.Or(getDeclarationName(p1), callScopeName(p1, r))
+	n2 := cmp.Or(getDeclarationName(p2), callScopeName(p2, r))
+	return n1 != "" && n1 == n2
+}
+
+// callScopeName returns a "callee:label" scope identifier when n is an anonymous
+// closure passed as an argument to a labeled call (e.g. describe('...', fn) or
+// t.Run("...", fn)), or "" otherwise.
+func callScopeName(n *treesitter.ASTNode, r *rules.Rules) string {
+	if n == nil {
+		return ""
+	}
+	r = cmp.Or(r, rulesFor(n))
+	isClosure := (r != nil && r.IsClosure(n.Type)) || (r == nil && rules.IsClosure(n.Type))
+	if !isClosure {
+		return ""
+	}
+
+	argChild := n
+	curr := n.Parent
+	for curr != nil {
+		isDelim := (r != nil && r.IsDelimitedContainer(curr.Type)) || (r == nil && rules.IsDelimitedContainer(curr.Type))
+		isWrap := (r != nil && r.IsWrapper(curr.Type)) || (r == nil && rules.IsWrapper(curr.Type))
+		if !isDelim && !isWrap {
+			break
+		}
+		argChild = curr
+		curr = curr.Parent
+	}
+	if curr == nil || !isCallNode(curr, r) {
+		return ""
+	}
+	callee := extractCalleeLabel(curr, r)
+	if callee == "" {
+		return ""
+	}
+
+	argContainer := argChild
+	if argContainer == n {
+		argContainer = curr
+	}
+	isStr := func(t string) bool {
+		return r != nil && r.IsString(t)
+	}
+	for _, sibling := range argContainer.Children {
+		if sibling == n || sibling.Contains(n) {
+			break
+		}
+		if isStr(sibling.Type) && sibling.Label != "" {
+			return callee + ":" + sibling.Label
+		}
+	}
+	return ""
 }
 
 // isAnonymousClosureVsNamedContainer reports whether one node is an unnamed closure

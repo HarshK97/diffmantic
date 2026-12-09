@@ -131,6 +131,30 @@ func reclaimInParentIsomorphicChildren(t1, t2 *treesitter.ASTNode, m *Mapping) {
 			break
 		}
 	}
+	// Symmetric case: c1 was stolen by TopDown into a foreign scope while c2 is unmapped.
+	// Only reclaim when t1 and t2 themselves belong to the same parent scope.
+	if isSameEnclosingScopeForReclaim(getEnclosingScopeDeclaration(t1, r), getEnclosingScopeDeclaration(t2, r), m, r) {
+		for _, c1 := range t1.Children {
+			if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) || isContentlessLeafStatement(c1, r) {
+				continue
+			}
+			other2 := m.Src()[c1]
+			if other2 == nil || other2.Parent == t2 || t2.Contains(other2) || isSameEnclosingScopeForReclaim(c1, other2, m, r) {
+				continue
+			}
+			for _, c2 := range t2.Children {
+				if m.HasDst(c2) || !Isomorphic(c1, c2) {
+					continue
+				}
+				if treesitter.IsMutuallyExclusiveField(c1.FieldName(), c2.FieldName()) {
+					continue
+				}
+				revokeSubtreeMatchUnder(c1, other2, m)
+				addIsomorphicPairs(c1, c2, m)
+				break
+			}
+		}
+	}
 }
 
 // SimpleRecovery maps unmatched children inside container pair (t1, t2) using
@@ -291,7 +315,41 @@ func recoverSandwichedNodes(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rul
 			}
 		}
 
-		if len(unmapped1) == 0 || len(unmapped2) == 0 {
+		if len(unmapped2) == 0 {
+			continue
+		}
+
+		// When t2 has unmapped children in the interval and t1's corresponding
+		// children were stolen into a foreign scope by TopDown, reclaim them
+		// if t1 and t2's enclosing scopes share the same parent scope and they form a 1:1 structural match.
+		if len(unmapped1) == 0 && isSameEnclosingScopeForReclaim(getEnclosingScopeDeclaration(t1, r), getEnclosingScopeDeclaration(t2, r), m, r) {
+			var foreign1 []*treesitter.ASTNode
+			for idx := span.iStart; idx < span.iEnd; idx++ {
+				c := t1.Children[idx]
+				if !isSubstantiveChild(c, r) {
+					continue
+				}
+				other2 := m.Src()[c]
+				if other2 != nil && !t2.Contains(other2) && !isSameEnclosingScopeForReclaim(c, other2, m, r) {
+					foreign1 = append(foreign1, c)
+				}
+			}
+			if len(foreign1) == len(unmapped2) {
+				allReclaimable := true
+				for k := range foreign1 {
+					if !canReclaimForeignSandwichedNode(foreign1[k], unmapped2[k], t1, m, r) {
+						allReclaimable = false
+						break
+					}
+				}
+				if allReclaimable {
+					for k := range foreign1 {
+						c1, c2 := foreign1[k], unmapped2[k]
+						revokeSubtreeMatchUnder(c1, m.Src()[c1], m)
+						pairSandwichedNodes(c1, c2, m, r)
+					}
+				}
+			}
 			continue
 		}
 
@@ -316,6 +374,59 @@ func recoverSandwichedNodes(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rul
 			}
 		}
 	}
+}
+
+func isSameEnclosingScopeForReclaim(c1, c2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if c1 == nil || c2 == nil || m == nil {
+		return false
+	}
+	enc1 := getEnclosingScopeDeclaration(c1, r)
+	enc2 := getEnclosingScopeDeclaration(c2, r)
+	if enc1 == nil && enc2 == nil {
+		return true
+	}
+	if enc1 == nil || enc2 == nil {
+		return false
+	}
+	if mapped := m.Src()[enc1]; mapped != nil {
+		return mapped == enc2
+	}
+	if mapped := m.Dst()[enc2]; mapped != nil {
+		return mapped == enc1
+	}
+	// SimpleRecovery runs post-order before BottomUp visits enc1/enc2. If neither
+	// scope is mapped yet, same-named scopes (e.g. sibling blocks in one function)
+	// may still belong together, so don't treat them as foreign.
+	name1 := cmp.Or(getDeclarationName(enc1), callScopeName(enc1, r))
+	name2 := cmp.Or(getDeclarationName(enc2), callScopeName(enc2, r))
+	return name1 != "" && name1 == name2
+}
+
+func canReclaimForeignSandwichedNode(c1, c2, parent *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if c1 == nil || c2 == nil || m == nil || m.HasDst(c2) {
+		return false
+	}
+	if !TypesMatch(c1.Type, c2.Type, r) {
+		return false
+	}
+	isParentBlock := parent != nil && ((r != nil && r.IsBlock(parent.Type)) || (r == nil && rules.IsBlock(parent.Type)))
+	isStatement := (r != nil && r.IsStatement(c1.Type)) || (r == nil && rules.IsStatement(c1.Type))
+	if !isParentBlock || !isStatement {
+		return false
+	}
+	if (r != nil && (r.IsDeclaration(c1.Type) || r.IsLocalVarDeclaration(c1.Type))) ||
+		(r == nil && (rules.IsDeclaration(c1.Type) || rules.IsLocalVarDeclaration(c1.Type))) {
+		return false
+	}
+	w1 := unwrapTransparentWrapper(statementPrimaryChild(c1, r), r)
+	w2 := unwrapTransparentWrapper(statementPrimaryChild(c2, r), r)
+	if w1 == nil || w2 == nil || !TypesMatch(w1.Type, w2.Type, r) {
+		return false
+	}
+	if findBodyBlock(w1, r) != nil || findBodyBlock(w2, r) != nil {
+		return false
+	}
+	return max(substantiveLeafSimilarity(c1, c2, r), substantiveLeafSimilarity(w1, w2, r)) >= 0.50
 }
 
 func canPairSandwichedNode(c1, c2, parent *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
