@@ -6726,3 +6726,111 @@ func TestHasHollowEnclosingControlFlow_SharedConditionTokens(t *testing.T) {
 			"const char *name2 = getDeclName(decl2);")
 	})
 }
+
+func TestBottomUp_JavaScriptCrossScopeDescribeTestBlockTheft_FullEngine(t *testing.T) {
+	oldSrc := []byte(`describe('req.is()', function () {
+  describe('when given a mime type', function () {
+    it('should return the type when matching', function (done) {
+      var app = express()
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+      request(app).post('/').expect(200, 'true', done)
+    })
+  })
+
+  describe('when content-type is not present', function () {
+    it('should return false', function (done) {
+      var app = express()
+
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+
+      request(app)
+      .post('/')
+      .send('{}')
+      .expect(200, 'false', done)
+    })
+  })
+})
+`)
+
+	newSrc := []byte(`describe('req.is()', function () {
+  it('should return null when the request has no body, even if content-type matches', function (done) {
+    var app = express()
+
+    app.use(function (req, res) {
+      res.json(req.is('application/json'))
+    })
+
+    request(app)
+      .get('/')
+      .type('application/json')
+      .expect(200, 'null', done)
+  })
+
+  describe('when given a mime type', function () {
+    it('should return the type when matching', function (done) {
+      var app = express()
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+      request(app).post('/').expect(200, 'true', done)
+    })
+  })
+
+  describe('when content-type is not present', function () {
+    it('should return false for single type', function (done) {
+      var app = express()
+
+      app.use(function (req, res) {
+        assert.strictEqual(req.get('Content-Type'), undefined)
+        res.json(req.is('application/json'))
+      })
+
+      request(app)
+      .post('/')
+      .send('{}')
+      .unset('Content-Type')
+      .expect(200, 'false', done)
+    })
+  })
+})
+`)
+
+	srcAST, err := treesitter.Parse(oldSrc, "test.js")
+	if err != nil {
+		t.Fatalf("parse oldSrc: %v", err)
+	}
+	dstAST, err := treesitter.Parse(newSrc, "test.js")
+	if err != nil {
+		t.Fatalf("parse newSrc: %v", err)
+	}
+	if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+		t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+	}
+
+	part := NewLinePartition(oldSrc, newSrc)
+	mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+	if mr == nil || mr.Mappings == nil {
+		t.Fatal("Match returned nil")
+	}
+	m := mr.Mappings
+
+	// The newly inserted outer it(...) block must remain completely unmapped.
+	testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(),
+		"it('should return null when the request has no body, even if content-type matches',",
+		"call_expression")
+	testutil.AssertUnmappedTextQuery(t, dstAST, newSrc, m.Dst(),
+		testutil.TextQuery{Text: "    app.use(function (req, res) {\n      res.json(req.is('application/json'))\n    })", Type: "call_expression", Occurrence: 1})
+
+	// The existing it(...) block inside describe('when content-type is not present') must match in-place.
+	testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		"it('should return false', function (done) {",
+		"it('should return false for single type', function (done) {",
+		"call_expression")
+	testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		testutil.TextQuery{Text: "      app.use(function (req, res) {\n        res.json(req.is('application/json'))\n      })", Type: "call_expression", Occurrence: 2},
+		testutil.TextQuery{Text: "      app.use(function (req, res) {\n        assert.strictEqual(req.get('Content-Type'), undefined)\n        res.json(req.is('application/json'))\n      })", Type: "call_expression", Occurrence: 1})
+}

@@ -412,9 +412,9 @@ func revokeSubtreeMatchUnder(srcNode, dstNode *treesitter.ASTNode, m *Mapping) {
 		return
 	}
 	m.Remove(srcNode)
-	for _, c := range srcNode.Children {
-		if dstC, ok := m.Src()[c]; ok && dstC.Parent == dstNode {
-			revokeSubtreeMatchUnder(c, dstC, m)
+	for _, d := range srcNode.Descendants() {
+		if dstD, ok := m.Src()[d]; ok && (dstD == dstNode || dstNode.Contains(dstD)) {
+			m.Remove(d)
 		}
 	}
 }

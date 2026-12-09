@@ -5658,3 +5658,287 @@ export function render(node) {
 		})
 	}
 }
+
+func TestPipeline_JavaScriptCrossScopeDescribeTestBlockTheft(t *testing.T) {
+	src := `describe('req.is()', function () {
+  describe('when given a mime type', function () {
+    it('should return the type when matching', function (done) {
+      var app = express()
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+      request(app).post('/').expect(200, 'true', done)
+    })
+  })
+
+  describe('when content-type is not present', function () {
+    it('should return false', function (done) {
+      var app = express()
+
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+
+      request(app)
+      .post('/')
+      .send('{}')
+      .expect(200, 'false', done)
+    })
+  })
+})
+`
+
+	dst := `describe('req.is()', function () {
+  it('should return null when the request has no body, even if content-type matches', function (done) {
+    var app = express()
+
+    app.use(function (req, res) {
+      res.json(req.is('application/json'))
+    })
+
+    request(app)
+      .get('/')
+      .type('application/json')
+      .expect(200, 'null', done)
+  })
+
+  describe('when given a mime type', function () {
+    it('should return the type when matching', function (done) {
+      var app = express()
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+      request(app).post('/').expect(200, 'true', done)
+    })
+  })
+
+  describe('when content-type is not present', function () {
+    it('should return false for single type', function (done) {
+      var app = express()
+
+      app.use(function (req, res) {
+        assert.strictEqual(req.get('Content-Type'), undefined)
+        res.json(req.is('application/json'))
+      })
+
+      request(app)
+      .post('/')
+      .send('{}')
+      .unset('Content-Type')
+      .expect(200, 'false', done)
+    })
+  })
+})
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.js", "test.js", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `describe('req.is()', function () {
+  describe('when given a mime type', function () {
+    it('should return the type when matching', function (done) {
+      var app = express()
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+      request(app).post('/').expect(200, 'true', done)
+    })
+  })
+
+  describe('when content-type is not present', function () {
+    it('should return false', function (done) {
+      var app = express()
+
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+
+      request(app)
+      .post('/')
+      .send('{}')
+      .expect(200, 'false', done)
+    })
+  })
+})
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `describe('req.is()', function () {
+  <ins>it('should return null when the request has no body, even if content-type matches', function (done) {</ins>
+<ins>    var app = express()</ins>
+
+<ins>    app.use(function (req, res) {</ins>
+<ins>      res.json(req.is('application/json'))</ins>
+<ins>    })</ins>
+
+<ins>    request(app)</ins>
+<ins>      .get('/')</ins>
+<ins>      .type('application/json')</ins>
+<ins>      .expect(200, 'null', done)</ins>
+<ins>  })</ins>
+
+  describe('when given a mime type', function () {
+    it('should return the type when matching', function (done) {
+      var app = express()
+      app.use(function (req, res) {
+        res.json(req.is('application/json'))
+      })
+      request(app).post('/').expect(200, 'true', done)
+    })
+  })
+
+  describe('when content-type is not present', function () {
+    it('should return false<ins> for single type</ins>', function (done) {
+      var app = express()
+
+      app.use(function (req, res) {
+        <ins>assert.strictEqual(req.get('Content-Type'), undefined)</ins>
+        res.json(req.is('application/json'))
+      })
+
+      request(app)
+      .post('/')
+      .send('{}')
+      <ins>.unset('Content-Type')</ins>
+      .expect(200, 'false', done)
+    })
+  })
+})
+`)
+}
+
+func TestPipeline_GoCrossScopeSubtestBlockTheft(t *testing.T) {
+	src := `package reqis
+
+import "testing"
+
+func TestReqIs(t *testing.T) {
+	t.Run("when given a mime type", func(t *testing.T) {
+		t.Run("should return the type when matching", func(t *testing.T) {
+			app := express()
+			app.Use(func(req, res any) {
+				res.JSON(req.Is("application/json"))
+			})
+			request(app).Post("/").Expect(200, "true")
+		})
+	})
+
+	t.Run("when content-type is not present", func(t *testing.T) {
+		t.Run("should return false", func(t *testing.T) {
+			app := express()
+
+			app.Use(func(req, res any) {
+				res.JSON(req.Is("application/json"))
+			})
+
+			request(app).
+				Post("/").
+				Send("{}").
+				Expect(200, "false")
+		})
+	})
+}
+`
+	dst := `package reqis
+
+import "testing"
+
+func TestReqIs(t *testing.T) {
+	t.Run("should return null when no body, even if content-type matches", func(t *testing.T) {
+		app := express()
+
+		app.Use(func(req, res any) {
+			res.JSON(req.Is("application/json"))
+		})
+
+		request(app).
+			Get("/").
+			Type("application/json").
+			Expect(200, "null")
+	})
+
+	t.Run("when given a mime type", func(t *testing.T) {
+		t.Run("should return the type when matching", func(t *testing.T) {
+			app := express()
+			app.Use(func(req, res any) {
+				res.JSON(req.Is("application/json"))
+			})
+			request(app).Post("/").Expect(200, "true")
+		})
+	})
+
+	t.Run("when content-type is not present", func(t *testing.T) {
+		t.Run("should return false for single type", func(t *testing.T) {
+			app := express()
+
+			app.Use(func(req, res any) {
+				assertEqual(req.Get("Content-Type"), "")
+				res.JSON(req.Is("application/json"))
+			})
+
+			request(app).
+				Post("/").
+				Send("{}").
+				Unset("Content-Type").
+				Expect(200, "false")
+		})
+	})
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `package reqis
+
+import "testing"
+
+func TestReqIs(t *testing.T) {
+	<ins>t.Run("should return null when no body, even if content-type matches", func(t *testing.T) {</ins>
+<ins>		app := express()</ins>
+
+<ins>		</ins><mov>app.Use(func(req, res any) {</mov>
+<mov>			res.JSON(req.Is("application/json"))</mov>
+<mov>		})</mov>
+
+<ins>		request(app).</ins>
+<ins>			Get("/").</ins>
+<ins>			Type("application/json").</ins>
+<ins>			Expect(200, "null")</ins>
+<ins>	})</ins>
+
+	t.Run("when given a mime type", func(t *testing.T) {
+		t.Run("should return the type when matching", func(t *testing.T) {
+			app := express()
+			app.Use(func(req, res any) {
+				res.JSON(req.Is("application/json"))
+			})
+			request(app).Post("/").Expect(200, "true")
+		})
+	})
+
+	t.Run("when content-type is not present", func(t *testing.T) {
+		<ins>t.Run("should return false for single type", func(t *testing.T) {</ins>
+<ins>			app := express()</ins>
+
+<ins>			app.Use(func(req, res any) {</ins>
+<ins>				assertEqual(req.Get("Content-Type"), "")</ins>
+<ins>				res.JSON(req.Is("application/json"))</ins>
+<ins>			})</ins>
+
+<ins>			request(app).</ins>
+<ins>				Post("/").</ins>
+<ins>				Send("{}").</ins>
+<ins>				Unset("Content-Type").</ins>
+<ins>				Expect(200, "false")</ins>
+<ins>		})</ins>
+	})
+}
+`)
+}
