@@ -352,6 +352,11 @@ func collectMappedStatements(srcLines, dstLines []string, ms *engine.Mapping, al
 		if n1 == nil || n2 == nil {
 			continue
 		}
+		// File roots (program, source_file, module, etc.) have no syntax of their own;
+		// their StartRow/EndRow just alias their first/last child token.
+		if n1.Parent == nil || n2.Parent == nil {
+			continue
+		}
 		if allowNode != nil && !allowNode(n1, n2) {
 			continue
 		}
@@ -382,11 +387,9 @@ func collectMappedStatements(srcLines, dstLines []string, ms *engine.Mapping, al
 		if isIgnored {
 			continue
 		}
-		if n1.Parent != nil {
-			isParentBlock := (r != nil && r.IsBlock(n1.Parent.Type)) || (r == nil && rules.IsBlock(n1.Parent.Type))
-			if !isParentBlock && n1.Parent.StartRow == n1.StartRow && n1.Parent.EndRow == n1.EndRow {
-				continue
-			}
+		isParentBlock := (r != nil && r.IsBlock(n1.Parent.Type)) || (r == nil && rules.IsBlock(n1.Parent.Type))
+		if !isParentBlock && n1.Parent.StartRow == n1.StartRow && n1.Parent.EndRow == n1.EndRow {
+			continue
 		}
 
 		sRow := int(n1.StartRow)

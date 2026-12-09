@@ -1687,6 +1687,54 @@ func pickMode(fast bool) string { │ func pickMode(fast bool) string {
                                 │ 
 `)
 	})
+
+	t.Run("FullEngine_JSImportInsertedAtTop", func(t *testing.T) {
+		oldSrc := `import { a } from "./a.js";
+import { b } from "./b.js";
+import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`
+		newSrc := `import { printInterpolationExpression } from "./embed/interpolation.js";
+import { a } from "./a.js";
+import { b } from "./b.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`
+		srcBytes := []byte(oldSrc)
+		dstBytes := []byte(newSrc)
+
+		srcAST, err := treesitter.Parse(srcBytes, "before.js")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dstBytes, "after.js")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, srcAST, dstAST)
+
+		grid := AlignLines(srcBytes, dstBytes, mr.Mappings, es)
+		testutil.AssertAlignmentGrid(t, oldSrc, newSrc, toTestPairs(grid), `
+∅                                                                                              │ import { printInterpolationExpression } from "./embed/interpolation.js";
+import { a } from "./a.js";                                                                    │ import { a } from "./a.js";
+import { b } from "./b.js";                                                                    │ import { b } from "./b.js";
+import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js"; │ ∅
+                                                                                               │ 
+export function render(node) {                                                                 │ export function render(node) {
+	return a(node) + b(node);                                                                     │ 	return a(node) + b(node);
+}                                                                                              │ }
+                                                                                               │ 
+`)
+	})
 }
 
 func toTestPairs(grid []LineAlignmentPair) []testutil.LineAlignmentPair {
