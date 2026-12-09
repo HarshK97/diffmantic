@@ -4929,3 +4929,157 @@ func f() {
 		}
 	})
 }
+
+func TestRecovery_UnrelatedImportStatementsNotPaired_FullEngine(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		filename string
+	}{
+		{name: "JavaScript", filename: "embed.js"},
+		{name: "TypeScript", filename: "embed.ts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldSrc := []byte(`import { a } from "./a.js";
+import { b } from "./b.js";
+import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`)
+			newSrc := []byte(`import { printInterpolationExpression } from "./embed/interpolation.js";
+import { a } from "./a.js";
+import { b } from "./b.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, tc.filename)
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			dstAST, err := treesitter.Parse(newSrc, tc.filename)
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+			}
+			if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+			}
+
+			r := rulesFor(srcAST)
+			if r == nil {
+				t.Fatal("rulesFor returned nil")
+			}
+
+			part := NewLinePartition(oldSrc, newSrc)
+			mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil mappings")
+			}
+
+			// Surviving imports and enclosing function map in place.
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				`import { a } from "./a.js";`,
+				`import { a } from "./a.js";`,
+			)
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				`import { b } from "./b.js";`,
+				`import { b } from "./b.js";`,
+			)
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				`export function render(node)`,
+				`export function render(node)`,
+			)
+
+			// Unrelated deleted/inserted imports must remain unmapped (del + ins, not mov + upd).
+			testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(),
+				`import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";`)
+			testutil.AssertUnmappedText(t, dstAST, newSrc, mr.Mappings.Dst(),
+				`import { printInterpolationExpression } from "./embed/interpolation.js";`)
+		})
+	}
+
+	t.Run("JavaScript_StationarySlot_NoSharedBindingOrPath", func(t *testing.T) {
+		oldSrc := []byte(`import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";
+
+export function render(node) {
+	return node;
+}
+`)
+		newSrc := []byte(`import { printInterpolationExpression } from "./embed/interpolation.js";
+
+export function render(node) {
+	return node;
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "embed.js")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "embed.js")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`export function render(node)`,
+			`export function render(node)`,
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(),
+			`import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";`)
+		testutil.AssertUnmappedText(t, dstAST, newSrc, mr.Mappings.Dst(),
+			`import { printInterpolationExpression } from "./embed/interpolation.js";`)
+	})
+
+	t.Run("JavaScript_SharedModulePath_Allowed", func(t *testing.T) {
+		oldSrc := []byte(`import { a } from "./shared.js";
+
+export function render(node) {
+	return node;
+}
+`)
+		newSrc := []byte(`import { b } from "./shared.js";
+
+export function render(node) {
+	return node;
+}
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "embed.js")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "embed.js")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`import { a } from "./shared.js";`,
+			`import { b } from "./shared.js";`,
+		)
+	})
+}

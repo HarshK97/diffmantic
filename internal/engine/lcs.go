@@ -145,9 +145,9 @@ func scorePartner(src, dst *treesitter.ASTNode, srcChildIdx int, m *Mapping) int
 	r := cmp.Or(rulesFor(src), rulesFor(dst))
 	isDeclType := func(t string) bool {
 		if r != nil {
-			return r.IsDeclaration(t) || r.IsLocalVarDeclaration(t)
+			return r.IsDeclaration(t) || r.IsLocalVarDeclaration(t) || r.IsImport(t)
 		}
-		return rules.IsDeclaration(t) || rules.IsLocalVarDeclaration(t)
+		return rules.IsDeclaration(t) || rules.IsLocalVarDeclaration(t) || rules.IsImport(t)
 	}
 	isDecl := isDeclType(src.Type) || isDeclType(dst.Type)
 

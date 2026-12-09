@@ -680,9 +680,9 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 	} else {
 		isDecl := func(n, p *treesitter.ASTNode) bool {
 			if r != nil {
-				return r.IsDeclaration(n.Type) || (r.IsIdentifier(n.Type) && p != nil && r.IsDelimitedContainer(p.Type))
+				return r.IsDeclaration(n.Type) || r.IsImport(n.Type) || (r.IsIdentifier(n.Type) && p != nil && r.IsDelimitedContainer(p.Type))
 			}
-			return rules.IsDeclaration(n.Type) || (rules.IsIdentifier(n.Type) && p != nil && rules.IsDelimitedContainer(p.Type))
+			return rules.IsDeclaration(n.Type) || rules.IsImport(n.Type) || (rules.IsIdentifier(n.Type) && p != nil && rules.IsDelimitedContainer(p.Type))
 		}
 		isDecl1 := isDecl(u1, p1)
 		isDecl2 := isDecl(u2, p2)
@@ -1230,8 +1230,8 @@ func uniqueTypePairs(
 				continue
 			}
 
-			isDecl := (r != nil && (r.IsDeclaration(n1.Type) || r.IsLocalVarDeclaration(n1.Type))) ||
-				(r == nil && (rules.IsDeclaration(n1.Type) || rules.IsLocalVarDeclaration(n1.Type)))
+			isDecl := (r != nil && (r.IsDeclaration(n1.Type) || r.IsLocalVarDeclaration(n1.Type) || r.IsImport(n1.Type))) ||
+				(r == nil && (rules.IsDeclaration(n1.Type) || rules.IsLocalVarDeclaration(n1.Type) || rules.IsImport(n1.Type)))
 			if isDecl && !canMatchDeclarations(n1, n2, m, r) {
 				continue
 			}
