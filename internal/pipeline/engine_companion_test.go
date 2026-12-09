@@ -5612,3 +5612,49 @@ func TestPipeline_RustMacroEmptyStatementNoSteal(t *testing.T) {
 `)
 	})
 }
+
+func TestPipeline_UnrelatedImportStatementsNotPaired(t *testing.T) {
+	src := `import { a } from "./a.js";
+import { b } from "./b.js";
+import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`
+	dst := `import { printInterpolationExpression } from "./embed/interpolation.js";
+import { a } from "./a.js";
+import { b } from "./b.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`
+	for _, filename := range []string{"embed.js", "embed.ts"} {
+		t.Run(filename, func(t *testing.T) {
+			res, err := Run([]byte(src), []byte(dst), filename, filename, DiffOptions{
+				EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+			})
+			if err != nil {
+				t.Fatalf("Run failed: %v", err)
+			}
+
+			testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `import { a } from "./a.js";
+import { b } from "./b.js";
+<del>import isVueSfcWithTypescriptScript from "./utilities/is-vue-sfc-with-typescript-script.js";</del>
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`)
+			testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `<ins>import { printInterpolationExpression } from "./embed/interpolation.js";</ins>
+import { a } from "./a.js";
+import { b } from "./b.js";
+
+export function render(node) {
+	return a(node) + b(node);
+}
+`)
+		})
+	}
+}
