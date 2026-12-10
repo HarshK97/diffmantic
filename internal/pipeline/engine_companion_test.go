@@ -5942,3 +5942,73 @@ func TestReqIs(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_Recovery_CLoopInitializerInPlace(t *testing.T) {
+	src := `static unsigned int zbtreeScores(zset *zs, sds *members, size_t count, double *scores) {
+    unsigned int found = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if (zbtIndexFind(zs, hashes[i], (unsigned char *)members[i],
+                         sdslen(members[i]), &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`
+	dst := `static unsigned int zbtreeScoresRawWithHash(zset *zs, size_t count, uint64_t *hashes,
+                                            const unsigned char **ptrs, size_t *lens,
+                                            double *scores) {
+    unsigned int found = 0;
+    if (zs->member_rehash || table->size == 0) {
+        for (unsigned int i = 0; i < count; i++) {
+            if (zbtIndexFind(zs, hashes[i], ptrs[i], lens[i], &scores[i], NULL, NULL, NULL, NULL))
+                found |= 1U << i;
+        }
+        return found;
+    }
+    unsigned int slow = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if ((slow & (1U << i)) && zbtIndexFind(zs, hashes[i], ptrs[i], lens[i],
+                                               &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "test.c", "test.c", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `static unsigned int <upd>zbtreeScores</upd>(zset *zs, <del>sds *members,</del> size_t count, double *scores) {
+    unsigned int found = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if (zbtIndexFind(zs, hashes[i], <del>(unsigned char *)members[i],</del>
+                         <del>sdslen(members[i]),</del> &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `static unsigned int <upd>zbtreeScoresRawWithHash</upd>(zset *zs, size_t count, <ins>uint64_t *hashes,</ins>
+                                            <ins>const unsigned char **ptrs, size_t *lens,</ins>
+                                            double *scores) {
+    unsigned int found = 0;
+    <ins>if (zs->member_rehash || table->size == 0) {</ins>
+<ins>        for (unsigned int i = 0; i < count; i++) {</ins>
+<ins>            if (zbtIndexFind(zs, hashes[i], ptrs[i], lens[i], &scores[i], NULL, NULL, NULL, NULL))</ins>
+<ins>                found |= 1U << i;</ins>
+<ins>        }</ins>
+<ins>        return found;</ins>
+<ins>    }</ins>
+    <ins>unsigned int slow = 0;</ins>
+    for (unsigned int i = 0; i < count; i++) {
+        if (<ins>(slow & (1U << i)) &&</ins> zbtIndexFind(zs, hashes[i], <ins>ptrs[i], lens[i],</ins>
+                                               &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`)
+}

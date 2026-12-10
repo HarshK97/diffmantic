@@ -139,7 +139,8 @@ func reclaimInParentIsomorphicChildren(t1, t2 *treesitter.ASTNode, m *Mapping) {
 				continue
 			}
 			other2 := m.Src()[c1]
-			if other2 == nil || other2.Parent == t2 || t2.Contains(other2) || isSameEnclosingScopeForReclaim(c1, other2, m, r) {
+			if other2 == nil || other2.Parent == t2 || t2.Contains(other2) ||
+				(isSameEnclosingScopeForReclaim(c1, other2, m, r) && other2.Parent != nil && m.HasDst(other2.Parent)) {
 				continue
 			}
 			for _, c2 := range t2.Children {

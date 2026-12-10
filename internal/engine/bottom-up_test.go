@@ -6834,3 +6834,130 @@ func TestBottomUp_JavaScriptCrossScopeDescribeTestBlockTheft_FullEngine(t *testi
 		testutil.TextQuery{Text: "      app.use(function (req, res) {\n        res.json(req.is('application/json'))\n      })", Type: "call_expression", Occurrence: 2},
 		testutil.TextQuery{Text: "      app.use(function (req, res) {\n        assert.strictEqual(req.get('Content-Type'), undefined)\n        res.json(req.is('application/json'))\n      })", Type: "call_expression", Occurrence: 1})
 }
+
+func TestBottomUp_CLoopInitializerInPlace_FullEngine(t *testing.T) {
+	oldSrc := []byte(`static unsigned int zbtreeScores(zset *zs, sds *members, size_t count, double *scores) {
+    unsigned int found = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if (zbtIndexFind(zs, hashes[i], (unsigned char *)members[i],
+                         sdslen(members[i]), &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`)
+
+	newSrc := []byte(`static unsigned int zbtreeScoresRawWithHash(zset *zs, size_t count, uint64_t *hashes,
+                                            const unsigned char **ptrs, size_t *lens,
+                                            double *scores) {
+    unsigned int found = 0;
+    if (zs->member_rehash || table->size == 0) {
+        for (unsigned int i = 0; i < count; i++) {
+            if (zbtIndexFind(zs, hashes[i], ptrs[i], lens[i], &scores[i], NULL, NULL, NULL, NULL))
+                found |= 1U << i;
+        }
+        return found;
+    }
+    unsigned int slow = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if ((slow & (1U << i)) && zbtIndexFind(zs, hashes[i], ptrs[i], lens[i],
+                                               &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`)
+
+	srcAST, err := treesitter.Parse(oldSrc, "test.c")
+	if err != nil {
+		t.Fatalf("parse oldSrc: %v", err)
+	}
+	dstAST, err := treesitter.Parse(newSrc, "test.c")
+	if err != nil {
+		t.Fatalf("parse newSrc: %v", err)
+	}
+	if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+		t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+	}
+
+	part := NewLinePartition(oldSrc, newSrc)
+	mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+	if mr == nil || mr.Mappings == nil {
+		t.Fatal("Match returned nil")
+	}
+	m := mr.Mappings
+
+	// The newly inserted fast-path if-branch and its for-loop initializer must remain unmapped.
+	testutil.AssertUnmappedTextQuery(t, dstAST, newSrc, m.Dst(),
+		testutil.TextQuery{Text: "unsigned int i = 0;", Type: "declaration", Occurrence: 1})
+
+	// The existing for-loop initializer must stay matched in-place with the second for-loop.
+	testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+		testutil.TextQuery{Text: "unsigned int i = 0;", Type: "declaration", Occurrence: 1},
+		testutil.TextQuery{Text: "unsigned int i = 0;", Type: "declaration", Occurrence: 2})
+}
+
+func TestBottomUp_CCrossFunctionLoopFragmentTheft_FullEngine(t *testing.T) {
+	oldSrc := []byte(`static unsigned int zbtreeScores(zset *zs, sds *members, size_t count, double *scores) {
+    if (count == 0) return 0;
+    unsigned int found = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if (zbtIndexFind(zs, hashes[i], (unsigned char *)members[i],
+                         sdslen(members[i]), &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+`)
+
+	newSrc := []byte(`static unsigned int zbtreeScoresRawWithHash(zset *zs, size_t count, uint64_t *hashes,
+                                            const unsigned char **ptrs, size_t *lens,
+                                            double *scores) {
+    unsigned int found = 0;
+    if (zs->member_rehash || table->size == 0) {
+        for (unsigned int i = 0; i < count; i++) {
+            if (zbtIndexFind(zs, hashes[i], ptrs[i], lens[i], &scores[i], NULL, NULL, NULL, NULL))
+                found |= 1U << i;
+        }
+        return found;
+    }
+    unsigned int slow = 0;
+    for (unsigned int i = 0; i < count; i++) {
+        if ((slow & (1U << i)) && zbtIndexFind(zs, hashes[i], ptrs[i], lens[i],
+                                               &scores[i], NULL, NULL, NULL, NULL))
+            found |= 1U << i;
+    }
+    return found;
+}
+
+static unsigned int zbtreeScores(zset *zs, sds *members, size_t count, double *scores) {
+    if (count == 0) return 0;
+    return zbtreeScoresRawWithHash(zs, count, hashes, ptrs, lens, scores);
+}
+`)
+
+	srcAST, err := treesitter.Parse(oldSrc, "test.c")
+	if err != nil {
+		t.Fatalf("parse oldSrc: %v", err)
+	}
+	dstAST, err := treesitter.Parse(newSrc, "test.c")
+	if err != nil {
+		t.Fatalf("parse newSrc: %v", err)
+	}
+	if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+		t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+	}
+
+	part := NewLinePartition(oldSrc, newSrc)
+	mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+	if mr == nil || mr.Mappings == nil {
+		t.Fatal("Match returned nil")
+	}
+	m := mr.Mappings
+
+	// Newly introduced zbtreeScoresRawWithHash must not steal loop initializers or if-shells from zbtreeScores.
+	testutil.AssertUnmappedTextQuery(t, dstAST, newSrc, m.Dst(),
+		testutil.TextQuery{Text: "unsigned int i = 0;", Type: "declaration", Occurrence: 1})
+	testutil.AssertUnmappedTextQuery(t, dstAST, newSrc, m.Dst(),
+		testutil.TextQuery{Text: "if ((slow & (1U << i))", Type: "if_statement", Occurrence: 1})
+}

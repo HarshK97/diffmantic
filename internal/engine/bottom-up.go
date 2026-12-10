@@ -531,6 +531,25 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 	return (w.Sim * sim) + (w.Dice * dice) + (w.Scope * scopeScore) + (w.Pos * posScore) + (w.Label * lblScore) + keyBonus + opScore - depthPenalty
 }
 
+// hasMappedCrossScopeMismatch reports whether t1 and c belong to different
+// enclosing scopes where at least one scope is already mapped to another target
+// and the nodes share < 60% similarity.
+func hasMappedCrossScopeMismatch(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	decl1 := getEnclosingScopeDeclaration(t1, r)
+	decl2 := getEnclosingScopeDeclaration(c, r)
+	if decl1 == nil || decl2 == nil {
+		return false
+	}
+	mappedDst := m.Src()[decl1]
+	mappedSrc := m.Dst()[decl2]
+	diffScope := (mappedDst != nil && mappedDst != decl2 && !mappedDst.Contains(decl2)) ||
+		(mappedSrc != nil && mappedSrc != decl1 && !mappedSrc.Contains(decl1))
+	if !diffScope {
+		return false
+	}
+	return m.DiceSrc(t1, c) < 0.60 && ChawatheSimilarity(t1, c, m.Src()) < 0.60
+}
+
 // hasCrossScopeMismatch reports whether t1 and c reside in different enclosing
 // scopes that are not mapped to each other and share < 60% similarity.
 func hasCrossScopeMismatch(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
@@ -1245,6 +1264,7 @@ func RollupMatchedContainers(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 
 			if !m.HasDst(targetParent) &&
 				TypesMatch(t1.Type, targetParent.Type, r) &&
+				!hasMappedCrossScopeMismatch(t1, targetParent, m, r) &&
 				!hasForeignBodyOwner(t1, targetParent, m, r) &&
 				!hasForeignHeaderOwner(t1, targetParent, m, r) &&
 				!hasForeignClosureBindingOwner(t1, targetParent, m, r) {
