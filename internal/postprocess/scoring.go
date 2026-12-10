@@ -642,11 +642,23 @@ func requiredMoveThreshold(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *
 	}
 
 	// Moves within 10 lines get mild scaling, but only if the source function
-	// wasn't deleted.
+	// wasn't deleted and either both sides are whole statements or both enclosing
+	// statements survived (so sub-statement fragments can't be plucked from
+	// unmapped statements).
 	if lineDist < 10 {
-		srcDecl := src.EnclosingContainerDeclaration(r)
-		if srcDecl != nil && ms.Src()[srcDecl] != nil {
-			return 4 + lineDist/5
+		allowMild := src == srcStmt && dst == dstStmt
+		if !allowMild && srcStmt != nil && dstStmt != nil {
+			_, srcEvicted := evicted[srcStmt]
+			dstMappedSrc := ms.Dst()[dstStmt]
+			_, dstEvicted := evicted[dstMappedSrc]
+			allowMild = ms.Src()[srcStmt] != nil && !srcEvicted &&
+				dstMappedSrc != nil && !dstEvicted
+		}
+		if allowMild {
+			srcDecl := src.EnclosingContainerDeclaration(r)
+			if srcDecl != nil && ms.Src()[srcDecl] != nil {
+				return 4 + lineDist/5
+			}
 		}
 	}
 

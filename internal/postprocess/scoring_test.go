@@ -496,6 +496,144 @@ func TestRequiredMoveThreshold(t *testing.T) {
 			t.Errorf("expected threshold = 5 for moving initializer statement (4 + 5/5), got %d", threshold)
 		}
 	})
+
+	t.Run("cross-scope sub-statement fragment from unmapped statement does not get lineDist<10 discount", func(t *testing.T) {
+		cRules := rules.Get("c")
+		srcBytes := []byte("static void oldFn(int *scores) {\n    if (zbtFind(&scores[0]))\n        found |= 1;\n}\n")
+		dstBytes := []byte("static void helper(int *scores) {\n    if (slow && zbtFind(&scores[0]))\n        found |= 1;\n}\nstatic void oldFn(int *scores) {\n    helper(scores);\n}\n")
+		srcTree, err := treesitter.Parse(srcBytes, "src.c")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstTree, err := treesitter.Parse(dstBytes, "dst.c")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+
+		srcFn, err := testutil.FindNodeByText(srcTree, srcBytes, "static void oldFn", "function_definition")
+		if err != nil {
+			t.Fatalf("find srcFn: %v", err)
+		}
+		dstFn, err := testutil.FindNodeByText(dstTree, dstBytes, "static void oldFn", "function_definition")
+		if err != nil {
+			t.Fatalf("find dstFn: %v", err)
+		}
+		srcCall, err := testutil.FindNodeByText(srcTree, srcBytes, "zbtFind(&scores[0])", "call_expression")
+		if err != nil {
+			t.Fatalf("find srcCall: %v", err)
+		}
+		dstCall, err := testutil.FindNodeByText(dstTree, dstBytes, "zbtFind(&scores[0])", "call_expression")
+		if err != nil {
+			t.Fatalf("find dstCall: %v", err)
+		}
+
+		ms := engine.NewMapping()
+		ms.Add(srcFn, dstFn)
+
+		// lineDist is 0 (both on row 1), srcFn is mapped, but srcCall is a sub-statement
+		// fragment inside unmapped if_statements -> must get cross-scope penalty (>= 50).
+		if got := requiredMoveThreshold(srcCall, dstCall, ms, cRules, nil); got < 50 {
+			t.Errorf("expected cross-scope threshold >= 50 for sub-statement fragment, got %d", got)
+		}
+	})
+
+	t.Run("cross-scope whole statement within 10 lines gets mild threshold when srcDecl mapped", func(t *testing.T) {
+		cRules := rules.Get("c")
+		srcBytes := []byte("static void oldFn(int *found) {\n    *found = 0;\n}\n")
+		dstBytes := []byte("static void helper(int *found) {\n    *found = 0;\n}\nstatic void oldFn(int *found) {\n    helper(found);\n}\n")
+		srcTree, err := treesitter.Parse(srcBytes, "src.c")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstTree, err := treesitter.Parse(dstBytes, "dst.c")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+
+		srcFn, err := testutil.FindNodeByText(srcTree, srcBytes, "static void oldFn", "function_definition")
+		if err != nil {
+			t.Fatalf("find srcFn: %v", err)
+		}
+		dstFn, err := testutil.FindNodeByText(dstTree, dstBytes, "static void oldFn", "function_definition")
+		if err != nil {
+			t.Fatalf("find dstFn: %v", err)
+		}
+		srcAssignStmt, err := testutil.FindNodeByText(srcTree, srcBytes, "*found = 0;", "expression_statement")
+		if err != nil {
+			t.Fatalf("find srcAssignStmt: %v", err)
+		}
+		dstAssignStmt, err := testutil.FindNodeByText(dstTree, dstBytes, "*found = 0;", "expression_statement")
+		if err != nil {
+			t.Fatalf("find dstAssignStmt: %v", err)
+		}
+
+		ms := engine.NewMapping()
+		ms.Add(srcFn, dstFn)
+
+		if got := requiredMoveThreshold(srcAssignStmt, dstAssignStmt, ms, cRules, nil); got != 4 {
+			t.Errorf("expected threshold = 4 for nearby whole statement move, got %d", got)
+		}
+	})
+
+	t.Run("cross-scope sub-statement with evicted enclosing statement gets cross-scope penalty", func(t *testing.T) {
+		srcBytes := []byte("package main\nfunc Process(x any) {\n\tif x != nil && validate(x) {\n\t\tprintln(\"valid\")\n\t}\n}\nfunc Helper(x any) bool {\n\treturn false\n}\n")
+		dstBytes := []byte("package main\nfunc Process(x any) {\n\tif Helper(x) {\n\t\tprintln(\"valid\")\n\t}\n}\nfunc Helper(x any) bool {\n\treturn x != nil && validate(x)\n}\n")
+		srcTree, err := treesitter.Parse(srcBytes, "src.go")
+		if err != nil {
+			t.Fatalf("parse src: %v", err)
+		}
+		dstTree, err := treesitter.Parse(dstBytes, "dst.go")
+		if err != nil {
+			t.Fatalf("parse dst: %v", err)
+		}
+
+		srcProcess, err := testutil.FindNodeByText(srcTree, srcBytes, "func Process(x any)", "function_declaration")
+		if err != nil {
+			t.Fatalf("find srcProcess: %v", err)
+		}
+		dstProcess, err := testutil.FindNodeByText(dstTree, dstBytes, "func Process(x any)", "function_declaration")
+		if err != nil {
+			t.Fatalf("find dstProcess: %v", err)
+		}
+		srcIf, err := testutil.FindNodeByText(srcTree, srcBytes, "if x != nil && validate(x)", "if_statement")
+		if err != nil {
+			t.Fatalf("find srcIf: %v", err)
+		}
+		dstIf, err := testutil.FindNodeByText(dstTree, dstBytes, "if Helper(x)", "if_statement")
+		if err != nil {
+			t.Fatalf("find dstIf: %v", err)
+		}
+		srcRet, err := testutil.FindNodeByText(srcTree, srcBytes, "return false", "return_statement")
+		if err != nil {
+			t.Fatalf("find srcRet: %v", err)
+		}
+		dstRet, err := testutil.FindNodeByText(dstTree, dstBytes, "return x != nil && validate(x)", "return_statement")
+		if err != nil {
+			t.Fatalf("find dstRet: %v", err)
+		}
+		srcExpr, err := testutil.FindNodeByText(srcTree, srcBytes, "x != nil && validate(x)", "binary_expression")
+		if err != nil {
+			t.Fatalf("find srcExpr: %v", err)
+		}
+		dstExpr, err := testutil.FindNodeByText(dstTree, dstBytes, "x != nil && validate(x)", "binary_expression")
+		if err != nil {
+			t.Fatalf("find dstExpr: %v", err)
+		}
+
+		ms := engine.NewMapping()
+		ms.Add(srcProcess, dstProcess)
+		ms.Add(srcIf, dstIf)
+		ms.Add(srcRet, dstRet)
+
+		if got := requiredMoveThreshold(srcExpr, dstExpr, ms, r, nil); got >= 50 {
+			t.Errorf("expected mild threshold when both enclosing statements are mapped, got %d", got)
+		}
+
+		evicted := map[*treesitter.ASTNode]struct{}{srcIf: {}}
+		if got := requiredMoveThreshold(srcExpr, dstExpr, ms, r, evicted); got < 50 {
+			t.Errorf("expected cross-scope threshold >= 50 when enclosing statement is evicted, got %d", got)
+		}
+	})
 }
 
 func TestIsFillerCallStatement(t *testing.T) {
