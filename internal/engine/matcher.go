@@ -100,6 +100,9 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 
 		t1Idx := t1.ChildIndex()
 		f1 := t1.FieldName()
+		decl1 := t1.EnclosingContainerDeclaration(r)
+		near1InDecl := decl1 != nil && (near1 == decl1 || decl1.Contains(near1))
+		pNear1 := m.Src()[near1]
 
 		for _, t2 := range candidates {
 			if m.HasDst(t2) {
@@ -115,10 +118,23 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 			if part != nil && !part.CanMatch(t1, t2) {
 				continue
 			}
-			if near2 := NearestMatchedAncestor(t2, m, true); isBlockNode(near1, r) && isBlockNode(near2, r) {
-				pNear1 := m.Src()[near1]
-				pNear2 := m.Dst()[near2]
+			near2 := NearestMatchedAncestor(t2, m, true)
+			pNear2 := m.Dst()[near2]
+			if isBlockNode(near1, r) && isBlockNode(near2, r) {
 				if pNear1 != near2 && !near2.Contains(pNear1) && !near1.Contains(pNear2) {
+					continue
+				}
+			}
+			// Prevent a leaf anchored inside one container declaration from being stolen
+			// by an unrelated, disjoint container declaration.
+			decl2 := t2.EnclosingContainerDeclaration(r)
+			if near1InDecl && decl2 != nil && pNear1 != nil {
+				if pNear1 != decl2 && !decl2.Contains(pNear1) && !pNear1.Contains(decl2) {
+					continue
+				}
+			}
+			if decl1 != nil && decl2 != nil && near2 != nil && (near2 == decl2 || decl2.Contains(near2)) {
+				if pNear2 != nil && pNear2 != decl1 && !decl1.Contains(pNear2) && !pNear2.Contains(decl1) {
 					continue
 				}
 			}

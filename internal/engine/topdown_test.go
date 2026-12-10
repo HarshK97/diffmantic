@@ -3154,3 +3154,865 @@ test "span cursor" {
 		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(), ".{ .col = 40, .want = .none }")
 	})
 }
+
+func TestTopDown_CrossFunctionLocalVarTheft_FullEngine(t *testing.T) {
+	t.Run("FullEngine_Rust", func(t *testing.T) {
+		src := []byte(`fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    let mut found = 0;
+    for i in 0..n {
+        if find_item(arr, i, None, None) {
+            found |= 1 << i;
+        }
+    }
+    found
+}
+`)
+		dst := []byte(`fn process_raw(arr: &[i32], n: usize, fast: bool) -> i32 {
+    let mut found = 0;
+    if fast {
+        for i in 0..n {
+            if find_item(arr, i, None, None) {
+                found |= 1 << i;
+            }
+        }
+        return found;
+    }
+    let slow = 0;
+    for i in 0..n {
+        if (slow & (1 << i)) != 0 && find_item(arr, i, None, None) {
+            found |= 1 << i;
+        }
+    }
+    found
+}
+
+fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    process_raw(arr, n, true)
+}
+`)
+		srcAST, err := treesitter.Parse(src, "test.rs")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.rs")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// Enclosing context and moved loop map cleanly.
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"fn process(arr: &[i32], n: usize) -> i32",
+			"fn process(arr: &[i32], n: usize) -> i32",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"if n == 0 { return 0; }",
+			"if n == 0 { return 0; }",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"for i in 0..n {\n        if find_item(arr, i, None, None) {\n            found |= 1 << i;\n        }\n    }",
+			"for i in 0..n {\n            if find_item(arr, i, None, None) {\n                found |= 1 << i;\n            }\n        }",
+		)
+
+		// Trivial local declaration and trailing identifier must not be stolen by process_raw.
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "let mut found = 0;")
+		testutil.AssertUnmappedTextQuery(t, srcAST, src, mr.Mappings.Src(), testutil.TextQuery{
+			Text:       "found",
+			Occurrence: 3,
+		})
+	})
+
+	t.Run("FullEngine_Lua", func(t *testing.T) {
+		src := []byte(`local function process(arr, n)
+    if n == 0 then return 0 end
+    local found = 0
+    for i = 1, n do
+        if findItem(arr, i, nil, nil) then
+            found = found + i
+        end
+    end
+    return found
+end
+`)
+		dst := []byte(`local function processRaw(arr, n, fast)
+    local found = 0
+    if fast then
+        for i = 1, n do
+            if findItem(arr, i, nil, nil) then
+                found = found + i
+            end
+        end
+        return found
+    end
+    local slow = 0
+    for i = 1, n do
+        if slow > 0 and findItem(arr, i, nil, nil) then
+            found = found + i
+        end
+    end
+    return found
+end
+
+local function process(arr, n)
+    if n == 0 then return 0 end
+    return processRaw(arr, n, true)
+end
+`)
+		srcAST, err := treesitter.Parse(src, "test.lua")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.lua")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// Enclosing context and moved loop map cleanly.
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"local function process(arr, n)",
+			"local function process(arr, n)",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"if n == 0 then return 0 end",
+			"if n == 0 then return 0 end",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"for i = 1, n do\n        if findItem(arr, i, nil, nil) then\n            found = found + i\n        end\n    end",
+			"for i = 1, n do\n            if findItem(arr, i, nil, nil) then\n                found = found + i\n            end\n        end",
+		)
+
+		// Trivial local declaration must not be stolen by processRaw.
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "local found = 0")
+	})
+
+	t.Run("FullEngine_Python", func(t *testing.T) {
+		src := []byte(`def process(arr, n):
+    if n == 0:
+        return 0
+    found = 0
+    for i in range(n):
+        if find_item(arr, i, None, None):
+            found += i
+    return found
+`)
+		dst := []byte(`def process_raw(arr, n, fast):
+    found = 0
+    if fast:
+        for i in range(n):
+            if find_item(arr, i, None, None):
+                found += i
+        return found
+    slow = 0
+    for i in range(n):
+        if slow > 0 and find_item(arr, i, None, None):
+            found += i
+    return found
+
+
+def process(arr, n):
+    if n == 0:
+        return 0
+    return process_raw(arr, n, True)
+`)
+		srcAST, err := treesitter.Parse(src, "test.py")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.py")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		// Enclosing context and moved loop map cleanly.
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"def process(arr, n):",
+			"def process(arr, n):",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"if n == 0:\n        return 0",
+			"if n == 0:\n        return 0",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"for i in range(n):\n        if find_item(arr, i, None, None):\n            found += i",
+			"for i in range(n):\n            if find_item(arr, i, None, None):\n                found += i",
+		)
+
+		// Trivial local assignment must not be stolen by process_raw.
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "found = 0")
+	})
+
+	t.Run("FullEngine_RustNontrivialCallInitializer", func(t *testing.T) {
+		src := []byte(`fn process(arr: &[i32], a: i32, b: i32, c: i32, d: i32) -> i32 {
+    if arr.is_empty() { return 0; }
+    let res = compute(a, b, c, d);
+    res + 1
+}
+`)
+		dst := []byte(`fn process_raw(a: i32, b: i32, c: i32, d: i32) -> i32 {
+    let res = compute(a, b, c, d);
+    res + 1
+}
+
+fn process(arr: &[i32], a: i32, b: i32, c: i32, d: i32) -> i32 {
+    if arr.is_empty() { return 0; }
+    process_raw(a, b, c, d)
+}
+`)
+		srcAST, err := treesitter.Parse(src, "test.rs")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.rs")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"fn process(arr: &[i32], a: i32, b: i32, c: i32, d: i32) -> i32",
+			"fn process(arr: &[i32], a: i32, b: i32, c: i32, d: i32) -> i32",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"let res = compute(a, b, c, d);",
+			"let res = compute(a, b, c, d);",
+		)
+	})
+
+	t.Run("FullEngine_PythonNontrivialListInitializer", func(t *testing.T) {
+		src := []byte(`def process(arr, alpha, beta, gamma, delta):
+    if not arr:
+        return []
+    items = [alpha, beta, gamma, delta]
+    return items
+`)
+		dst := []byte(`def process_raw(alpha, beta, gamma, delta):
+    items = [alpha, beta, gamma, delta]
+    return items
+
+
+def process(arr, alpha, beta, gamma, delta):
+    if not arr:
+        return []
+    return process_raw(alpha, beta, gamma, delta)
+`)
+		srcAST, err := treesitter.Parse(src, "test.py")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.py")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"def process(arr, alpha, beta, gamma, delta):",
+			"def process(arr, alpha, beta, gamma, delta):",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"items = [alpha, beta, gamma, delta]",
+			"items = [alpha, beta, gamma, delta]",
+		)
+	})
+
+	t.Run("FullEngine_LuaSelectorChainAssignment", func(t *testing.T) {
+		src := []byte(`local function process(self, arr)
+    if not arr then return 0 end
+    self.state.counter = 0
+    return 1
+end
+`)
+		dst := []byte(`local function resetCounter(self)
+    self.state.counter = 0
+end
+
+local function process(self, arr)
+    if not arr then return 0 end
+    resetCounter(self)
+    return 1
+end
+`)
+		srcAST, err := treesitter.Parse(src, "test.lua")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.lua")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"local function process(self, arr)",
+			"local function process(self, arr)",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"self.state.counter = 0",
+			"self.state.counter = 0",
+		)
+	})
+}
+
+func TestTopDown_CrossFunctionTypedLocalVarTheft(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			filename    string
+			src         string
+			targetText  string
+			targetType  string
+			wantTrivial bool
+		}{
+			{
+				name:     "TS_PrimitiveTypedZero",
+				filename: "test.ts",
+				src: `function f() {
+    let found: number = 0;
+}
+`,
+				targetText:  "let found: number = 0;",
+				targetType:  "lexical_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "TS_GenericRecordEmptyObject",
+				filename: "test.ts",
+				src: `function f() {
+    let found: Record<string, number[]> = {};
+}
+`,
+				targetText:  "let found: Record<string, number[]> = {};",
+				targetType:  "lexical_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "TS_GenericOptionNull",
+				filename: "test.ts",
+				src: `function f() {
+    let opt: Option<number> = null;
+}
+`,
+				targetText:  "let opt: Option<number> = null;",
+				targetType:  "lexical_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "TS_TypedNontrivialCall",
+				filename: "test.ts",
+				src: `function f(a: number, b: number, c: number, d: number) {
+    let res: Option<number> = compute(a, b, c, d);
+}
+`,
+				targetText:  "let res: Option<number> = compute(a, b, c, d);",
+				targetType:  "lexical_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "TS_AsExpressionInInitializer",
+				filename: "test.ts",
+				src: `function f(val: unknown) {
+    let x = val as Option<number>;
+}
+`,
+				targetText:  "let x = val as Option<number>;",
+				targetType:  "lexical_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "TS_AsExpressionInAssignment",
+				filename: "test.ts",
+				src: `function f(foo: unknown) {
+    let x: Bar;
+    x = foo as Bar;
+}
+`,
+				targetText:  "x = foo as Bar",
+				targetType:  "assignment_expression",
+				wantTrivial: false,
+			},
+			{
+				name:     "Rust_GenericOptionNone",
+				filename: "test.rs",
+				src: `fn f() {
+    let mut found: Option<i32> = None;
+}
+`,
+				targetText:  "let mut found: Option<i32> = None;",
+				targetType:  "let_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Rust_NestedGenericNone",
+				filename: "test.rs",
+				src: `fn f() {
+    let mut found: Option<Vec<i32>> = None;
+}
+`,
+				targetText:  "let mut found: Option<Vec<i32>> = None;",
+				targetType:  "let_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Rust_ScopedGenericNone",
+				filename: "test.rs",
+				src: `fn f() {
+    let mut found: std::option::Option<i32> = None;
+}
+`,
+				targetText:  "let mut found: std::option::Option<i32> = None;",
+				targetType:  "let_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Rust_TypedNontrivialCall",
+				filename: "test.rs",
+				src: `fn f(a: i32, b: i32, c: i32, d: i32) {
+    let res: Option<i32> = compute(a, b, c, d);
+}
+`,
+				targetText:  "let res: Option<i32> = compute(a, b, c, d);",
+				targetType:  "let_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "Rust_TypedMacroInitializer",
+				filename: "test.rs",
+				src: `fn f() {
+    let items: Vec<i32> = vec![1, 2, 3, 4];
+}
+`,
+				targetText:  "let items: Vec<i32> = vec![1, 2, 3, 4];",
+				targetType:  "let_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "Rust_TurbofishCollect",
+				filename: "test.rs",
+				src: `fn f(items: Vec<i32>) {
+    let collected = items.into_iter().collect::<Vec<i32>>();
+}
+`,
+				targetText:  "let collected = items.into_iter().collect::<Vec<i32>>();",
+				targetType:  "let_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "Go_TypedMapNil",
+				filename: "test.go",
+				src: `package p
+func f() {
+    var found map[string]struct{} = nil
+}
+`,
+				targetText:  "var found map[string]struct{} = nil",
+				targetType:  "var_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Go_GenericCompositeLiteral",
+				filename: "test.go",
+				src: `package p
+func f() {
+    items := Foo[int, string]{}
+}
+`,
+				targetText:  "items := Foo[int, string]{}",
+				targetType:  "short_var_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "Java_GenericListNull",
+				filename: "Test.java",
+				src: `class A {
+    void f() {
+        Map<String, List<Integer>> found = null;
+    }
+}
+`,
+				targetText:  "Map<String, List<Integer>> found = null;",
+				targetType:  "local_variable_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Cpp_StdVectorEmpty",
+				filename: "test.cpp",
+				src: `void f() {
+    std::vector<int> found = {};
+}
+`,
+				targetText:  "std::vector<int> found = {};",
+				targetType:  "declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Cpp_AliasDeclarationComplexType",
+				filename: "test.cpp",
+				src: `void f() {
+    using MyMap = std::map<int, int>;
+}
+`,
+				targetText:  "using MyMap = std::map<int, int>;",
+				targetType:  "alias_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "Python_TypedOptionalNone",
+				filename: "test.py",
+				src: `def f():
+    found: Optional[int] = None
+`,
+				targetText:  "found: Optional[int] = None",
+				targetType:  "assignment",
+				wantTrivial: true,
+			},
+			{
+				name:     "Zig_NullableTypeNull",
+				filename: "test.zig",
+				src: `fn f() void {
+    var found: ?i32 = null;
+}
+`,
+				targetText:  "var found: ?i32 = null;",
+				targetType:  "variable_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Zig_ErrorUnionZero",
+				filename: "test.zig",
+				src: `fn f() void {
+    var found: error{OutOfMemory}!i32 = 0;
+}
+`,
+				targetText:  "var found: error{OutOfMemory}!i32 = 0;",
+				targetType:  "variable_declaration",
+				wantTrivial: true,
+			},
+			{
+				name:     "Zig_TypeValuedConst",
+				filename: "test.zig",
+				src: `fn f() void {
+    const Map = std.StringHashMap(std.ArrayList(u8));
+}
+`,
+				targetText:  "const Map = std.StringHashMap(std.ArrayList(u8));",
+				targetType:  "variable_declaration",
+				wantTrivial: false,
+			},
+			{
+				name:     "Lua_SelfFieldAssignment",
+				filename: "test.lua",
+				src: `local function f(self)
+    self.state.counter = 0
+end
+`,
+				targetText:  "self.state.counter = 0",
+				targetType:  "assignment_statement",
+				wantTrivial: false,
+			},
+			{
+				name:     "Zig_DeepSelectorLocal",
+				filename: "test.zig",
+				src: `fn f(cfg: anytype) void {
+    const timeout = cfg.server.network.timeout;
+    _ = timeout;
+}
+`,
+				targetText:  "const timeout = cfg.server.network.timeout;",
+				targetType:  "variable_declaration",
+				wantTrivial: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				src := []byte(tc.src)
+				ast, err := treesitter.Parse(src, tc.filename)
+				if err != nil || ast.HasError || ast.ParseErrorCount > 0 {
+					t.Fatalf("parse failed: %v (errors=%d)", err, ast.ParseErrorCount)
+				}
+				node, err := testutil.FindNodeByText(ast, src, tc.targetText, tc.targetType)
+				if err != nil {
+					t.Fatalf("FindNodeByText(%q, %q) failed: %v", tc.targetText, tc.targetType, err)
+				}
+				r := rulesFor(node)
+				got := isTrivialLocalDeclaration(node, r)
+				if got != tc.wantTrivial {
+					t.Errorf("isTrivialLocalDeclaration(%q) = %v, want %v (effectiveHeight=%d)",
+						tc.targetText, got, tc.wantTrivial, effectiveDeclHeight(node, r, 10))
+				}
+			})
+		}
+	})
+
+	t.Run("FullEngine_TypeScript", func(t *testing.T) {
+		src := []byte(`function process(arr: number[], n: number): number {
+    if (n === 0) { return 0; }
+    let found: number = 0;
+    let opt: Option<number> = null;
+    for (let i = 0; i < n; i++) {
+        if (findItem(arr, i, null, null)) {
+            found |= 1 << i;
+        }
+    }
+    return found;
+}
+`)
+		dst := []byte(`function processRaw(arr: number[], n: number, fast: boolean): number {
+    let found: number = 0;
+    let opt: Option<number> = null;
+    if (fast) {
+        for (let i = 0; i < n; i++) {
+            if (findItem(arr, i, null, null)) {
+                found |= 1 << i;
+            }
+        }
+        return found;
+    }
+    let slow: number = 0;
+    for (let i = 0; i < n; i++) {
+        if ((slow & (1 << i)) !== 0 && findItem(arr, i, null, null)) {
+            found |= 1 << i;
+        }
+    }
+    return found;
+}
+
+function process(arr: number[], n: number): number {
+    if (n === 0) { return 0; }
+    return processRaw(arr, n, true);
+}
+`)
+		srcAST, err := treesitter.Parse(src, "test.ts")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.ts")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"function process(arr: number[], n: number): number",
+			"function process(arr: number[], n: number): number",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"if (n === 0) { return 0; }",
+			"if (n === 0) { return 0; }",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"for (let i = 0; i < n; i++) {\n        if (findItem(arr, i, null, null)) {\n            found |= 1 << i;\n        }\n    }",
+			"for (let i = 0; i < n; i++) {\n            if (findItem(arr, i, null, null)) {\n                found |= 1 << i;\n            }\n        }",
+		)
+
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "let found: number = 0;")
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "let opt: Option<number> = null;")
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "Option<number>")
+	})
+
+	t.Run("FullEngine_TSX", func(t *testing.T) {
+		src := []byte(`function Panel({ items, count }: { items: number[]; count: number }) {
+    if (count === 0) { return null; }
+    let found: number = 0;
+    for (let i = 0; i < count; i++) {
+        if (findItem(items, i, null, null)) {
+            found |= 1 << i;
+        }
+    }
+    return <span>{found}</span>;
+}
+`)
+		dst := []byte(`function computeMask(items: number[], count: number, fast: boolean): number {
+    let found: number = 0;
+    if (fast) {
+        for (let i = 0; i < count; i++) {
+            if (findItem(items, i, null, null)) {
+                found |= 1 << i;
+            }
+        }
+        return found;
+    }
+    return 0;
+}
+
+function Panel({ items, count }: { items: number[]; count: number }) {
+    if (count === 0) { return null; }
+    return <span>{computeMask(items, count, true)}</span>;
+}
+`)
+		srcAST, err := treesitter.Parse(src, "test.tsx")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.tsx")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"if (count === 0) { return null; }",
+			"if (count === 0) { return null; }",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"for (let i = 0; i < count; i++) {\n        if (findItem(items, i, null, null)) {\n            found |= 1 << i;\n        }\n    }",
+			"for (let i = 0; i < count; i++) {\n            if (findItem(items, i, null, null)) {\n                found |= 1 << i;\n            }\n        }",
+		)
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "let found: number = 0;")
+	})
+
+	t.Run("FullEngine_RustGenericTypedLocal", func(t *testing.T) {
+		src := []byte(`fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    let mut found: Option<i32> = None;
+    for i in 0..n {
+        if find_item(arr, i, None, None) {
+            found = Some(i as i32);
+        }
+    }
+    found.unwrap_or(0)
+}
+`)
+		dst := []byte(`fn process_raw(arr: &[i32], n: usize, fast: bool) -> i32 {
+    let mut found: Option<i32> = None;
+    if fast {
+        for i in 0..n {
+            if find_item(arr, i, None, None) {
+                found = Some(i as i32);
+            }
+        }
+        return found.unwrap_or(0);
+    }
+    let res: Option<i32> = compute(arr, n, fast, 0);
+    res.unwrap_or(0)
+}
+
+fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    process_raw(arr, n, true)
+}
+`)
+		srcAST, err := treesitter.Parse(src, "test.rs")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.rs")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"fn process(arr: &[i32], n: usize) -> i32",
+			"fn process(arr: &[i32], n: usize) -> i32",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"if n == 0 { return 0; }",
+			"if n == 0 { return 0; }",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"for i in 0..n {\n        if find_item(arr, i, None, None) {\n            found = Some(i as i32);\n        }\n    }",
+			"for i in 0..n {\n            if find_item(arr, i, None, None) {\n                found = Some(i as i32);\n            }\n        }",
+		)
+
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "let mut found: Option<i32> = None;")
+		testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(), "Option<i32>")
+	})
+
+	t.Run("FullEngine_TypeScriptNontrivialTypedAndCastInitializers", func(t *testing.T) {
+		src := []byte(`function process(arr: number[], a: number, b: number, c: number, d: number): number {
+    if (arr.length === 0) { return 0; }
+    let res: Option<number> = compute(a, b, c, d);
+    let castVal = res as Option<number>;
+    return unwrap(castVal);
+}
+`)
+		dst := []byte(`function processRaw(a: number, b: number, c: number, d: number): number {
+    let res: Option<number> = compute(a, b, c, d);
+    let castVal = res as Option<number>;
+    return unwrap(castVal);
+}
+
+function process(arr: number[], a: number, b: number, c: number, d: number): number {
+    if (arr.length === 0) { return 0; }
+    return processRaw(a, b, c, d);
+}
+`)
+		srcAST, err := treesitter.Parse(src, "test.ts")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("src AST parse error: %v", err)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.ts")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dst AST parse error: %v", err)
+		}
+
+		part := NewLinePartition(src, dst)
+		mr := Match(srcAST, dstAST, src, dst, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"function process(arr: number[], a: number, b: number, c: number, d: number): number",
+			"function process(arr: number[], a: number, b: number, c: number, d: number): number",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"let res: Option<number> = compute(a, b, c, d);",
+			"let res: Option<number> = compute(a, b, c, d);",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"let castVal = res as Option<number>;",
+			"let castVal = res as Option<number>;",
+		)
+	})
+}

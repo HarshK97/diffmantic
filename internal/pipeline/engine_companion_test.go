@@ -6012,3 +6012,363 @@ func TestPipeline_Recovery_CLoopInitializerInPlace(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_CrossFunctionLocalVarTheft(t *testing.T) {
+	t.Run("Rust", func(t *testing.T) {
+		src := `fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    let mut found = 0;
+    for i in 0..n {
+        if find_item(arr, i, None, None) {
+            found |= 1 << i;
+        }
+    }
+    found
+}
+`
+		dst := `fn process_raw(arr: &[i32], n: usize, fast: bool) -> i32 {
+    let mut found = 0;
+    if fast {
+        for i in 0..n {
+            if find_item(arr, i, None, None) {
+                found |= 1 << i;
+            }
+        }
+        return found;
+    }
+    let slow = 0;
+    for i in 0..n {
+        if (slow & (1 << i)) != 0 && find_item(arr, i, None, None) {
+            found |= 1 << i;
+        }
+    }
+    found
+}
+
+fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    process_raw(arr, n, true)
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.rs", "test.rs", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    <del>let mut found = 0;</del>
+    <mov>for i in 0..n {</mov>
+<mov>        if find_item(arr, i, None, None) {</mov>
+<mov>            found |= 1 << i;</mov>
+<mov>        }</mov>
+<mov>    }</mov>
+    <del>found</del>
+}
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `<ins>fn process_raw(arr: &[i32], n: usize, fast: bool) -> i32 {</ins>
+    <ins>let mut found = 0;</ins>
+    <ins>if fast {</ins>
+        <mov>for i in 0..n {</mov>
+<mov>            if find_item(arr, i, None, None) {</mov>
+<mov>                found |= 1 << i;</mov>
+<mov>            }</mov>
+<mov>        }</mov>
+        <ins>return found;</ins>
+    <ins>}</ins>
+    <ins>let slow = 0;</ins>
+    <ins>for i in 0..n {</ins>
+<ins>        if (slow & (1 << i)) != 0 && find_item(arr, i, None, None) {</ins>
+<ins>            found |= 1 << i;</ins>
+<ins>        }</ins>
+<ins>    }</ins>
+    <ins>found</ins>
+<ins>}</ins>
+
+fn process(arr: &[i32], n: usize) -> i32 {
+    if n == 0 { return 0; }
+    <ins>process_raw(arr, n, true)</ins>
+}
+`)
+	})
+
+	t.Run("Lua", func(t *testing.T) {
+		src := `local function process(arr, n)
+    if n == 0 then return 0 end
+    local found = 0
+    for i = 1, n do
+        if findItem(arr, i, nil, nil) then
+            found = found + i
+        end
+    end
+    return found
+end
+`
+		dst := `local function processRaw(arr, n, fast)
+    local found = 0
+    if fast then
+        for i = 1, n do
+            if findItem(arr, i, nil, nil) then
+                found = found + i
+            end
+        end
+        return found
+    end
+    local slow = 0
+    for i = 1, n do
+        if slow > 0 and findItem(arr, i, nil, nil) then
+            found = found + i
+        end
+    end
+    return found
+end
+
+local function process(arr, n)
+    if n == 0 then return 0 end
+    return processRaw(arr, n, true)
+end
+`
+		res, err := Run([]byte(src), []byte(dst), "test.lua", "test.lua", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `local function process(arr, n)
+    if n == 0 then return 0 end
+    <del>local found = 0</del>
+    <mov>for i = 1, n do</mov>
+<mov>        if findItem(arr, i, nil, nil) then</mov>
+<mov>            found = found + i</mov>
+<mov>        end</mov>
+<mov>    end</mov>
+    <mov>return found</mov>
+end
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `<ins>local function processRaw(arr, n, fast)</ins>
+    <ins>local found = 0</ins>
+    <ins>if fast then</ins>
+        <mov>for i = 1, n do</mov>
+<mov>            if findItem(arr, i, nil, nil) then</mov>
+<mov>                found = found + i</mov>
+<mov>            end</mov>
+<mov>        end</mov>
+        <mov>return found</mov>
+<ins>    end</ins>
+    <ins>local slow = 0</ins>
+    <ins>for i = 1, n do</ins>
+<ins>        if slow > 0 and findItem(arr, i, nil, nil) then</ins>
+<ins>            found = found + i</ins>
+<ins>        end</ins>
+<ins>    end</ins>
+    <ins>return found</ins>
+<ins>end</ins>
+
+local function process(arr, n)
+    if n == 0 then return 0 end
+    <ins>return processRaw(arr, n, true)</ins>
+end
+`)
+	})
+
+	t.Run("Python", func(t *testing.T) {
+		src := `def process(arr, n):
+    if n == 0:
+        return 0
+    found = 0
+    for i in range(n):
+        if find_item(arr, i, None, None):
+            found += i
+    return found
+`
+		dst := `def process_raw(arr, n, fast):
+    found = 0
+    if fast:
+        for i in range(n):
+            if find_item(arr, i, None, None):
+                found += i
+        return found
+    slow = 0
+    for i in range(n):
+        if slow > 0 and find_item(arr, i, None, None):
+            found += i
+    return found
+
+
+def process(arr, n):
+    if n == 0:
+        return 0
+    return process_raw(arr, n, True)
+`
+		res, err := Run([]byte(src), []byte(dst), "test.py", "test.py", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `def process(arr, n):
+    if n == 0:
+        return 0
+    <del>found = 0</del>
+    <mov>for i in range(n):</mov>
+<mov>        if find_item(arr, i, None, None):</mov>
+<mov>            found += i</mov>
+    return <del>found</del>
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `<ins>def process_raw(arr, n, fast):</ins>
+    <ins>found = 0</ins>
+    <ins>if fast:</ins>
+        <mov>for i in range(n):</mov>
+<mov>            if find_item(arr, i, None, None):</mov>
+<mov>                found += i</mov>
+        <ins>return found</ins>
+    <ins>slow = 0</ins>
+    <ins>for i in range(n):</ins>
+<ins>        if slow > 0 and find_item(arr, i, None, None):</ins>
+<ins>            found += i</ins>
+    <ins>return found</ins>
+
+
+def process(arr, n):
+    if n == 0:
+        return 0
+    return <ins>process_raw(arr, n, True)</ins>
+`)
+	})
+}
+
+func TestPipeline_CrossFunctionTypedLocalVarTheft(t *testing.T) {
+	t.Run("TypeScript", func(t *testing.T) {
+		src := `function process(arr: number[], n: number): number {
+    if (n === 0) { return 0; }
+    let found: number = 0;
+    let opt: Option<number> = null;
+    for (let i = 0; i < n; i++) {
+        if (findItem(arr, i, null, null)) {
+            found |= 1 << i;
+        }
+    }
+    return found;
+}
+`
+		dst := `function processRaw(arr: number[], n: number, fast: boolean): number {
+    let found: number = 0;
+    let opt: Option<number> = null;
+    if (fast) {
+        for (let i = 0; i < n; i++) {
+            if (findItem(arr, i, null, null)) {
+                found |= 1 << i;
+            }
+        }
+        return found;
+    }
+    let slow: number = 0;
+    for (let i = 0; i < n; i++) {
+        if ((slow & (1 << i)) !== 0 && findItem(arr, i, null, null)) {
+            found |= 1 << i;
+        }
+    }
+    return found;
+}
+
+function process(arr: number[], n: number): number {
+    if (n === 0) { return 0; }
+    return processRaw(arr, n, true);
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.ts", "test.ts", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `function process(arr: number[], n: number): number {
+    if (n === 0) { return 0; }
+    <del>let found: number = 0;</del>
+    <del>let opt: Option<number> = null;</del>
+    <mov>for (let i = 0; i < n; i++) {</mov>
+<mov>        if (findItem(arr, i, null, null)) {</mov>
+<mov>            found |= 1 << i;</mov>
+<mov>        }</mov>
+<mov>    }</mov>
+    return <del>found;</del>
+}
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `<ins>function processRaw(arr: number[], n: number, fast: boolean): number {</ins>
+    <ins>let found: number = 0;</ins>
+    <ins>let opt: Option<number> = null;</ins>
+    <ins>if (fast) {</ins>
+        <mov>for (let i = 0; i < n; i++) {</mov>
+<mov>            if (findItem(arr, i, null, null)) {</mov>
+<mov>                found |= 1 << i;</mov>
+<mov>            }</mov>
+<mov>        }</mov>
+        <ins>return found;</ins>
+    <ins>}</ins>
+    <ins>let slow: number = 0;</ins>
+    <ins>for (let i = 0; i < n; i++) {</ins>
+<ins>        if ((slow & (1 << i)) !== 0 && findItem(arr, i, null, null)) {</ins>
+<ins>            found |= 1 << i;</ins>
+<ins>        }</ins>
+<ins>    }</ins>
+    <ins>return found;</ins>
+<ins>}</ins>
+
+function process(arr: number[], n: number): number {
+    if (n === 0) { return 0; }
+    return <ins>processRaw(arr, n, true);</ins>
+}
+`)
+	})
+
+	t.Run("TypeScriptNontrivialTypedInitializer", func(t *testing.T) {
+		src := `function process(arr: number[], a: number, b: number, c: number, d: number): number {
+    if (arr.length === 0) { return 0; }
+    let res: Option<number> = compute(a, b, c, d);
+    let castVal = res as Option<number>;
+    return unwrap(castVal);
+}
+`
+		dst := `function processRaw(a: number, b: number, c: number, d: number): number {
+    let res: Option<number> = compute(a, b, c, d);
+    let castVal = res as Option<number>;
+    return unwrap(castVal);
+}
+
+function process(arr: number[], a: number, b: number, c: number, d: number): number {
+    if (arr.length === 0) { return 0; }
+    return processRaw(a, b, c, d);
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.ts", "test.ts", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `function process(arr: number[], a: number, b: number, c: number, d: number): number {
+    if (arr.length === 0) { return 0; }
+    <mov>let res: Option<number> = compute(a, b, c, d);</mov>
+    <mov>let castVal = res as Option<number>;</mov>
+    <mov>return unwrap(castVal);</mov>
+}
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `<ins>function processRaw(a: number, b: number, c: number, d: number): number {</ins>
+    <mov>let res: Option<number> = compute(a, b, c, d);</mov>
+    <mov>let castVal = res as Option<number>;</mov>
+    <mov>return unwrap(castVal);</mov>
+<ins>}</ins>
+
+function process(arr: number[], a: number, b: number, c: number, d: number): number {
+    if (arr.length === 0) { return 0; }
+    <ins>return processRaw(a, b, c, d);</ins>
+}
+`)
+	})
+}

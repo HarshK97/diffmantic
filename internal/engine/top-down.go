@@ -177,13 +177,17 @@ func TopDown(
 							effectiveHeight = Height(t1.Children[0])
 						}
 						// Subtrees without identifiers (like boilerplate `{ return false }`) and trivial local
-						// declarations (e.g. `unsigned int i = 0;`) shouldn't match across different scopes.
-						isTrivialLocalDecl := r != nil && r.IsLocalVarDeclaration(t1.Type) && effectiveHeight <= 3
-						if effectiveHeight <= 2 || isTrivialLocalDecl || declarationHeader(t1, r) != nil || !hasIdentifier(t1, r) {
+						// declarations/assignments (e.g. `unsigned int i = 0;`, `local found = 0`, `found = 0`,
+						// `let found: number = 0;`, `let mut found: Option<i32> = None;`) shouldn't match across
+						// different scopes, nor should nested declarators or type annotations inside them.
+						r2 := rulesFor(t2)
+						trivDecl1 := trivialLocalDeclAncestor(t1, r)
+						trivDecl2 := trivialLocalDeclAncestor(t2, r2)
+						if effectiveHeight <= 2 || trivDecl1 != nil || trivDecl2 != nil || declarationHeader(t1, r) != nil || !hasIdentifier(t1, r) {
 							var s1, s2 string
-							if isTrivialLocalDecl {
-								s1 = getScopeName(t1.Parent)
-								s2 = getScopeName(t2.Parent)
+							if trivDecl1 != nil || trivDecl2 != nil {
+								s1 = getScopeName(scopeAnchorNode(cmp.Or(trivDecl1, t1), r))
+								s2 = getScopeName(scopeAnchorNode(cmp.Or(trivDecl2, t2), r2))
 							} else {
 								s1 = getScopeName(t1)
 								s2 = getScopeName(t2)
@@ -624,6 +628,126 @@ func parentLineageSimilarity(t1, t2 *treesitter.ASTNode) int {
 		}
 	}
 	return score
+}
+
+// scopeAnchorNode walks past local bindings, expression wrappers, and identifiers to the
+// enclosing block, closure, or non-local declaration so getScopeName resolves to the
+// enclosing function/scope rather than the variable or identifier name itself.
+func scopeAnchorNode(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil {
+		return nil
+	}
+	cur := n.Parent
+	for cur != nil && r != nil {
+		if r.IsBlock(cur.Type) || r.IsContainerDeclaration(cur.Type) || r.IsClosure(cur.Type) {
+			break
+		}
+		if r.IsDeclaration(cur.Type) && !r.IsLocalVarDeclaration(cur.Type) && !r.IsImport(cur.Type) {
+			break
+		}
+		cur = cur.Parent
+	}
+	return cur
+}
+
+// trivialLocalDeclAncestor returns n or its enclosing trivial local binding within the
+// same statement, stopping at block, container, closure, or non-binding statement boundaries.
+func trivialLocalDeclAncestor(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil || r == nil {
+		return nil
+	}
+	for cur := n; cur != nil; cur = cur.Parent {
+		if isTrivialLocalDeclaration(cur, r) {
+			return cur
+		}
+		if r.IsBlock(cur.Type) || r.IsContainerDeclaration(cur.Type) || r.IsClosure(cur.Type) {
+			break
+		}
+		if r.IsStatement(cur.Type) && !r.IsExpressionStatement(cur.Type) && !r.IsLocalVarDeclaration(cur.Type) && !r.IsAssignment(cur.Type) {
+			break
+		}
+	}
+	return nil
+}
+
+// effectiveDeclHeight collapses transparent sequence wrappers (like Lua variable_list
+// and expression_list) and ignores declaration type annotations (RoleType edges before
+// assignment operators on local declarations, declarators, or assignments) without
+// flattening delimited containers, indexed expressions, or selectors, so nontrivial
+// calls, casts, generic literals, selector chains, and collection initializers keep their real height.
+func effectiveDeclHeight(n *treesitter.ASTNode, r *rules.Rules, limit int) int {
+	if n == nil {
+		return 0
+	}
+	isWrapper := r != nil && r.IsWrapper(n.Type) && !r.IsDelimitedContainer(n.Type) && !r.IsIndexed(n.Type) && !r.IsSelector(n.Type)
+	if len(n.Children) == 0 {
+		if isWrapper {
+			return 0
+		}
+		return 1
+	}
+	if !isWrapper && limit <= 0 {
+		return 1
+	}
+	childLimit := limit
+	if !isWrapper {
+		childLimit = limit - 1
+	}
+	isDeclNode := r != nil && (r.IsLocalVarDeclaration(n.Type) || r.IsDeclarator(n.Type) || r.IsAssignment(n.Type))
+	seenAssignOp := false
+	maxChild := 0
+	for _, c := range n.Children {
+		if isDeclNode {
+			if isOperatorGlue(c, r) && (c.Label == "=" || c.Label == ":=") {
+				seenAssignOp = true
+			} else if !seenAssignOp && (r.IsTypeField(c.FieldName()) || (c.FieldName() == "" && r.IsType(c.Type) && !r.IsIdentifier(c.Type))) {
+				continue
+			}
+		}
+		maxChild = max(maxChild, effectiveDeclHeight(c, r, childLimit))
+		if maxChild > childLimit {
+			break
+		}
+	}
+	if isWrapper {
+		return maxChild
+	}
+	return 1 + maxChild
+}
+
+// isTrivialLocalDeclaration matches simple local bindings like "let x = 0" or "x = 0"
+// so TopDown won't pair them across functions, while leaving compound assignments and
+// nontrivial initializers free to match.
+func isTrivialLocalDeclaration(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil || r == nil {
+		return false
+	}
+	if r.IsExpressionStatement(n.Type) {
+		var single *treesitter.ASTNode
+		for _, c := range n.Children {
+			if r.IsPunctuation(c.Type) {
+				continue
+			}
+			if single != nil {
+				return false
+			}
+			single = c
+		}
+		if single == nil {
+			return false
+		}
+		n = single
+	}
+	if r.IsLocalVarDeclaration(n.Type) && !r.IsImport(n.Type) {
+		return effectiveDeclHeight(n, r, 3) <= 3
+	}
+	if r.IsAssignment(n.Type) {
+		hasPlainAssignOp := slices.ContainsFunc(n.Children, func(c *treesitter.ASTNode) bool {
+			return isOperatorGlue(c, r) && (c.Label == "=" || c.Label == ":=")
+		})
+		return hasPlainAssignOp && effectiveDeclHeight(n, r, 2) <= 2
+	}
+	return false
 }
 
 // getScopeName returns the enclosing declaration name for nodes inside a
