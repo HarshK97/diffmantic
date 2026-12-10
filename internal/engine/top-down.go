@@ -176,10 +176,18 @@ func TopDown(
 						if r != nil && r.IsWrapper(t1.Type) && len(t1.Children) == 1 {
 							effectiveHeight = Height(t1.Children[0])
 						}
-						// Subtrees without identifiers (like boilerplate `{ return false }`) shouldn't match across different scopes.
-						if effectiveHeight <= 2 || declarationHeader(t1, r) != nil || !hasIdentifier(t1, r) {
-							s1 := getScopeName(t1)
-							s2 := getScopeName(t2)
+						// Subtrees without identifiers (like boilerplate `{ return false }`) and trivial local
+						// declarations (e.g. `unsigned int i = 0;`) shouldn't match across different scopes.
+						isTrivialLocalDecl := r != nil && r.IsLocalVarDeclaration(t1.Type) && effectiveHeight <= 3
+						if effectiveHeight <= 2 || isTrivialLocalDecl || declarationHeader(t1, r) != nil || !hasIdentifier(t1, r) {
+							var s1, s2 string
+							if isTrivialLocalDecl {
+								s1 = getScopeName(t1.Parent)
+								s2 = getScopeName(t2.Parent)
+							} else {
+								s1 = getScopeName(t1)
+								s2 = getScopeName(t2)
+							}
 							if s1 != "" && s2 != "" && s1 != s2 {
 								continue
 							}
