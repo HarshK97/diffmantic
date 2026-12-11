@@ -1816,6 +1816,28 @@ type pairIndexKey struct {
 	key  string
 }
 
+type pairContainerKey struct {
+	pairIndexKey
+	container string
+}
+
+// pairBoundContainerName returns the nearest enclosing named container binding
+// (e.g. "a" for `a = {"call": ...}`) between pair and stopAnc, or "".
+func pairBoundContainerName(pair, stopAnc *treesitter.ASTNode, r *rules.Rules) string {
+	if pair == nil {
+		return ""
+	}
+	rl := ruleLookup{r: cmp.Or(r, rulesFor(pair))}
+	for curr := pair.Parent; curr != nil && curr != stopAnc; curr = curr.Parent {
+		if rl.isDelimitedContainer(curr.Type) && ((rl.r != nil && rl.r.IsUnordered(curr.Type)) || curr.IsUnordered) {
+			if name := boundContainerName(curr.Parent, rl, true); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
 func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	if m == nil || t1 == nil || t2 == nil {
 		return
@@ -1826,6 +1848,7 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 
 	t2PairsIndex := make(map[pairIndexKey][]*treesitter.ASTNode)
+	t2Containers := make(map[pairContainerKey]int)
 
 	for _, cand := range t2.PostOrder() {
 		if !r.IsPair(cand.Type) || m.HasDst(cand) || isPositionalDelimitedPair(cand, r) {
@@ -1839,6 +1862,29 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 		pKey := getParentPairKey(cand)
 		key := pairIndexKey{anc: anc, pKey: pKey, key: k}
 		t2PairsIndex[key] = append(t2PairsIndex[key], cand)
+		if cName := pairBoundContainerName(cand, anc, r); cName != "" {
+			t2Containers[pairContainerKey{pairIndexKey: key, container: cName}]++
+		}
+	}
+
+	t1Containers := make(map[pairContainerKey]int)
+	for _, n1 := range t1.PostOrder() {
+		if m.Has(n1) || !r.IsPair(n1.Type) || isPositionalDelimitedPair(n1, r) {
+			continue
+		}
+		k := getKeyLabel(n1)
+		if k == "" {
+			continue
+		}
+		anc1 := NearestMatchedAncestor(n1, m, false)
+		var mappedAnc2 *treesitter.ASTNode
+		if anc1 != nil {
+			mappedAnc2 = m.Src()[anc1]
+		}
+		key := pairIndexKey{anc: mappedAnc2, pKey: getParentPairKey(n1), key: k}
+		if cName := pairBoundContainerName(n1, anc1, r); cName != "" {
+			t1Containers[pairContainerKey{pairIndexKey: key, container: cName}]++
+		}
 	}
 
 	for _, n1 := range t1.PostOrder() {
@@ -1866,6 +1912,7 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 
 			lookupKey := pairIndexKey{anc: mappedAnc2, pKey: pKey1, key: key1}
 			candidates := t2PairsIndex[lookupKey]
+			cName1 := pairBoundContainerName(n1, anc1, r)
 			var bestCand *treesitter.ASTNode
 			var bestScore float64
 			var val1 *treesitter.ASTNode
@@ -1879,6 +1926,13 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 			for _, cand := range candidates {
 				if m.HasDst(cand) {
 					continue
+				}
+				cName2 := pairBoundContainerName(cand, mappedAnc2, r)
+				if cName1 != "" && cName2 != "" && cName1 != cName2 {
+					if t2Containers[pairContainerKey{pairIndexKey: lookupKey, container: cName1}] > 0 ||
+						t1Containers[pairContainerKey{pairIndexKey: lookupKey, container: cName2}] > 0 {
+						continue
+					}
 				}
 				tag2 := getTagName(cand.Parent)
 				if tag1 != "" && tag2 != "" && tag1 != tag2 {
@@ -1935,6 +1989,12 @@ func matchPairValues(t1, t2 *treesitter.ASTNode, m *Mapping) {
 			if bestCand != nil {
 				n2 = bestCand
 				m.Add(n1, n2)
+				if cName1 != "" {
+					t1Containers[pairContainerKey{pairIndexKey: lookupKey, container: cName1}]--
+				}
+				if cName2 := pairBoundContainerName(n2, mappedAnc2, r); cName2 != "" {
+					t2Containers[pairContainerKey{pairIndexKey: lookupKey, container: cName2}]--
+				}
 				if len(n1.Children) > 0 && len(n2.Children) > 0 {
 					m.Add(n1.Children[0], n2.Children[0])
 				}

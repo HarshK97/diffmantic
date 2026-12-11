@@ -3288,3 +3288,55 @@ func TestTypeScriptObjectLiteralMethod_AssertTagged(t *testing.T) {
 }
 `)
 }
+
+func TestPythonDictOfLambdas_AssertTagged(t *testing.T) {
+	oldSrc := `def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda outer, target: count_matches(find_body(outer), target),
+    }
+    b = {
+        "call": lambda outer, target: count_header_matches(outer, find_body(outer), target),
+    }
+    return a["call"](t1, c) < b["call"](t1, c)
+`
+	newSrc := `def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda body, target: count_matches(body, target),
+    }
+    b = {
+        "call": lambda outer, body, target: count_header_matches(outer, body, target),
+    }
+    body = find_body(t1)
+    return a["call"](body, c) < b["call"](t1, body, c)
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "owner.py", "owner.py", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda <upd>outer</upd>, target: count_matches(<del>find_body(</del><upd>outer</upd><del>)</del>, target),
+    }
+    b = {
+        "call": lambda outer, target: count_header_matches(outer, <del>find_body(</del><upd>outer</upd><del>)</del>, target),
+    }
+    return a["call"](<upd>t1</upd>, c) < b["call"](t1, c)
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda <upd>body</upd>, target: count_matches(<upd>body</upd>, target),
+    }
+    b = {
+        "call": lambda outer, <ins>body,</ins> target: count_header_matches(outer, <upd>body</upd>, target),
+    }
+    <ins>body = find_body(t1)</ins>
+    return a["call"](<upd>body</upd>, c) < b["call"](t1, <ins>body,</ins> c)
+`)
+}
