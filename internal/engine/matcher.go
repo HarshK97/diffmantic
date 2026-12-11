@@ -852,26 +852,43 @@ type decKey struct {
 	container string
 }
 
-// getEnclosingContainerName returns the name of the nearest enclosing container
-// declaration (class, impl, struct, ...) above n, so same-named methods in
-// different containers don't cross-match. Go has no impl block to walk up to,
-// so for a method_declaration it instead extracts the receiver type from the
-// first parameter_list (the method's own args are the second one). Returns ""
-// when n has no enclosing container.
+// getEnclosingContainerName returns the scope name enclosing n so same-named
+// declarations in different containers don't cross-match. It qualifies named
+// closures recursively as outer::closureName (or closureName at top level),
+// falls back to the nearest enclosing container declaration (class, impl,
+// struct, ...), and for Go method_declaration extracts the receiver type from
+// its first parameter_list. Returns "" when n has no enclosing container.
 func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 	if n == nil {
 		return ""
 	}
+	rl := ruleLookup{r: r}
 	for curr := n.Parent; curr != nil; curr = curr.Parent {
+		if matchRule(r, curr.Type, (*rules.Rules).IsClosure, rules.IsClosure) {
+			bind := curr.Parent
+			for bind != nil &&
+				rl.isWrapper(bind.Type) &&
+				!rl.isAssignment(bind.Type) &&
+				!rl.isLocalVar(bind.Type) &&
+				!rl.isDeclarator(bind.Type) {
+				bind = bind.Parent
+			}
+			if closureName := getClosureDeclarationName(bind, r); closureName != "" {
+				if outer := getEnclosingContainerName(curr, r); outer != "" {
+					return outer + "::" + closureName
+				}
+				return closureName
+			}
+		}
 		if matchRule(r, curr.Type, (*rules.Rules).IsContainerDeclaration, rules.IsContainerDeclaration) {
-			rl := ruleLookup{r: rulesFor(curr)}
-			if name := directIdentifierName(curr, rl); name != "" {
+			currRL := ruleLookup{r: rulesFor(curr)}
+			if name := directIdentifierName(curr, currRL); name != "" {
 				return name
 			}
 			// Anonymous container bound to a named variable (Zig
 			// `const Alpha = struct { ... }`): the name lives on the
 			// wrapping declaration one level up.
-			if name := directIdentifierName(curr.Parent, rl); name != "" {
+			if name := directIdentifierName(curr.Parent, currRL); name != "" {
 				return name
 			}
 			// shortcut: unnamed wrapper containers (C++ template_declaration,
@@ -948,6 +965,10 @@ func (l ruleLookup) isDecl(t string) bool {
 
 func (l ruleLookup) isLocalVar(t string) bool {
 	return matchRule(l.r, t, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration)
+}
+
+func (l ruleLookup) isAssignment(t string) bool {
+	return matchRule(l.r, t, (*rules.Rules).IsAssignment, rules.IsAssignment)
 }
 
 func (l ruleLookup) isID(t string) bool {
@@ -1081,12 +1102,37 @@ func matchDeclarations(t1Root, t2Root *treesitter.ASTNode, m *Mapping) {
 		if len(matchingD1s) > 0 {
 			bestD1 := matchingD1s[0]
 			if len(matchingD1s) > 1 {
-				// If one is a forward decl and the other is a full definition,
-				// pick the one whose subtree size is closest to d2.
+				// Prefer candidates already anchored to d2 by TopDown mappings, then
+				// parent lexical similarity, before falling back to subtree size
+				// (e.g., C/C++ forward declarations vs full definitions).
 				d2Size := d2.Size()
-				bestDiff := max(bestD1.Size()-d2Size, d2Size-bestD1.Size())
+				sizeDiff := func(node *treesitter.ASTNode) int {
+					return max(node.Size()-d2Size, d2Size-node.Size())
+				}
+				bestDice := m.DiceSrc(bestD1, d2)
+				bestParentSim := LeafSimilarity(bestD1.Parent, d2.Parent)
+				bestDiff := sizeDiff(bestD1)
 				for _, cand := range matchingD1s[1:] {
-					if diff := max(cand.Size()-d2Size, d2Size-cand.Size()); diff < bestDiff {
+					candDice := m.DiceSrc(cand, d2)
+					if candDice != bestDice {
+						if candDice > bestDice {
+							bestD1 = cand
+							bestDice = candDice
+							bestParentSim = LeafSimilarity(cand.Parent, d2.Parent)
+							bestDiff = sizeDiff(cand)
+						}
+						continue
+					}
+					candParentSim := LeafSimilarity(cand.Parent, d2.Parent)
+					if candParentSim != bestParentSim {
+						if candParentSim > bestParentSim {
+							bestD1 = cand
+							bestParentSim = candParentSim
+							bestDiff = sizeDiff(cand)
+						}
+						continue
+					}
+					if diff := sizeDiff(cand); diff < bestDiff {
 						bestDiff = diff
 						bestD1 = cand
 					}
