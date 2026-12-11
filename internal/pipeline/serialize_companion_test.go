@@ -3340,3 +3340,121 @@ func TestPythonDictOfLambdas_AssertTagged(t *testing.T) {
     return a["call"](<upd>body</upd>, c) < b["call"](t1, <ins>body,</ins> c)
 `)
 }
+
+func TestGoHollowOuterBlockGuard_AssertTagged(t *testing.T) {
+	oldSrc := `package engine
+
+func reclaim(t1, t2 *Node, m *Mapping) {
+	if t1 == nil || t2 == nil {
+		return
+	}
+	for _, c1 := range t1.Children {
+		if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) {
+			continue
+		}
+		other2 := m.Src()[c1]
+		if other2 == nil || other2.Parent == t2 {
+			continue
+		}
+		for _, c2 := range t2.Children {
+			if m.HasDst(c2) || !Isomorphic(c1, c2) {
+				continue
+			}
+			revoke(c1, other2, m)
+			add(c1, c2, m)
+			break
+		}
+	}
+}
+`
+	newSrc := `package engine
+
+func reclaim(t1, t2 *Node, m *Mapping) {
+	if t1 == nil || t2 == nil {
+		return
+	}
+	if isSameScope(t1, t2, m) {
+		for _, c1 := range t1.Children {
+			if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) || isContentless(c1, r) {
+				continue
+			}
+			other2 := m.Src()[c1]
+			if other2 == nil || other2.Parent == t2 {
+				continue
+			}
+			for _, c2 := range t2.Children {
+				if m.HasDst(c2) || !Isomorphic(c1, c2) {
+					continue
+				}
+				revoke(c1, other2, m)
+				add(c1, c2, m)
+				break
+			}
+		}
+	}
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "reclaim.go", "reclaim.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package engine
+
+func reclaim(t1, t2 *Node, m *Mapping) {
+	if t1 == nil || t2 == nil {
+		return
+	}
+	<mov>for _, c1 := range t1.Children {</mov>
+<mov>		if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) {</mov>
+<mov>			continue</mov>
+<mov>		}</mov>
+<mov>		other2 := m.Src()[c1]</mov>
+<mov>		if other2 == nil || other2.Parent == t2 {</mov>
+<mov>			continue</mov>
+<mov>		}</mov>
+<mov>		for _, c2 := range t2.Children {</mov>
+<mov>			if m.HasDst(c2) || !Isomorphic(c1, c2) {</mov>
+<mov>				continue</mov>
+<mov>			}</mov>
+<mov>			revoke(c1, other2, m)</mov>
+<mov>			add(c1, c2, m)</mov>
+<mov>			break</mov>
+<mov>		}</mov>
+<mov>	}</mov>
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package engine
+
+func reclaim(t1, t2 *Node, m *Mapping) {
+	if t1 == nil || t2 == nil {
+		return
+	}
+	<ins>if isSameScope(t1, t2, m) {</ins>
+		<mov>for _, c1 := range t1.Children {</mov>
+<mov>			if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) </mov><ins>|| isContentless(c1, r)</ins><mov> {</mov>
+<mov>				continue</mov>
+<mov>			}</mov>
+<mov>			other2 := m.Src()[c1]</mov>
+<mov>			if other2 == nil || other2.Parent == t2 {</mov>
+<mov>				continue</mov>
+<mov>			}</mov>
+<mov>			for _, c2 := range t2.Children {</mov>
+<mov>				if m.HasDst(c2) || !Isomorphic(c1, c2) {</mov>
+<mov>					continue</mov>
+<mov>				}</mov>
+<mov>				revoke(c1, other2, m)</mov>
+<mov>				add(c1, c2, m)</mov>
+<mov>				break</mov>
+<mov>			}</mov>
+<mov>		}</mov>
+	<ins>}</ins>
+}
+`)
+}
