@@ -2900,3 +2900,109 @@ class Beta {
 		)
 	})
 }
+
+func TestPythonDictOfLambdas_NoContainerIdentitySwap(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda outer, target: count_matches(find_body(outer), target),
+    }
+    b = {
+        "call": lambda outer, target: count_header_matches(outer, find_body(outer), target),
+    }
+    return a["call"](t1, c) < b["call"](t1, c)
+`)
+		newSrc := []byte(`def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda body, target: count_matches(body, target),
+    }
+    b = {
+        "call": lambda outer, body, target: count_header_matches(outer, body, target),
+    }
+    body = find_body(t1)
+    return a["call"](body, c) < b["call"](t1, body, c)
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "owner.py")
+
+		// 1. Enclosing function and return statement stay anchored
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "def has_foreign_owner(t1, c):", "def has_foreign_owner(t1, c):", "function_definition")
+
+		// 2. Target invariant: a = {...} maps to a = {...}, b = {...} maps to b = {...}
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "a = {\n        \"call\": lambda outer, target: count_matches(find_body(outer), target),\n    }", Type: "assignment"},
+			testutil.TextQuery{Text: "a = {\n        \"call\": lambda body, target: count_matches(body, target),\n    }", Type: "assignment"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "b = {\n        \"call\": lambda outer, target: count_header_matches(outer, find_body(outer), target),\n    }", Type: "assignment"},
+			testutil.TextQuery{Text: "b = {\n        \"call\": lambda outer, body, target: count_header_matches(outer, body, target),\n    }", Type: "assignment"},
+		)
+
+		// 3. No cross-container pair/lambda theft
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "count_matches(find_body(outer), target)", Type: "call"},
+			testutil.TextQuery{Text: "count_matches(body, target)", Type: "call"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "count_header_matches(outer, find_body(outer), target)", Type: "call"},
+			testutil.TextQuery{Text: "count_header_matches(outer, body, target)", Type: "call"},
+		)
+	})
+
+	t.Run("FullEngine_RenamedContainerStillPairs", func(t *testing.T) {
+		oldSrc := []byte(`def has_foreign_owner(t1, c):
+    a = {
+        "call": lambda outer, target: count_matches(find_body(outer), target),
+    }
+    return a["call"](t1, c)
+`)
+		newSrc := []byte(`def has_foreign_owner(t1, c):
+    renamed = {
+        "call": lambda body, target: count_matches(body, target),
+    }
+    body = find_body(t1)
+    return renamed["call"](body, c)
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "rename.py")
+
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "\"call\": lambda outer, target: count_matches(find_body(outer), target)", Type: "pair"},
+			testutil.TextQuery{Text: "\"call\": lambda body, target: count_matches(body, target)", Type: "pair"},
+		)
+	})
+
+	t.Run("FullEngine_JavaScriptObjectOfArrows", func(t *testing.T) {
+		oldSrc := []byte(`function hasForeignOwner(t1, c) {
+    const a = {
+        call: (outer, target) => countMatches(findBody(outer), target),
+    };
+    const b = {
+        call: (outer, target) => countHeaderMatches(outer, findBody(outer), target),
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`)
+		newSrc := []byte(`function hasForeignOwner(t1, c) {
+    const a = {
+        call: (body, target) => countMatches(body, target),
+    };
+    const b = {
+        call: (outer, body, target) => countHeaderMatches(outer, body, target),
+    };
+    const body = findBody(t1);
+    return a.call(body, c) < b.call(t1, body, c);
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "owner.js")
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "function hasForeignOwner(t1, c)", "function hasForeignOwner(t1, c)", "function_declaration")
+
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "countMatches(findBody(outer), target)", Type: "call_expression"},
+			testutil.TextQuery{Text: "countMatches(body, target)", Type: "call_expression"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "countHeaderMatches(outer, findBody(outer), target)", Type: "call_expression"},
+			testutil.TextQuery{Text: "countHeaderMatches(outer, body, target)", Type: "call_expression"},
+		)
+	})
+}
