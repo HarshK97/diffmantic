@@ -3136,3 +3136,79 @@ func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) boo
 }
 `)
 }
+
+func TestZigNestedAnonymousStruct_AssertTagged(t *testing.T) {
+	oldSrc := `fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(outer: *ASTNode, target: *ASTNode) usize {
+            const body = findBody(outer);
+            return countMatches(body, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: *ASTNode, target: *ASTNode) usize {
+            const body = findBody(outer);
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`
+	newSrc := `fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(body: *ASTNode, target: *ASTNode) usize {
+            return countMatches(body, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: ?*ASTNode, body: *ASTNode, target: *ASTNode) usize {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    const body = findBody(t1);
+    return a.call(body, c) < b.call(t1, body, c);
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "owner.zig", "owner.zig", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(<upd>outer</upd>: *ASTNode, target: *ASTNode) usize {
+            <del>const body = findBody(outer);</del>
+            return countMatches(body, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: <del>*ASTNode</del>, target: *ASTNode) usize {
+            <del>const body = findBody(outer);</del>
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(<upd>t1</upd>, c) < b.call(t1, c);
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(<upd>body</upd>: *ASTNode, target: *ASTNode) usize {
+            return countMatches(body, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: <ins>?*ASTNode, body: *ASTNode,</ins> target: *ASTNode) usize {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    <ins>const body = findBody(t1);</ins>
+    return a.call(<upd>body</upd>, c) < b.call(t1, <ins>body,</ins> c);
+}
+`)
+}
