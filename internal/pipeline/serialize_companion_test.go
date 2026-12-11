@@ -3458,3 +3458,59 @@ func reclaim(t1, t2 *Node, m *Mapping) {
 }
 `)
 }
+
+func TestRustStructLiteralOfClosures_AssertTagged(t *testing.T) {
+	oldSrc := `fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |outer, target| count_matches(find_body(outer), target),
+    };
+    let b = Handler {
+        call: |outer, target| count_header_matches(outer, find_body(outer), target),
+    };
+    (a.call)(t1, c) < (b.call)(t1, c)
+}
+`
+	newSrc := `fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |body, target| count_matches(body, target),
+    };
+    let b = Handler {
+        call: |outer, body, target| count_header_matches(outer, body, target),
+    };
+    let body = find_body(t1);
+    (a.call)(body, c) < (b.call)(t1, body, c)
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "owner.rs", "owner.rs", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |<upd>outer</upd>, target| count_matches(<del>find_body(</del><upd>outer</upd><del>)</del>, target),
+    };
+    let b = Handler {
+        call: |outer, target| count_header_matches(outer, <del>find_body(</del><upd>outer</upd><del>)</del>, target),
+    };
+    (a.call)(<upd>t1</upd>, c) < (b.call)(t1, c)
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |<upd>body</upd>, target| count_matches(<upd>body</upd>, target),
+    };
+    let b = Handler {
+        call: |outer, <ins>body,</ins> target| count_header_matches(outer, <upd>body</upd>, target),
+    };
+    <ins>let body = find_body(t1);</ins>
+    (a.call)(<upd>body</upd>, c) < (b.call)(t1, <ins>body,</ins> c)
+}
+`)
+}

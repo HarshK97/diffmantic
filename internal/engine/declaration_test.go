@@ -3127,3 +3127,116 @@ func hasForeignOwner(t1, c int) bool {
 		)
 	})
 }
+
+func TestRustStructLiteralOfClosures_NoCrossContainerSwap(t *testing.T) {
+	oldSrc := []byte(`fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |outer, target| count_matches(find_body(outer), target),
+    };
+    let b = Handler {
+        call: |outer, target| count_header_matches(outer, find_body(outer), target),
+    };
+    (a.call)(t1, c) < (b.call)(t1, c)
+}
+`)
+	newSrc := []byte(`fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |body, target| count_matches(body, target),
+    };
+    let b = Handler {
+        call: |outer, body, target| count_header_matches(outer, body, target),
+    };
+    let body = find_body(t1);
+    (a.call)(body, c) < (b.call)(t1, body, c)
+}
+`)
+
+	t.Run("Unit", func(t *testing.T) {
+		srcAST, err := treesitter.Parse(oldSrc, "owner.rs")
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		rustRules := rules.Get("rust")
+
+		pairA, err := testutil.FindNodeByText(srcAST, oldSrc, "call: |outer, target| count_matches(find_body(outer), target)", "field_initializer")
+		if err != nil {
+			t.Fatalf("find pairA: %v", err)
+		}
+		pairB, err := testutil.FindNodeByText(srcAST, oldSrc, "call: |outer, target| count_header_matches(outer, find_body(outer), target)", "field_initializer")
+		if err != nil {
+			t.Fatalf("find pairB: %v", err)
+		}
+		if got := pairBoundContainerName(pairA, nil, rustRules); got != "a" {
+			t.Errorf("pairBoundContainerName(pairA) = %q, want %q", got, "a")
+		}
+		if got := pairBoundContainerName(pairB, nil, rustRules); got != "b" {
+			t.Errorf("pairBoundContainerName(pairB) = %q, want %q", got, "b")
+		}
+
+		callA, err := testutil.FindNodeByText(srcAST, oldSrc, "count_matches(find_body(outer), target)", "call_expression")
+		if err != nil {
+			t.Fatalf("find callA: %v", err)
+		}
+		callB, err := testutil.FindNodeByText(srcAST, oldSrc, "count_header_matches(outer, find_body(outer), target)", "call_expression")
+		if err != nil {
+			t.Fatalf("find callB: %v", err)
+		}
+		if got := getEnclosingContainerName(callA, rustRules); got != "has_foreign_owner::a::call" {
+			t.Errorf("getEnclosingContainerName(callA) = %q, want %q", got, "has_foreign_owner::a::call")
+		}
+		if got := getEnclosingContainerName(callB, rustRules); got != "has_foreign_owner::b::call" {
+			t.Errorf("getEnclosingContainerName(callB) = %q, want %q", got, "has_foreign_owner::b::call")
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "owner.rs")
+
+		// 1. Enclosing function and trailing comparison stay anchored
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "fn has_foreign_owner(t1: &Node, c: &Node) -> bool", "fn has_foreign_owner(t1: &Node, c: &Node) -> bool", "function_item")
+
+		// 2. Target invariant: let a maps to let a, let b maps to let b
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "let a = Handler {\n        call: |outer, target| count_matches(find_body(outer), target),\n    };", Type: "let_declaration"},
+			testutil.TextQuery{Text: "let a = Handler {\n        call: |body, target| count_matches(body, target),\n    };", Type: "let_declaration"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "let b = Handler {\n        call: |outer, target| count_header_matches(outer, find_body(outer), target),\n    };", Type: "let_declaration"},
+			testutil.TextQuery{Text: "let b = Handler {\n        call: |outer, body, target| count_header_matches(outer, body, target),\n    };", Type: "let_declaration"},
+		)
+
+		// 3. No cross-container pair/closure_expression theft
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "count_matches(find_body(outer), target)", Type: "call_expression"},
+			testutil.TextQuery{Text: "count_matches(body, target)", Type: "call_expression"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "count_header_matches(outer, find_body(outer), target)", Type: "call_expression"},
+			testutil.TextQuery{Text: "count_header_matches(outer, body, target)", Type: "call_expression"},
+		)
+	})
+
+	t.Run("FullEngine_RenamedContainerStillPairs", func(t *testing.T) {
+		renameOld := []byte(`fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let a = Handler {
+        call: |outer, target| count_matches(find_body(outer), target),
+    };
+    (a.call)(t1, c)
+}
+`)
+		renameNew := []byte(`fn has_foreign_owner(t1: &Node, c: &Node) -> bool {
+    let renamed = Handler {
+        call: |body, target| count_matches(body, target),
+    };
+    let body = find_body(t1);
+    (renamed.call)(body, c)
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(renameOld), string(renameNew), "rename.rs")
+
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, renameOld, renameNew, m.Src(),
+			testutil.TextQuery{Text: "call: |outer, target| count_matches(find_body(outer), target)", Type: "field_initializer"},
+			testutil.TextQuery{Text: "call: |body, target| count_matches(body, target)", Type: "field_initializer"},
+		)
+	})
+}
