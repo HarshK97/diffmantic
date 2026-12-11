@@ -2924,7 +2924,7 @@ func TestPythonDictOfLambdas_NoContainerIdentitySwap(t *testing.T) {
 `)
 		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "owner.py")
 
-		// 1. Enclosing function and return statement stay anchored
+		// 1. Enclosing function stays anchored
 		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "def has_foreign_owner(t1, c):", "def has_foreign_owner(t1, c):", "function_definition")
 
 		// 2. Target invariant: a = {...} maps to a = {...}, b = {...} maps to b = {...}
@@ -3003,6 +3003,127 @@ func TestPythonDictOfLambdas_NoContainerIdentitySwap(t *testing.T) {
 		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
 			testutil.TextQuery{Text: "countHeaderMatches(outer, findBody(outer), target)", Type: "call_expression"},
 			testutil.TextQuery{Text: "countHeaderMatches(outer, body, target)", Type: "call_expression"},
+		)
+	})
+}
+
+func TestGoMapLiteralOfFuncs_NoContainerIdentitySwap(t *testing.T) {
+	oldSrc := []byte(`package main
+
+func hasForeignOwner(t1, c int) bool {
+	a := map[string]any{
+		"call": func(outer, target int) int { return countMatches(findBody(outer), target) },
+	}
+	b := map[string]any{
+		"call": func(outer, target int) int { return countHeaderMatches(outer, findBody(outer), target) },
+	}
+	return a["call"](t1, c) < b["call"](t1, c)
+}
+`)
+	newSrc := []byte(`package main
+
+func hasForeignOwner(t1, c int) bool {
+	a := map[string]any{
+		"call": func(body, target int) int { return countMatches(body, target) },
+	}
+	b := map[string]any{
+		"call": func(outer, body, target int) int { return countHeaderMatches(outer, body, target) },
+	}
+	body := findBody(t1)
+	return a["call"](body, c) < b["call"](t1, body, c)
+}
+`)
+
+	t.Run("Unit", func(t *testing.T) {
+		srcAST, err := treesitter.Parse(oldSrc, "owner.go")
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		goRules := rules.Get("go")
+
+		pairA, err := testutil.FindNodeByText(srcAST, oldSrc, "\"call\": func(outer, target int) int { return countMatches(findBody(outer), target) }", "keyed_element")
+		if err != nil {
+			t.Fatalf("find pairA: %v", err)
+		}
+		pairB, err := testutil.FindNodeByText(srcAST, oldSrc, "\"call\": func(outer, target int) int { return countHeaderMatches(outer, findBody(outer), target) }", "keyed_element")
+		if err != nil {
+			t.Fatalf("find pairB: %v", err)
+		}
+		if got := pairBoundContainerName(pairA, nil, goRules); got != "a" {
+			t.Errorf("pairBoundContainerName(pairA) = %q, want %q", got, "a")
+		}
+		if got := pairBoundContainerName(pairB, nil, goRules); got != "b" {
+			t.Errorf("pairBoundContainerName(pairB) = %q, want %q", got, "b")
+		}
+
+		callA, err := testutil.FindNodeByText(srcAST, oldSrc, "countMatches(findBody(outer), target)", "call_expression")
+		if err != nil {
+			t.Fatalf("find callA: %v", err)
+		}
+		callB, err := testutil.FindNodeByText(srcAST, oldSrc, "countHeaderMatches(outer, findBody(outer), target)", "call_expression")
+		if err != nil {
+			t.Fatalf("find callB: %v", err)
+		}
+		if got := getEnclosingContainerName(callA, goRules); got != "hasForeignOwner::a" {
+			t.Errorf("getEnclosingContainerName(callA) = %q, want %q", got, "hasForeignOwner::a")
+		}
+		if got := getEnclosingContainerName(callB, goRules); got != "hasForeignOwner::b" {
+			t.Errorf("getEnclosingContainerName(callB) = %q, want %q", got, "hasForeignOwner::b")
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "owner.go")
+
+		// 1. Enclosing function stays anchored
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "func hasForeignOwner(t1, c int) bool", "func hasForeignOwner(t1, c int) bool", "function_declaration")
+
+		// 2. Target invariant: a := map... maps to a := map..., b := map... maps to b := map...
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "a := map[string]any{\n\t\t\"call\": func(outer, target int) int { return countMatches(findBody(outer), target) },\n\t}", Type: "short_var_declaration"},
+			testutil.TextQuery{Text: "a := map[string]any{\n\t\t\"call\": func(body, target int) int { return countMatches(body, target) },\n\t}", Type: "short_var_declaration"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "b := map[string]any{\n\t\t\"call\": func(outer, target int) int { return countHeaderMatches(outer, findBody(outer), target) },\n\t}", Type: "short_var_declaration"},
+			testutil.TextQuery{Text: "b := map[string]any{\n\t\t\"call\": func(outer, body, target int) int { return countHeaderMatches(outer, body, target) },\n\t}", Type: "short_var_declaration"},
+		)
+
+		// 3. No cross-container pair/func_literal theft
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "countMatches(findBody(outer), target)", Type: "call_expression"},
+			testutil.TextQuery{Text: "countMatches(body, target)", Type: "call_expression"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "countHeaderMatches(outer, findBody(outer), target)", Type: "call_expression"},
+			testutil.TextQuery{Text: "countHeaderMatches(outer, body, target)", Type: "call_expression"},
+		)
+	})
+
+	t.Run("FullEngine_RenamedContainerStillPairs", func(t *testing.T) {
+		renameOld := []byte(`package main
+
+func hasForeignOwner(t1, c int) bool {
+	a := map[string]any{
+		"call": func(outer, target int) int { return countMatches(findBody(outer), target) },
+	}
+	return a["call"](t1, c)
+}
+`)
+		renameNew := []byte(`package main
+
+func hasForeignOwner(t1, c int) bool {
+	renamed := map[string]any{
+		"call": func(body, target int) int { return countMatches(body, target) },
+	}
+	body := findBody(t1)
+	return renamed["call"](body, c)
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(renameOld), string(renameNew), "rename.go")
+
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, renameOld, renameNew, m.Src(),
+			testutil.TextQuery{Text: "\"call\": func(outer, target int) int { return countMatches(findBody(outer), target) }", Type: "keyed_element"},
+			testutil.TextQuery{Text: "\"call\": func(body, target int) int { return countMatches(body, target) }", Type: "keyed_element"},
 		)
 	})
 }
