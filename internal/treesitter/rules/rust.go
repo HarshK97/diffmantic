@@ -318,6 +318,7 @@ var rustRules = &Rules{
 		"enum_variant_list",
 		"field_initializer_list",
 		"parameters",
+		"struct_expression",
 		"token_tree",
 		"tuple_expression",
 		"tuple_pattern",
