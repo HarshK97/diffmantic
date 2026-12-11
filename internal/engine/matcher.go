@@ -905,9 +905,8 @@ func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 			// type_declaration, bare anonymous struct): keep climbing so an
 			// outer named container can still qualify inner declarations.
 		}
-		if currRL := (ruleLookup{r: cmp.Or(r, rulesFor(curr))}); currRL.isDelimitedContainer(curr.Type) &&
-			((currRL.r != nil && currRL.r.IsUnordered(curr.Type)) || curr.IsUnordered) {
-			if name := boundContainerName(curr.Parent, currRL, true); name != "" {
+		if currRL := (ruleLookup{r: cmp.Or(r, rulesFor(curr))}); currRL.isDelimitedContainer(curr.Type) {
+			if name := delimitedContainerBoundName(curr, currRL); name != "" {
 				return qualify(curr, name)
 			}
 		}
@@ -945,13 +944,37 @@ type ruleLookup struct {
 	r *rules.Rules
 }
 
+// delimitedContainerBoundName returns the enclosing variable or pair name for
+// an unordered or pair-bearing delimited container (e.g. Python dict, TS
+// object literal, or Go composite_literal wrapping a keyed literal_value).
+func delimitedContainerBoundName(curr *treesitter.ASTNode, rl ruleLookup) string {
+	if curr == nil || !rl.isDelimitedContainer(curr.Type) {
+		return ""
+	}
+	isKeyed := (rl.r != nil && rl.r.IsUnordered(curr.Type)) || curr.IsUnordered
+	if !isKeyed {
+		hasPairChild := func(n *treesitter.ASTNode) bool {
+			return slices.ContainsFunc(n.Children, func(ch *treesitter.ASTNode) bool {
+				return rl.isPair(ch.Type)
+			})
+		}
+		isKeyed = hasPairChild(curr) || slices.ContainsFunc(curr.Children, func(ch *treesitter.ASTNode) bool {
+			return rl.isDelimitedContainer(ch.Type) && hasPairChild(ch)
+		})
+	}
+	if !isKeyed {
+		return ""
+	}
+	return boundContainerName(curr.Parent, rl, true)
+}
+
 // boundContainerName extracts the name of an anonymous container (such as a
 // Zig struct or TS/JS object literal) from its enclosing declaration,
 // declarator, assignment, or key-value pair, peeling transparent wrappers.
 func boundContainerName(bind *treesitter.ASTNode, rl ruleLookup, skipContainerDecl bool) string {
 	for bind != nil &&
 		rl.isWrapper(bind.Type) &&
-		!rl.isDelimitedContainer(bind.Type) &&
+		(!rl.isDelimitedContainer(bind.Type) || (rl.r != nil && rl.r.IsAssignedValueField(bind.FieldName()) && len(bind.Children) == 1)) &&
 		!rl.isAssignment(bind.Type) &&
 		!rl.isLocalVar(bind.Type) &&
 		!rl.isDeclarator(bind.Type) &&
@@ -996,6 +1019,10 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 	for _, child := range n.Children {
 		if rl.isDeclarator(child.Type) {
 			if txt := findIdentifier(child, rl, 5); txt != "" {
+				return txt
+			}
+		} else if rl.isWrapper(child.Type) && rl.r != nil && rl.r.IsAssignTargetField(child.FieldName()) && len(child.Children) == 1 {
+			if txt := findIdentifier(child.Children[0], rl, 4); txt != "" {
 				return txt
 			}
 		}
@@ -1513,6 +1540,10 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 			if txt := findIdentifier(child, rl, 5); txt != "" {
 				return txt
 			}
+		} else if rl.isWrapper(child.Type) && rl.r != nil && rl.r.IsAssignTargetField(child.FieldName()) && len(child.Children) == 1 {
+			if txt := findIdentifier(child.Children[0], rl, 4); txt != "" {
+				return txt
+			}
 		}
 	}
 	// Rust impl blocks wrap type names in generic_type and put the trait before the target type,
@@ -1829,10 +1860,8 @@ func pairBoundContainerName(pair, stopAnc *treesitter.ASTNode, r *rules.Rules) s
 	}
 	rl := ruleLookup{r: cmp.Or(r, rulesFor(pair))}
 	for curr := pair.Parent; curr != nil && curr != stopAnc; curr = curr.Parent {
-		if rl.isDelimitedContainer(curr.Type) && ((rl.r != nil && rl.r.IsUnordered(curr.Type)) || curr.IsUnordered) {
-			if name := boundContainerName(curr.Parent, rl, true); name != "" {
-				return name
-			}
+		if name := delimitedContainerBoundName(curr, rl); name != "" {
+			return name
 		}
 	}
 	return ""
