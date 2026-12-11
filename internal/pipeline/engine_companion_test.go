@@ -3724,15 +3724,15 @@ func f() bool {
 <del>		dstDepth++</del>
 <del>	}</del>
 
-	<mov>isStationaryPos := true</mov>
-	<del>if cond {</del>
+	<mov1>isStationaryPos := true</mov1>
+	<mov>if </mov><mUpd>cond</mUpd><mov> {</mov>
 		<mov>if isStationaryPos {</mov>
 <mov>			return true</mov>
 <mov>		}</mov>
 		<mov>if otherCond {</mov>
 <mov>			return true</mov>
 <mov>		}</mov>
-	<del>}</del>
+	<mov>}</mov>
 	return false
 }
 `)
@@ -3742,15 +3742,15 @@ func f() bool {
 func f() bool {
 	<ins>for totalDepth := 1; totalDepth <= 6; totalDepth++ {</ins>
 		<ins>for s := 0; s <= totalDepth; s++ {</ins>
-			<ins>if cond2 {</ins>
-				<mov>isStationaryPos := true</mov>
+			<mov>if </mov><mUpd>cond2</mUpd><mov> {</mov>
+				<mov1>isStationaryPos := true</mov1>
 				<mov>if isStationaryPos {</mov>
 <mov>					return true</mov>
 <mov>				}</mov>
 				<mov>if otherCond {</mov>
 <mov>					return true</mov>
 <mov>				}</mov>
-			<ins>}</ins>
+			<mov>}</mov>
 		<ins>}</ins>
 	<ins>}</ins>
 	return false

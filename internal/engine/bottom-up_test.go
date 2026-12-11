@@ -6961,3 +6961,85 @@ static unsigned int zbtreeScores(zset *zs, sds *members, size_t count, double *s
 	testutil.AssertUnmappedTextQuery(t, dstAST, newSrc, m.Dst(),
 		testutil.TextQuery{Text: "if ((slow & (1U << i))", Type: "if_statement", Occurrence: 1})
 }
+
+func TestBottomUp_HollowOuterBlockGuard(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package engine
+
+func reclaim(t1, t2 *Node, m *Mapping) {
+	if t1 == nil || t2 == nil {
+		return
+	}
+	for _, c1 := range t1.Children {
+		if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) {
+			continue
+		}
+		other2 := m.Src()[c1]
+		if other2 == nil || other2.Parent == t2 {
+			continue
+		}
+		for _, c2 := range t2.Children {
+			if m.HasDst(c2) || !Isomorphic(c1, c2) {
+				continue
+			}
+			revoke(c1, other2, m)
+			add(c1, c2, m)
+			break
+		}
+	}
+}
+`)
+		newSrc := []byte(`package engine
+
+func reclaim(t1, t2 *Node, m *Mapping) {
+	if t1 == nil || t2 == nil {
+		return
+	}
+	if isSameScope(t1, t2, m) {
+		for _, c1 := range t1.Children {
+			if !m.Has(c1) || c1.IsKeyword || isGlueToken(c1, r) || isContentless(c1, r) {
+				continue
+			}
+			other2 := m.Src()[c1]
+			if other2 == nil || other2.Parent == t2 {
+				continue
+			}
+			for _, c2 := range t2.Children {
+				if m.HasDst(c2) || !Isomorphic(c1, c2) {
+					continue
+				}
+				revoke(c1, other2, m)
+				add(c1, c2, m)
+				break
+			}
+		}
+	}
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// The outer for_statement and its block must pair with the inner for_statement and its block,
+		// not get stolen by the hollow outer if_statement's block.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"for _, c1 := range t1.Children {", "for _, c1 := range t1.Children {")
+		testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(), "if isSameScope(t1, t2, m)")
+	})
+}

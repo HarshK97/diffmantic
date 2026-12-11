@@ -1933,8 +1933,16 @@ func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rul
 		return false
 	}
 	isClause := (r != nil && r.IsClause(t1.Type)) || (r == nil && rules.IsClause(t1.Type))
-	if isClause {
-		checkHollowClause := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+	isBlock := (r != nil && r.IsBlock(t1.Type)) || (r == nil && rules.IsBlock(t1.Type))
+	if isClause || isBlock {
+		checkHollowNested := func(outer, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
+			if isBlock && outer.Parent != nil {
+				isDecl := (r != nil && (r.IsContainerDeclaration(outer.Parent.Type) || r.IsClosure(outer.Parent.Type))) ||
+					(r == nil && (rules.IsContainerDeclaration(outer.Parent.Type) || rules.IsClosure(outer.Parent.Type)))
+				if isDecl {
+					return false
+				}
+			}
 			outerDesc := outer.Descendants()
 			for _, inner := range outerDesc {
 				if inner == outer || partnerMap[inner] != nil || !TypesMatch(target.Type, inner.Type, r) {
@@ -1952,13 +1960,17 @@ func hasHollowEnclosingControlFlow(t1, c *treesitter.ASTNode, m *Mapping, r *rul
 						outsideMatches++
 					}
 				}
-				if innerMatches > 0 && innerMatches > outsideMatches*2 {
+				if isBlock {
+					if innerMatches > 0 && outsideMatches == 0 {
+						return true
+					}
+				} else if innerMatches > 0 && innerMatches > outsideMatches*2 {
 					return true
 				}
 			}
 			return false
 		}
-		if checkHollowClause(c, t1, m.Dst()) || checkHollowClause(t1, c, m.Src()) {
+		if checkHollowNested(c, t1, m.Dst()) || checkHollowNested(t1, c, m.Src()) {
 			return true
 		}
 	}
