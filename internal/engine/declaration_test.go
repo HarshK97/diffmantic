@@ -97,6 +97,21 @@ func TestGetDeclarationName(t *testing.T) {
 			t.Errorf("getEnclosingContainerName = %q, want %q", got, "From for MyType")
 		}
 	})
+
+	t.Run("double-wrapped closure peels wrappers for container name", func(t *testing.T) {
+		src := []byte("package p\nfunc demo() {\n\tf := (func(x int) { _ = x })\n\t_ = f\n}\n")
+		tree, err := treesitter.Parse(src, "test.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		param, err := testutil.FindNodeByText(tree, src, "x int", "parameter_declaration")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := getEnclosingContainerName(param, rules.Get("go")); got != "demo::f" {
+			t.Errorf("getEnclosingContainerName = %q, want %q", got, "demo::f")
+		}
+	})
 }
 
 func TestMatchDeclarations(t *testing.T) {
@@ -378,6 +393,33 @@ func TestMatchDeclarationsEquivalentTypes(t *testing.T) {
 			"function sync_once_impl(a, b, c)\n\treturn a, b, c\nend",
 			"function sync_once_impl(a, b)\n\treturn a, b\nend",
 			"function_declaration",
+		)
+	})
+
+	t.Run("prefers rewritten C++ full definition over forward declaration", func(t *testing.T) {
+		src := []byte("void foo(int a);\nvoid foo(int a) {\n    old1();\n    old2();\n    old3();\n}\n")
+		dst := []byte("void foo(long a) {\n    new1();\n    new2();\n    new3();\n}\n")
+
+		rootA, err := treesitter.Parse(src, "test.cpp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rootB, err := treesitter.Parse(dst, "test.cpp")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		m := NewMapping()
+		matchDeclarations(rootA, rootB, m)
+
+		testutil.AssertUnmappedText(t, rootA, src, m.Src(),
+			"void foo(int a);",
+			"declaration",
+		)
+		testutil.AssertMappedText(t, rootA, rootB, src, dst, m.Src(),
+			"void foo(int a) {\n    old1();\n    old2();\n    old3();\n}",
+			"void foo(long a) {\n    new1();\n    new2();\n    new3();\n}",
+			"function_definition",
 		)
 	})
 }
@@ -2029,6 +2071,254 @@ type IntPair = Tuple[string, int]
 		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
 			testutil.TextQuery{Text: "string", Type: "predefined_type", Occurrence: 2},
 			testutil.TextQuery{Text: "string", Type: "predefined_type", Occurrence: 1},
+		)
+	})
+}
+
+func TestGoClosureParameterDeclaration_NoCrossClosureTheft(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package engine
+
+func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	countBodyMatches := func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		body := findBodyBlock(outer)
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		body := findBodyBlock(outer)
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	}
+
+	return countBodyMatches(t1, c, partnerMap) < countHeaderMatches(t1, c, partnerMap)
+}
+`)
+
+		newSrc := []byte(`package engine
+
+func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	countBodyMatches := func(body, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, body, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			if p, ok := partnerMap[ch]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	}
+
+	body := findBodyBlock(t1)
+	return countBodyMatches(body, c, partnerMap) < countHeaderMatches(t1, body, c, partnerMap)
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "owner.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "owner.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		part.AttachRoots(srcAST, dstAST)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "func hasForeignHeaderOwner", "func hasForeignHeaderOwner")
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "countBodyMatches", Type: "identifier", Occurrence: 1},
+			testutil.TextQuery{Text: "countBodyMatches", Type: "identifier", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "countHeaderMatches", Type: "identifier", Occurrence: 1},
+			testutil.TextQuery{Text: "countHeaderMatches", Type: "identifier", Occurrence: 1},
+		)
+
+		// Parameter lists must stay inside their own closure rather than crossing over.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
+			testutil.TextQuery{Text: "body, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer, target *ASTNode", Type: "parameter_declaration", Occurrence: 2},
+			testutil.TextQuery{Text: "outer, body, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
+		)
+	})
+
+	t.Run("FullEngine_AnonymousSiblingClosures", func(t *testing.T) {
+		oldSrc := []byte(`package engine
+
+func verifyOwners(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	bodyMatches := check(func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		body := findBodyBlock(outer)
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	})
+
+	headerMatches := check(func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		body := findBodyBlock(outer)
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	})
+
+	return bodyMatches < headerMatches
+}
+`)
+
+		newSrc := []byte(`package engine
+
+func verifyOwners(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	bodyMatches := check(func(body, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	})
+
+	headerMatches := check(func(outer, body, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			if p, ok := partnerMap[ch]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	})
+
+	return bodyMatches < headerMatches
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "owner.go")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "owner.go")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		part.AttachRoots(srcAST, dstAST)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "func verifyOwners", "func verifyOwners")
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "bodyMatches", Type: "identifier", Occurrence: 1},
+			testutil.TextQuery{Text: "bodyMatches", Type: "identifier", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "headerMatches", Type: "identifier", Occurrence: 1},
+			testutil.TextQuery{Text: "headerMatches", Type: "identifier", Occurrence: 1},
+		)
+
+		// Anonymous closures share the outer function container key, so the
+		// matchDeclarations tie-breaker must pair each parameter list to its own closure.
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
+			testutil.TextQuery{Text: "body, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer, target *ASTNode", Type: "parameter_declaration", Occurrence: 2},
+			testutil.TextQuery{Text: "outer, body, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
 		)
 	})
 }

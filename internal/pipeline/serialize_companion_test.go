@@ -2970,3 +2970,169 @@ end
 end
 `)
 }
+
+func TestGoClosureParameterDeclaration_AssertTagged(t *testing.T) {
+	oldSrc := `package engine
+
+func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	countBodyMatches := func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		body := findBodyBlock(outer)
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		body := findBodyBlock(outer)
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	}
+
+	return countBodyMatches(t1, c, partnerMap) < countHeaderMatches(t1, c, partnerMap)
+}
+`
+	newSrc := `package engine
+
+func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	countBodyMatches := func(body, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, body, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			if p, ok := partnerMap[ch]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	}
+
+	body := findBodyBlock(t1)
+	return countBodyMatches(body, c, partnerMap) < countHeaderMatches(t1, body, c, partnerMap)
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "owner.go", "owner.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package engine
+
+func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	countBodyMatches := func(<upd>outer</upd>, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		<del>body := findBodyBlock(outer)</del>
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		<del>body := findBodyBlock(outer)</del>
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	}
+
+	return countBodyMatches(<upd>t1</upd>, c, partnerMap) < countHeaderMatches(t1, c, partnerMap)
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package engine
+
+func hasForeignHeaderOwner(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
+	if t1 == nil || c == nil {
+		return false
+	}
+
+	countBodyMatches := func(<upd>body</upd>, target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, d := range body.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+				matches++
+			}
+		}
+		return matches
+	}
+
+	countHeaderMatches := func(outer, <ins>body,</ins> target *ASTNode, partnerMap map[*ASTNode]*ASTNode) int {
+		matches := 0
+		for _, ch := range outer.Children {
+			if ch == body {
+				continue
+			}
+			<ins>if p, ok := partnerMap[ch]; ok && (p == target || target.Contains(p)) {</ins>
+<ins>				matches++</ins>
+<ins>			}</ins>
+			for _, d := range ch.Descendants() {
+				if p, ok := partnerMap[d]; ok && (p == target || target.Contains(p)) {
+					matches++
+				}
+			}
+		}
+		return matches
+	}
+
+	<ins>body := findBodyBlock(t1)</ins>
+	return countBodyMatches(<upd>body</upd>, c, partnerMap) < countHeaderMatches(t1, <ins>body,</ins> c, partnerMap)
+}
+`)
+}
