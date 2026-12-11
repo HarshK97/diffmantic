@@ -3212,3 +3212,79 @@ func TestZigNestedAnonymousStruct_AssertTagged(t *testing.T) {
 }
 `)
 }
+
+func TestTypeScriptObjectLiteralMethod_AssertTagged(t *testing.T) {
+	oldSrc := `function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call(outer: ASTNode, target: ASTNode): number {
+            const body = findBody(outer);
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call(outer: ASTNode, target: ASTNode): number {
+            const body = findBody(outer);
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`
+	newSrc := `function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call(body: ASTNode, target: ASTNode): number {
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call(outer: ASTNode | null, body: ASTNode, target: ASTNode): number {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    const body = findBody(t1);
+    return a.call(body, c) < b.call(t1, body, c);
+}
+`
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "owner.ts", "owner.ts", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call(<upd>outer</upd>: ASTNode, target: ASTNode): number {
+            <del>const body = findBody(outer);</del>
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call(outer<del>: ASTNode</del>, target: ASTNode): number {
+            <del>const body = findBody(outer);</del>
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(<upd>t1</upd>, c) < b.call(t1, c);
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call(<upd>body</upd>: ASTNode, target: ASTNode): number {
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call(outer<ins>: ASTNode | null, body: ASTNode,</ins> target: ASTNode): number {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    <ins>const body = findBody(t1);</ins>
+    return a.call(<upd>body</upd>, c) < b.call(t1, <ins>body,</ins> c);
+}
+`)
+}

@@ -254,6 +254,78 @@ func TestGetDeclarationName(t *testing.T) {
 			nodeType: "parameter",
 			want:     "alpha::call",
 		},
+		{
+			name:     "typescript object literal method param",
+			filename: "owner.ts",
+			lang:     "typescript",
+			src:      "function hasForeignOwner() {\n    const a = {\n        call(outer: number): number { return outer; }\n    };\n    return a;\n}\n",
+			query:    "outer: number",
+			nodeType: "required_parameter",
+			want:     "hasForeignOwner::a::call",
+		},
+		{
+			name:     "tsx object literal method param",
+			filename: "owner.tsx",
+			lang:     "tsx",
+			src:      "function hasForeignOwner() {\n    const a = {\n        call(outer: number): number { return outer; }\n    };\n    return a;\n}\n",
+			query:    "outer: number",
+			nodeType: "required_parameter",
+			want:     "hasForeignOwner::a::call",
+		},
+		{
+			name:     "typescript nested object literal pair method param",
+			filename: "nested.ts",
+			lang:     "typescript",
+			src:      "function hasForeignOwner() {\n    const obj = {\n        a: {\n            call(outer: number): number { return outer; }\n        }\n    };\n    return obj;\n}\n",
+			query:    "outer: number",
+			nodeType: "required_parameter",
+			want:     "hasForeignOwner::obj::a::call",
+		},
+		{
+			name:     "typescript object literal arrow method param",
+			filename: "arrow.ts",
+			lang:     "typescript",
+			src:      "function hasForeignOwner() {\n    const a = {\n        call: (outer: number): number => outer\n    };\n    return a;\n}\n",
+			query:    "outer: number",
+			nodeType: "required_parameter",
+			want:     "hasForeignOwner::a::call",
+		},
+		{
+			name:     "typescript object literal assignment method param",
+			filename: "assign.ts",
+			lang:     "typescript",
+			src:      "function hasForeignOwner() {\n    let a;\n    a = {\n        call(outer: number): number { return outer; }\n    };\n    return a;\n}\n",
+			query:    "outer: number",
+			nodeType: "required_parameter",
+			want:     "hasForeignOwner::a::call",
+		},
+		{
+			name:     "typescript type alias object_type method",
+			filename: "alias.ts",
+			lang:     "typescript",
+			src:      "type Foo = {\n    call(outer: number): number;\n};\n",
+			query:    "call(outer: number): number",
+			nodeType: "method_signature",
+			want:     "Foo",
+		},
+		{
+			name:     "javascript object literal method local decl",
+			filename: "owner.js",
+			lang:     "javascript",
+			src:      "function hasForeignOwner() {\n    const a = {\n        call(outer) {\n            const body = outer;\n            return body;\n        }\n    };\n    return a;\n}\n",
+			query:    "const body = outer;",
+			nodeType: "lexical_declaration",
+			want:     "hasForeignOwner::a::call",
+		},
+		{
+			name:     "jsx object literal method local decl",
+			filename: "owner.jsx",
+			lang:     "javascript",
+			src:      "function hasForeignOwner() {\n    const a = {\n        call(outer) {\n            const body = outer;\n            return body;\n        }\n    };\n    return a;\n}\n",
+			query:    "const body = outer;",
+			nodeType: "lexical_declaration",
+			want:     "hasForeignOwner::a::call",
+		},
 	}
 
 	for _, tc := range nestedCases {
@@ -2719,6 +2791,112 @@ class Beta {
 		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
 			testutil.TextQuery{Text: "outer: &ASTNode", Type: "parameter", Occurrence: 2},
 			testutil.TextQuery{Text: "outer: Option<&ASTNode>", Type: "parameter", Occurrence: 1},
+		)
+	})
+
+	for _, tc := range []struct {
+		name     string
+		filename string
+	}{
+		{name: "FullEngine_TypeScriptObjectLiteralMethodParamsDoNotSteal", filename: "owner.ts"},
+		{name: "FullEngine_TSXObjectLiteralMethodParamsDoNotSteal", filename: "owner.tsx"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldSrc := []byte(`function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call(outer: ASTNode, target: ASTNode): number {
+            const body = findBody(outer);
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call(outer: ASTNode, target: ASTNode): number {
+            const body = findBody(outer);
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`)
+			newSrc := []byte(`function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call(body: ASTNode, target: ASTNode): number {
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call(outer: ASTNode | null, body: ASTNode, target: ASTNode): number {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    const body = findBody(t1);
+    return a.call(body, c) < b.call(t1, body, c);
+}
+`)
+			srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), tc.filename)
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "function hasForeignOwner", "function hasForeignOwner", "function_declaration")
+			testutil.AssertNotMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				testutil.TextQuery{Text: "outer: ASTNode", Type: "required_parameter", Occurrence: 1},
+				testutil.TextQuery{Text: "outer: ASTNode | null", Type: "required_parameter", Occurrence: 1},
+			)
+			testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				testutil.TextQuery{Text: "outer: ASTNode", Type: "required_parameter", Occurrence: 1},
+				testutil.TextQuery{Text: "body: ASTNode", Type: "required_parameter", Occurrence: 1},
+			)
+			testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+				testutil.TextQuery{Text: "outer: ASTNode", Type: "required_parameter", Occurrence: 2},
+				testutil.TextQuery{Text: "outer: ASTNode | null", Type: "required_parameter", Occurrence: 1},
+			)
+		})
+	}
+
+	t.Run("FullEngine_TypeScriptObjectLiteralArrowParamsDoNotSteal", func(t *testing.T) {
+		oldSrc := []byte(`function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call: (outer: ASTNode, target: ASTNode): number => {
+            const body = findBody(outer);
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call: (outer: ASTNode, target: ASTNode): number => {
+            const body = findBody(outer);
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`)
+		newSrc := []byte(`function hasForeignOwner(t1: ASTNode, c: ASTNode): boolean {
+    const a = {
+        call: (body: ASTNode, target: ASTNode): number => {
+            return countMatches(body, target);
+        }
+    };
+    const b = {
+        call: (outer: ASTNode | null, body: ASTNode, target: ASTNode): number => {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    const body = findBody(t1);
+    return a.call(body, c) < b.call(t1, body, c);
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "arrow.ts")
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "function hasForeignOwner", "function hasForeignOwner", "function_declaration")
+		testutil.AssertNotMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: ASTNode", Type: "required_parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "outer: ASTNode | null", Type: "required_parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: ASTNode", Type: "required_parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "body: ASTNode", Type: "required_parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: ASTNode", Type: "required_parameter", Occurrence: 2},
+			testutil.TextQuery{Text: "outer: ASTNode | null", Type: "required_parameter", Occurrence: 1},
 		)
 	})
 }

@@ -863,7 +863,6 @@ func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 	if n == nil {
 		return ""
 	}
-	rl := ruleLookup{r: r}
 	qualify := func(curr *treesitter.ASTNode, name string) string {
 		if outer := getEnclosingContainerName(curr, r); outer != "" {
 			return outer + "::" + name
@@ -872,26 +871,32 @@ func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 	}
 	for curr := n.Parent; curr != nil; curr = curr.Parent {
 		if matchRule(r, curr.Type, (*rules.Rules).IsClosure, rules.IsClosure) {
+			currRL := ruleLookup{r: cmp.Or(r, rulesFor(curr))}
 			bind := curr.Parent
 			for bind != nil &&
-				rl.isWrapper(bind.Type) &&
-				!rl.isAssignment(bind.Type) &&
-				!rl.isLocalVar(bind.Type) &&
-				!rl.isDeclarator(bind.Type) {
+				currRL.isWrapper(bind.Type) &&
+				!currRL.isAssignment(bind.Type) &&
+				!currRL.isLocalVar(bind.Type) &&
+				!currRL.isDeclarator(bind.Type) &&
+				!currRL.isPair(bind.Type) {
 				bind = bind.Parent
 			}
-			if closureName := getClosureDeclarationName(bind, r); closureName != "" {
+			closureName := getClosureDeclarationName(bind, currRL.r)
+			if closureName == "" && bind != nil && currRL.isPair(bind.Type) {
+				closureName = directIdentifierName(bind, currRL)
+			}
+			if closureName != "" {
 				return qualify(curr, closureName)
 			}
 		}
 		if matchRule(r, curr.Type, (*rules.Rules).IsContainerDeclaration, rules.IsContainerDeclaration) {
 			currRL := ruleLookup{r: cmp.Or(r, rulesFor(curr))}
 			name := directIdentifierName(curr, currRL)
-			if name == "" && curr.Parent != nil && (currRL.isDecl(curr.Parent.Type) || currRL.isLocalVar(curr.Parent.Type)) {
+			if name == "" {
 				// Anonymous container bound to a named variable (Zig
 				// `const Alpha = struct { ... }`): the name lives on the
 				// wrapping declaration one level up.
-				name = directIdentifierName(curr.Parent, currRL)
+				name = boundContainerName(curr.Parent, currRL, false)
 			}
 			if name != "" {
 				return qualify(curr, name)
@@ -899,6 +904,12 @@ func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 			// Unnamed container (C++ template_declaration, Go standalone
 			// type_declaration, bare anonymous struct): keep climbing so an
 			// outer named container can still qualify inner declarations.
+		}
+		if currRL := (ruleLookup{r: cmp.Or(r, rulesFor(curr))}); currRL.isDelimitedContainer(curr.Type) &&
+			((currRL.r != nil && currRL.r.IsUnordered(curr.Type)) || curr.IsUnordered) {
+			if name := boundContainerName(curr.Parent, currRL, true); name != "" {
+				return qualify(curr, name)
+			}
 		}
 	}
 	// Go: a method's receiver type lives in its leading parameter_list
@@ -934,6 +945,31 @@ type ruleLookup struct {
 	r *rules.Rules
 }
 
+// boundContainerName extracts the name of an anonymous container (such as a
+// Zig struct or TS/JS object literal) from its enclosing declaration,
+// declarator, assignment, or key-value pair, peeling transparent wrappers.
+func boundContainerName(bind *treesitter.ASTNode, rl ruleLookup, skipContainerDecl bool) string {
+	for bind != nil &&
+		rl.isWrapper(bind.Type) &&
+		!rl.isDelimitedContainer(bind.Type) &&
+		!rl.isAssignment(bind.Type) &&
+		!rl.isLocalVar(bind.Type) &&
+		!rl.isDeclarator(bind.Type) &&
+		!rl.isPair(bind.Type) {
+		bind = bind.Parent
+	}
+	if bind == nil {
+		return ""
+	}
+	if skipContainerDecl && matchRule(rl.r, bind.Type, (*rules.Rules).IsContainerDeclaration, rules.IsContainerDeclaration) {
+		return ""
+	}
+	if rl.isDecl(bind.Type) || rl.isLocalVar(bind.Type) || rl.isDeclarator(bind.Type) || rl.isAssignment(bind.Type) || rl.isPair(bind.Type) {
+		return directIdentifierName(bind, rl)
+	}
+	return ""
+}
+
 // directIdentifierName returns the container's name from its own identifier,
 // selector, declarator, or implementation children, or "". Lookup never
 // descends into nested declarations (a struct's first method is not the
@@ -951,7 +987,7 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 			if txt := selectorText(child, rl.r); txt != "" {
 				return txt
 			}
-		} else if rl.isID(child.Type) && !rl.isType(child.Type) {
+		} else if rl.isID(child.Type) && !rl.isType(child.Type) && !rl.isAssignedValue(child) {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
@@ -965,7 +1001,7 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 		}
 	}
 	for _, child := range n.Children {
-		if rl.isID(child.Type) {
+		if rl.isID(child.Type) && !rl.isAssignedValue(child) {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
@@ -1039,6 +1075,18 @@ func (l ruleLookup) isDeclSelector(child *treesitter.ASTNode) bool {
 
 func (l ruleLookup) isWrapper(t string) bool {
 	return matchRule(l.r, t, (*rules.Rules).IsWrapper, rules.IsWrapper)
+}
+
+func (l ruleLookup) isDelimitedContainer(t string) bool {
+	return matchRule(l.r, t, (*rules.Rules).IsDelimitedContainer, rules.IsDelimitedContainer)
+}
+
+func (l ruleLookup) isPair(t string) bool {
+	return matchRule(l.r, t, (*rules.Rules).IsPair, rules.IsPair)
+}
+
+func (l ruleLookup) isAssignedValue(n *treesitter.ASTNode) bool {
+	return n != nil && l.r != nil && l.r.IsAssignedValueField(n.FieldName())
 }
 
 func (l ruleLookup) isContainer(t string) bool {
