@@ -112,6 +112,166 @@ func TestGetDeclarationName(t *testing.T) {
 			t.Errorf("getEnclosingContainerName = %q, want %q", got, "demo::f")
 		}
 	})
+
+	t.Run("zig nested anonymous struct qualifies enclosing containers", func(t *testing.T) {
+		src := []byte(`fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(outer: *ASTNode, target: *ASTNode) usize {
+            return countMatches(outer, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: *ASTNode, target: *ASTNode) usize {
+            return countHeaderMatches(outer, target);
+        }
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`)
+		tree, err := treesitter.Parse(src, "owner.zig")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fnA, err := testutil.FindNodeByTextQuery(tree, src, testutil.TextQuery{Text: "fn call(outer: *ASTNode, target: *ASTNode)", Type: "function_declaration", Occurrence: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := getEnclosingContainerName(fnA, rules.Get("zig")); got != "hasForeignOwner::a" {
+			t.Errorf("getEnclosingContainerName(a.call) = %q, want %q", got, "hasForeignOwner::a")
+		}
+		paramA, err := testutil.FindNodeByTextQuery(tree, src, testutil.TextQuery{Text: "outer: *ASTNode", Type: "parameter", Occurrence: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := getEnclosingContainerName(paramA, rules.Get("zig")); got != "hasForeignOwner::a::call" {
+			t.Errorf("getEnclosingContainerName(a.call.outer) = %q, want %q", got, "hasForeignOwner::a::call")
+		}
+		paramB, err := testutil.FindNodeByTextQuery(tree, src, testutil.TextQuery{Text: "outer: *ASTNode", Type: "parameter", Occurrence: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := getEnclosingContainerName(paramB, rules.Get("zig")); got != "hasForeignOwner::b::call" {
+			t.Errorf("getEnclosingContainerName(b.call.outer) = %q, want %q", got, "hasForeignOwner::b::call")
+		}
+	})
+
+	nestedCases := []struct {
+		name     string
+		filename string
+		lang     string
+		src      string
+		query    string
+		nodeType string
+		want     string
+	}{
+		{
+			name:     "go method param",
+			filename: "test.go",
+			lang:     "go",
+			src:      "package p\ntype S struct{}\nfunc (s *S) Foo(x int) {}\nfunc Bar(a int) (b int, c error) { return a, nil }\n",
+			query:    "x int",
+			nodeType: "parameter_declaration",
+			want:     "S::Foo",
+		},
+		{
+			name:     "go multi-return func param",
+			filename: "test.go",
+			lang:     "go",
+			src:      "package p\ntype S struct{}\nfunc (s *S) Foo(x int) {}\nfunc Bar(a int) (b int, c error) { return a, nil }\n",
+			query:    "a int",
+			nodeType: "parameter_declaration",
+			want:     "Bar",
+		},
+		{
+			name:     "rust nested impl param",
+			filename: "test.rs",
+			lang:     "rust",
+			src:      "mod m {\n    impl Foo {\n        fn call(&self, x: i32) {}\n    }\n}\n",
+			query:    "x: i32",
+			nodeType: "parameter",
+			want:     "m::Foo::call",
+		},
+		{
+			name:     "cpp nested namespace class param",
+			filename: "test.cpp",
+			lang:     "cpp",
+			src:      "namespace a {\n    class S {\n        void call(int outer) {}\n    };\n}\n",
+			query:    "int outer",
+			nodeType: "parameter_declaration",
+			want:     "a::S::call",
+		},
+		{
+			name:     "lua nested function",
+			filename: "test.lua",
+			lang:     "lua",
+			src:      "function M.encode()\n    local function inner(x)\n        return x\n    end\nend\n",
+			query:    "local function inner(x)\n        return x\n    end",
+			nodeType: "function_declaration",
+			want:     "M.encode",
+		},
+		{
+			name:     "java nested class param",
+			filename: "Test.java",
+			lang:     "java",
+			src:      "class Outer {\n    class Inner {\n        void call(int outer) {}\n    }\n}\n",
+			query:    "int outer",
+			nodeType: "formal_parameter",
+			want:     "Outer::Inner::call",
+		},
+		{
+			name:     "python nested method",
+			filename: "test.py",
+			lang:     "python",
+			src:      "class Outer:\n    def method(self, outer):\n        def inner(outer):\n            return outer\n",
+			query:    "def inner(outer):\n            return outer",
+			nodeType: "function_definition",
+			want:     "Outer::method",
+		},
+		{
+			name:     "typescript class method param",
+			filename: "test.ts",
+			lang:     "typescript",
+			src:      "class Outer {\n    call(outer: number) {}\n}\n",
+			query:    "outer: number",
+			nodeType: "required_parameter",
+			want:     "Outer::call",
+		},
+		{
+			name:     "zig nested struct param",
+			filename: "nested.zig",
+			lang:     "zig",
+			src:      "const Outer = struct {\n    const Inner = struct {\n        fn call(x: u32) u32 { return x; }\n    };\n};\n",
+			query:    "x: u32",
+			nodeType: "parameter",
+			want:     "Outer::Inner::call",
+		},
+		{
+			name:     "zig bare anonymous struct param",
+			filename: "anon.zig",
+			lang:     "zig",
+			src:      "fn alpha() type {\n    return struct {\n        fn call(x: u32) u32 { return x; }\n    };\n}\n",
+			query:    "x: u32",
+			nodeType: "parameter",
+			want:     "alpha::call",
+		},
+	}
+
+	for _, tc := range nestedCases {
+		t.Run("nested container qualification/"+tc.name, func(t *testing.T) {
+			src := []byte(tc.src)
+			tree, err := treesitter.Parse(src, tc.filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			node, err := testutil.FindNodeByText(tree, src, tc.query, tc.nodeType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := getEnclosingContainerName(node, rules.Get(tc.lang)); got != tc.want {
+				t.Errorf("%s container = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestMatchDeclarations(t *testing.T) {
@@ -2319,6 +2479,246 @@ func verifyOwners(t1, c *ASTNode, partnerMap map[*ASTNode]*ASTNode) bool {
 		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
 			testutil.TextQuery{Text: "outer, target *ASTNode", Type: "parameter_declaration", Occurrence: 2},
 			testutil.TextQuery{Text: "outer, body, target *ASTNode", Type: "parameter_declaration", Occurrence: 1},
+		)
+	})
+}
+
+func TestZigNestedAnonymousStruct_NoCrossStructParameterTheft(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(outer: *ASTNode, target: *ASTNode) usize {
+            const body = findBody(outer);
+            return countMatches(body, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: *ASTNode, target: *ASTNode) usize {
+            const body = findBody(outer);
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    return a.call(t1, c) < b.call(t1, c);
+}
+`)
+
+		newSrc := []byte(`fn hasForeignOwner(t1: *ASTNode, c: *ASTNode) bool {
+    const a = struct {
+        fn call(body: *ASTNode, target: *ASTNode) usize {
+            return countMatches(body, target);
+        }
+    };
+    const b = struct {
+        fn call(outer: ?*ASTNode, body: *ASTNode, target: *ASTNode) usize {
+            return countHeaderMatches(outer, body, target);
+        }
+    };
+    const body = findBody(t1);
+    return a.call(body, c) < b.call(t1, body, c);
+}
+`)
+
+		srcAST, err := treesitter.Parse(oldSrc, "owner.zig")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "owner.zig")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has parse errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has parse errors: %d", dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		part.AttachRoots(srcAST, dstAST)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		m := mr.Mappings
+
+		// 1. Enclosing context: hasForeignOwner and its parameters map in place
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "fn hasForeignOwner", "fn hasForeignOwner", "function_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "t1: *ASTNode", "t1: *ASTNode", "parameter")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "c: *ASTNode", "c: *ASTNode", "parameter")
+
+		// 2. Target containers: each struct's call method maps to its own method
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "fn call(outer: *ASTNode, target: *ASTNode) usize {\n            const body = findBody(outer);\n            return countMatches(body, target);", Type: "function_declaration"},
+			testutil.TextQuery{Text: "fn call(body: *ASTNode, target: *ASTNode) usize {\n            return countMatches(body, target);", Type: "function_declaration"},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "fn call(outer: *ASTNode, target: *ASTNode) usize {\n            const body = findBody(outer);\n            return countHeaderMatches(outer, body, target);", Type: "function_declaration"},
+			testutil.TextQuery{Text: "fn call(outer: ?*ASTNode, body: *ASTNode, target: *ASTNode) usize {\n            return countHeaderMatches(outer, body, target);", Type: "function_declaration"},
+		)
+
+		// 3. Cross-struct parameter theft guard: a.call's outer must map to body, not b.call's outer
+		testutil.AssertNotMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: *ASTNode", Type: "parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "outer: ?*ASTNode", Type: "parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: *ASTNode", Type: "parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "body: *ASTNode", Type: "parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: *ASTNode", Type: "parameter", Occurrence: 2},
+			testutil.TextQuery{Text: "outer: ?*ASTNode", Type: "parameter", Occurrence: 1},
+		)
+
+		// 4. Stationary operands & surrounding return expression
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "target: *ASTNode", Type: "parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "target: *ASTNode", Type: "parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "target: *ASTNode", Type: "parameter", Occurrence: 2},
+			testutil.TextQuery{Text: "target: *ASTNode", Type: "parameter", Occurrence: 2},
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "return countMatches(body, target);", "return countMatches(body, target);", "expression_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "return countHeaderMatches(outer, body, target);", "return countHeaderMatches(outer, body, target);", "expression_statement")
+	})
+
+	t.Run("FullEngine_MethodMovedAcrossClassesStillMatches", func(t *testing.T) {
+		oldSrc := []byte(`class Alpha {
+    int compute(int value, int scale) {
+        int base = value * scale;
+        return base + 1;
+    }
+    void keep() {}
+}
+
+class Beta {
+    void other() {}
+}
+`)
+		newSrc := []byte(`class Alpha {
+    void keep() {}
+}
+
+class Beta {
+    int compute(int value, int scale) {
+        int base = value * scale;
+        return base + 2;
+    }
+    void other() {}
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "Move.java")
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "void keep() {}", "void keep() {}", "method_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "void other() {}", "void other() {}", "method_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "int compute(int value, int scale)", "int compute(int value, int scale)", "method_declaration")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "int value", "int value", "formal_parameter")
+	})
+
+	t.Run("FullEngine_JavaNestedStaticClassParamsDoNotSteal", func(t *testing.T) {
+		oldSrc := []byte(`class Owner {
+    static class A {
+        static int call(ASTNode outer, ASTNode target) {
+            ASTNode body = findBody(outer);
+            return countMatches(body, target);
+        }
+    }
+    static class B {
+        static int call(ASTNode outer, ASTNode target) {
+            ASTNode body = findBody(outer);
+            return countHeaderMatches(outer, body, target);
+        }
+    }
+    boolean check(ASTNode t1, ASTNode c) {
+        return A.call(t1, c) < B.call(t1, c);
+    }
+}
+`)
+		newSrc := []byte(`class Owner {
+    static class A {
+        static int call(ASTNode body, ASTNode target) {
+            return countMatches(body, target);
+        }
+    }
+    static class B {
+        static int call(ASTNode outer, ASTNode body, ASTNode target) {
+            return countHeaderMatches(outer, body, target);
+        }
+    }
+    boolean check(ASTNode t1, ASTNode c) {
+        ASTNode body = findBody(t1);
+        return A.call(body, c) < B.call(t1, body, c);
+    }
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "Owner.java")
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "class Owner", "class Owner", "class_declaration")
+		testutil.AssertNotMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "ASTNode outer", Type: "formal_parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "ASTNode outer", Type: "formal_parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "ASTNode outer", Type: "formal_parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "ASTNode body", Type: "formal_parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "ASTNode outer", Type: "formal_parameter", Occurrence: 2},
+			testutil.TextQuery{Text: "ASTNode outer", Type: "formal_parameter", Occurrence: 1},
+		)
+	})
+
+	t.Run("FullEngine_RustNestedImplParamsDoNotSteal", func(t *testing.T) {
+		oldSrc := []byte(`fn has_foreign_owner(t1: &ASTNode, c: &ASTNode) -> bool {
+    struct A;
+    impl A {
+        fn call(outer: &ASTNode, target: &ASTNode) -> usize {
+            let body = find_body(outer);
+            count_matches(body, target)
+        }
+    }
+    struct B;
+    impl B {
+        fn call(outer: &ASTNode, target: &ASTNode) -> usize {
+            let body = find_body(outer);
+            count_header_matches(outer, body, target)
+        }
+    }
+    A::call(t1, c) < B::call(t1, c)
+}
+`)
+		newSrc := []byte(`fn has_foreign_owner(t1: &ASTNode, c: &ASTNode) -> bool {
+    struct A;
+    impl A {
+        fn call(body: &ASTNode, target: &ASTNode) -> usize {
+            count_matches(body, target)
+        }
+    }
+    struct B;
+    impl B {
+        fn call(outer: Option<&ASTNode>, body: &ASTNode, target: &ASTNode) -> usize {
+            count_header_matches(outer, body, target)
+        }
+    }
+    let body = find_body(t1);
+    A::call(body, c) < B::call(Some(t1), body, c)
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "owner.rs")
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "fn has_foreign_owner", "fn has_foreign_owner", "function_item")
+		testutil.AssertNotMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: &ASTNode", Type: "parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "outer: Option<&ASTNode>", Type: "parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: &ASTNode", Type: "parameter", Occurrence: 1},
+			testutil.TextQuery{Text: "body: &ASTNode", Type: "parameter", Occurrence: 1},
+		)
+		testutil.AssertMappedTextQuery(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			testutil.TextQuery{Text: "outer: &ASTNode", Type: "parameter", Occurrence: 2},
+			testutil.TextQuery{Text: "outer: Option<&ASTNode>", Type: "parameter", Occurrence: 1},
 		)
 	})
 }

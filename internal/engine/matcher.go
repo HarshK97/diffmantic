@@ -853,16 +853,23 @@ type decKey struct {
 }
 
 // getEnclosingContainerName returns the scope name enclosing n so same-named
-// declarations in different containers don't cross-match. It qualifies named
-// closures recursively as outer::closureName (or closureName at top level),
-// falls back to the nearest enclosing container declaration (class, impl,
-// struct, ...), and for Go method_declaration extracts the receiver type from
-// its first parameter_list. Returns "" when n has no enclosing container.
+// declarations in different containers don't cross-match. It qualifies nested
+// container declarations and named closures recursively as outer::inner
+// (falling back to the wrapping declaration's name for anonymous containers
+// like Zig `const Alpha = struct { ... }`), and for Go method_declaration
+// extracts the receiver type from its leading parameter_list. Returns "" when
+// n has no enclosing container.
 func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 	if n == nil {
 		return ""
 	}
 	rl := ruleLookup{r: r}
+	qualify := func(curr *treesitter.ASTNode, name string) string {
+		if outer := getEnclosingContainerName(curr, r); outer != "" {
+			return outer + "::" + name
+		}
+		return name
+	}
 	for curr := n.Parent; curr != nil; curr = curr.Parent {
 		if matchRule(r, curr.Type, (*rules.Rules).IsClosure, rules.IsClosure) {
 			bind := curr.Parent
@@ -874,42 +881,46 @@ func getEnclosingContainerName(n *treesitter.ASTNode, r *rules.Rules) string {
 				bind = bind.Parent
 			}
 			if closureName := getClosureDeclarationName(bind, r); closureName != "" {
-				if outer := getEnclosingContainerName(curr, r); outer != "" {
-					return outer + "::" + closureName
-				}
-				return closureName
+				return qualify(curr, closureName)
 			}
 		}
 		if matchRule(r, curr.Type, (*rules.Rules).IsContainerDeclaration, rules.IsContainerDeclaration) {
-			currRL := ruleLookup{r: rulesFor(curr)}
-			if name := directIdentifierName(curr, currRL); name != "" {
-				return name
+			currRL := ruleLookup{r: cmp.Or(r, rulesFor(curr))}
+			name := directIdentifierName(curr, currRL)
+			if name == "" && curr.Parent != nil && (currRL.isDecl(curr.Parent.Type) || currRL.isLocalVar(curr.Parent.Type)) {
+				// Anonymous container bound to a named variable (Zig
+				// `const Alpha = struct { ... }`): the name lives on the
+				// wrapping declaration one level up.
+				name = directIdentifierName(curr.Parent, currRL)
 			}
-			// Anonymous container bound to a named variable (Zig
-			// `const Alpha = struct { ... }`): the name lives on the
-			// wrapping declaration one level up.
-			if name := directIdentifierName(curr.Parent, currRL); name != "" {
-				return name
+			if name != "" {
+				return qualify(curr, name)
 			}
-			// shortcut: unnamed wrapper containers (C++ template_declaration,
-			// Go standalone type_declaration) resolve to "", so a renamed
-			// template can collide with a same-named free-function overload
-			// and drop to the ambiguity guard; upgrade if later phases
-			// ever cross-pair those shapes.
-			return ""
+			// Unnamed container (C++ template_declaration, Go standalone
+			// type_declaration, bare anonymous struct): keep climbing so an
+			// outer named container can still qualify inner declarations.
 		}
 	}
-	// Go: a method's receiver type lives in the first parameter_list (the
-	// method's own args are the second one).
+	// Go: a method's receiver type lives in its leading parameter_list
+	// (preceding the method's name identifier).
 	if r != nil && r.IsContainerDeclaration(n.Type) {
-		var paramLists []*treesitter.ASTNode
-		for _, child := range n.Children {
+		var firstParam *treesitter.ASTNode
+		paramCount := 0
+		firstParamIdx := -1
+		firstIDIdx := -1
+		for i, child := range n.Children {
 			if r.IsDelimitedContainer(child.Type) {
-				paramLists = append(paramLists, child)
+				if paramCount == 0 {
+					firstParam = child
+					firstParamIdx = i
+				}
+				paramCount++
+			} else if firstIDIdx == -1 && r.IsIdentifier(child.Type) {
+				firstIDIdx = i
 			}
 		}
-		if len(paramLists) >= 2 {
-			for _, sub := range paramLists[0].Leaves() {
+		if paramCount >= 2 && (firstIDIdx == -1 || firstParamIdx < firstIDIdx) {
+			for _, sub := range firstParam.Leaves() {
 				if r.IsType(sub.Type) && sub.Label != "" {
 					return sub.Label
 				}
@@ -923,11 +934,11 @@ type ruleLookup struct {
 	r *rules.Rules
 }
 
-// directIdentifierName returns the container's name from its own identifier
-// children (or implementation target type), or "". Lookup never descends into
-// nested declarations (a struct's first method is not the struct's name). Java
-// and C put the return type before the method name, so non-type identifiers
-// win over type identifiers.
+// directIdentifierName returns the container's name from its own identifier,
+// selector, declarator, or implementation children, or "". Lookup never
+// descends into nested declarations (a struct's first method is not the
+// struct's name). Java and C put the return type before the method name, so
+// non-type identifiers win over type identifiers.
 func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 	if n == nil {
 		return ""
@@ -936,8 +947,19 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 		return name
 	}
 	for _, child := range n.Children {
-		if rl.isID(child.Type) && !rl.isType(child.Type) {
+		if rl.isDeclSelector(child) {
+			if txt := selectorText(child, rl.r); txt != "" {
+				return txt
+			}
+		} else if rl.isID(child.Type) && !rl.isType(child.Type) {
 			if txt := identifierText(child); txt != "" {
+				return txt
+			}
+		}
+	}
+	for _, child := range n.Children {
+		if rl.isDeclarator(child.Type) {
+			if txt := findIdentifier(child, rl, 5); txt != "" {
 				return txt
 			}
 		}
@@ -947,6 +969,25 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
+		}
+	}
+	return ""
+}
+
+// findIdentifier returns the first identifier inside node up to depth levels
+// deep, skipping blocks, delimited containers, and nested declarations.
+func findIdentifier(node *treesitter.ASTNode, rl ruleLookup, depth int) string {
+	if node == nil || depth <= 0 || rl.isSkip(node) {
+		return ""
+	}
+	if rl.isID(node.Type) {
+		if txt := identifierText(node); txt != "" {
+			return txt
+		}
+	}
+	for _, child := range node.Children {
+		if txt := findIdentifier(child, rl, depth-1); txt != "" {
+			return txt
 		}
 	}
 	return ""
@@ -1418,28 +1459,10 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 		return ""
 	}
 
-	var findIdentifier func(*treesitter.ASTNode, int) string
-	findIdentifier = func(node *treesitter.ASTNode, depth int) string {
-		if depth <= 0 || rl.isSkip(node) {
-			return ""
-		}
-		if rl.isID(node.Type) {
-			if txt := identifierText(node); txt != "" {
-				return txt
-			}
-		}
-		for _, child := range node.Children {
-			if txt := findIdentifier(child, depth-1); txt != "" {
-				return txt
-			}
-		}
-		return ""
-	}
-
 	// Walk nested declarators (like C pointers or Java variable_declarator) before return/field types.
 	for _, child := range n.Children {
 		if rl.isDeclarator(child.Type) {
-			if txt := findIdentifier(child, 5); txt != "" {
+			if txt := findIdentifier(child, rl, 5); txt != "" {
 				return txt
 			}
 		}
@@ -1503,14 +1526,14 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 	// Search non-type nested declarators (like Lua assignment_statement -> variable_list) before type wrappers (like Rust generic_type).
 	for _, child := range n.Children {
 		if !rl.isType(child.Type) && (rl.r == nil || !rl.r.IsAssignedValueField(child.FieldName())) {
-			if txt := findIdentifier(child, 3); txt != "" {
+			if txt := findIdentifier(child, rl, 3); txt != "" {
 				return txt
 			}
 		}
 	}
 	for _, child := range n.Children {
 		if rl.isType(child.Type) && (rl.r == nil || !rl.r.IsAssignedValueField(child.FieldName())) {
-			if txt := findIdentifier(child, 3); txt != "" {
+			if txt := findIdentifier(child, rl, 3); txt != "" {
 				return txt
 			}
 		}
