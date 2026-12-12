@@ -233,7 +233,8 @@ func RenderLongHelp(cmd *cobra.Command, colorize bool) string {
 	buf.WriteString("        overrides GIT_PAGER and PAGER).\n\n")
 
 	buf.WriteString(bold("SUPPORTED LANGUAGES") + "\n")
-	buf.WriteString("    Diffmantic includes native Tree-sitter parsers for 10 programming languages:\n")
+	buf.WriteString("    Diffmantic includes native Tree-sitter parsers for 10 programming languages\n")
+	buf.WriteString("    (11 grammars):\n")
 	buf.WriteString("      • Go (.go)\n")
 	buf.WriteString("      • Java (.java)\n")
 	buf.WriteString("      • JavaScript (.js, .jsx, .mjs, .cjs)\n")
@@ -243,15 +244,15 @@ func RenderLongHelp(cmd *cobra.Command, colorize bool) string {
 	buf.WriteString("      • Rust (.rs)\n")
 	buf.WriteString("      • Zig (.zig)\n")
 	buf.WriteString("      • C (.c, .h)\n")
-	buf.WriteString("      • C++ (.cpp, .cc, .cxx, .hpp, .hh, .hxx)\n")
+	buf.WriteString("      • C++ (.cpp, .cc, .cxx, .c++, .hpp, .hh, .hxx, .h++)\n")
 	buf.WriteString("      • Lua (.lua)\n\n")
 	buf.WriteString("    Files in other languages fall back automatically to standard line diffing.\n\n")
 
 	buf.WriteString(bold("EXIT STATUS") + "\n")
 	buf.WriteString("    0   Success. Files were diffed, syntax trees were dumped, or files are\n")
 	buf.WriteString("        identical.\n")
-	buf.WriteString("    1   Differences detected or an error occurred (such as invalid arguments,\n")
-	buf.WriteString("        unreadable files, or internal parsing failures).\n\n")
+	buf.WriteString("    1   An error occurred (such as invalid arguments, unreadable files, invalid\n")
+	buf.WriteString("        Git refs, or fatal stream errors).\n\n")
 
 	buf.WriteString(bold("EXAMPLES") + "\n")
 	buf.WriteString("    Compare two local Go files side-by-side with an interactive pager:\n")

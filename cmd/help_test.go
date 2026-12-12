@@ -103,8 +103,10 @@ func TestRenderLongHelp(t *testing.T) {
 		"Rust (.rs)",
 		"Zig (.zig)",
 		"C (.c, .h)",
-		"C++ (.cpp",
+		"C++ (.cpp, .cc, .cxx, .c++, .hpp, .hh, .hxx, .h++)",
 		"Lua (.lua)",
+		"(11 grammars)",
+		"An error occurred (such as invalid arguments, unreadable files, invalid",
 	}
 	for _, lang := range languages {
 		if !strings.Contains(output, lang) {
