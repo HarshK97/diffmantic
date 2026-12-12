@@ -13,7 +13,6 @@ import (
 	"github.com/HarshK97/diffmantic/internal/git"
 	"github.com/HarshK97/diffmantic/internal/pager"
 	"github.com/HarshK97/diffmantic/internal/pipeline"
-	"github.com/HarshK97/diffmantic/internal/serialize"
 	"github.com/spf13/cobra"
 )
 
@@ -58,16 +57,7 @@ func runDirectoryDiff(
 	relPaths := slices.Sorted(maps.Keys(allPaths))
 
 	format = cmp.Or(format, "side-by-side")
-
-	uiMode, _ := cmd.Flags().GetBool("ui")
-	fullMode, _ := cmd.Flags().GetBool("full")
-	includeUI := format == "unified" || format == "side-by-side" || uiMode || fullMode
-	opts := serialize.EnvelopeOptions{
-		IncludeActions:    format == "unified" || format == "side-by-side" || (!uiMode) || fullMode,
-		IncludeAlignment:  includeUI,
-		IncludeHighlights: includeUI,
-		ShowStyleChanges:  resolveShowStyleChanges(cmd),
-	}
+	opts := resolveEnvelopeOptions(cmd, format)
 
 	unifiedOpts := resolveUnifiedOptions(cmd)
 	sbsOpts := resolveSideBySideOptions(cmd)

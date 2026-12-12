@@ -554,16 +554,7 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 		return true
 	}
 
-	uiMode, _ := cmd.Flags().GetBool("ui")
-	fullMode, _ := cmd.Flags().GetBool("full")
-
-	includeUI := format == "unified" || format == "side-by-side" || uiMode || fullMode
-	opts := serialize.EnvelopeOptions{
-		IncludeActions:    format == "unified" || format == "side-by-side" || (!uiMode) || fullMode,
-		IncludeAlignment:  includeUI,
-		IncludeHighlights: includeUI,
-		ShowStyleChanges:  resolveShowStyleChanges(cmd),
-	}
+	opts := resolveEnvelopeOptions(cmd, format)
 
 	unifiedOpts := resolveUnifiedOptions(cmd)
 	sbsOpts := resolveSideBySideOptions(cmd)
@@ -906,6 +897,18 @@ func resolveTabWidth(cmd *cobra.Command) int {
 	return tabWidth
 }
 
+func resolveEnvelopeOptions(cmd *cobra.Command, format string) serialize.EnvelopeOptions {
+	uiMode, _ := cmd.Flags().GetBool("ui")
+	fullMode, _ := cmd.Flags().GetBool("full")
+	includeUI := format == "unified" || format == "side-by-side" || uiMode || fullMode
+	return serialize.EnvelopeOptions{
+		IncludeActions:    format == "unified" || format == "side-by-side" || (!uiMode) || fullMode,
+		IncludeAlignment:  includeUI,
+		IncludeHighlights: includeUI,
+		ShowStyleChanges:  resolveShowStyleChanges(cmd),
+	}
+}
+
 func resolveShowStyleChanges(cmd *cobra.Command) bool {
 	showStyleChanges, _ := cmd.Flags().GetBool("show-style-changes")
 	if !cmd.Flags().Changed("show-style-changes") {
@@ -967,9 +970,6 @@ func validateNoMisplacedFlags(args []string) error {
 // runFileDiff runs the diff pipeline for two files, supporting separate display paths for git external diff.
 // Returns true if any errors occurred during processing.
 func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB string, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, noPager bool) bool {
-	uiMode, _ := cmd.Flags().GetBool("ui")
-	fullMode, _ := cmd.Flags().GetBool("full")
-
 	displayA, displayB := fileA, fileB
 	if fileA == os.DevNull || fileA == "/dev/null" {
 		displayA = "/dev/null"
@@ -985,13 +985,7 @@ func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB st
 
 	format = cmp.Or(format, "side-by-side")
 
-	includeUI := format == "side-by-side" || format == "unified" || uiMode || fullMode
-	opts := serialize.EnvelopeOptions{
-		IncludeActions:    format == "unified" || format == "side-by-side" || fullMode,
-		IncludeAlignment:  includeUI,
-		IncludeHighlights: includeUI,
-		ShowStyleChanges:  resolveShowStyleChanges(cmd),
-	}
+	opts := resolveEnvelopeOptions(cmd, format)
 
 	var srcBytes, dstBytes []byte
 	var err error
@@ -1172,16 +1166,7 @@ func runStreamMode(
 ) bool {
 	format = cmp.Or(format, "side-by-side")
 
-	uiMode, _ := cmd.Flags().GetBool("ui")
-	fullMode, _ := cmd.Flags().GetBool("full")
-
-	includeUI := format == "unified" || format == "side-by-side" || uiMode || fullMode
-	opts := serialize.EnvelopeOptions{
-		IncludeActions:    format == "unified" || format == "side-by-side" || (!uiMode) || fullMode,
-		IncludeAlignment:  includeUI,
-		IncludeHighlights: includeUI,
-		ShowStyleChanges:  resolveShowStyleChanges(cmd),
-	}
+	opts := resolveEnvelopeOptions(cmd, format)
 
 	nodeLimit := resolveNodeLimit(cmd)
 	diffOpts := pipeline.DiffOptions{

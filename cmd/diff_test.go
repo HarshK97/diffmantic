@@ -703,6 +703,81 @@ func TestResolveShowStyleChanges(t *testing.T) {
 	}
 }
 
+func TestResolveEnvelopeOptions(t *testing.T) {
+	defer resetRootCmdFlags()
+
+	tests := []struct {
+		name           string
+		format         string
+		ui             bool
+		full           bool
+		wantActions    bool
+		wantAlignment  bool
+		wantHighlights bool
+	}{
+		{
+			name:        "json default",
+			format:      "json",
+			wantActions: true,
+		},
+		{
+			name:           "json ui only",
+			format:         "json",
+			ui:             true,
+			wantAlignment:  true,
+			wantHighlights: true,
+		},
+		{
+			name:           "json full",
+			format:         "json",
+			full:           true,
+			wantActions:    true,
+			wantAlignment:  true,
+			wantHighlights: true,
+		},
+		{
+			name:           "json ui and full",
+			format:         "json",
+			ui:             true,
+			full:           true,
+			wantActions:    true,
+			wantAlignment:  true,
+			wantHighlights: true,
+		},
+		{
+			name:           "side-by-side",
+			format:         "side-by-side",
+			wantActions:    true,
+			wantAlignment:  true,
+			wantHighlights: true,
+		},
+		{
+			name:           "unified",
+			format:         "unified",
+			wantActions:    true,
+			wantAlignment:  true,
+			wantHighlights: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRootCmdFlags()
+			if tc.ui {
+				_ = rootCmd.Flags().Set("ui", "true")
+			}
+			if tc.full {
+				_ = rootCmd.Flags().Set("full", "true")
+			}
+			got := resolveEnvelopeOptions(rootCmd, tc.format)
+			if got.IncludeActions != tc.wantActions || got.IncludeAlignment != tc.wantAlignment || got.IncludeHighlights != tc.wantHighlights {
+				t.Errorf("resolveEnvelopeOptions(%q, ui=%v, full=%v) = %+v, want actions=%v alignment=%v highlights=%v",
+					tc.format, tc.ui, tc.full, got, tc.wantActions, tc.wantAlignment, tc.wantHighlights)
+			}
+		})
+	}
+}
+
 func TestRunFileDiff_GitAttributes(t *testing.T) {
 	git.ClearCache()
 	defer git.ClearCache()

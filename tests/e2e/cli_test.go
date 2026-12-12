@@ -411,23 +411,59 @@ func TestCLI_NonGitRepo_OneArg(t *testing.T) {
 func TestCLI_JSONFormat_UIFlags(t *testing.T) {
 	oldPath, newPath := sampleGoFiles(t)
 
-	stdout, stderr, err := runDiffm(oldPath, newPath, "-f", "json", "--ui")
-	if err != nil {
-		t.Fatalf("diffm failed: %v\nstderr: %s", err, stderr)
+	tests := []struct {
+		name        string
+		args        []string
+		wantActions bool
+		wantUI      bool
+	}{
+		{
+			name:        "default json actions only",
+			args:        []string{"-f", "json"},
+			wantActions: true,
+		},
+		{
+			name:   "ui only",
+			args:   []string{"-f", "json", "--ui"},
+			wantUI: true,
+		},
+		{
+			name:        "full",
+			args:        []string{"-f", "json", "--full"},
+			wantActions: true,
+			wantUI:      true,
+		},
+		{
+			name:        "ui and full",
+			args:        []string{"-f", "json", "--ui", "--full"},
+			wantActions: true,
+			wantUI:      true,
+		},
 	}
 
-	var envelope serialize.Envelope
-	if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
-		t.Fatalf("invalid JSON output for --ui: %v", err)
-	}
-	if len(envelope.LineAlignment) == 0 {
-		t.Error("expected line_alignment in --ui mode")
-	}
-	if len(envelope.LeftHighlights) == 0 && len(envelope.RightHighlights) == 0 {
-		t.Error("expected highlight spans in --ui mode")
-	}
-	if len(envelope.Actions) != 0 {
-		t.Error("expected zero actions in --ui mode")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{oldPath, newPath}, tc.args...)
+			stdout, stderr, err := runDiffm(args...)
+			if err != nil {
+				t.Fatalf("diffm %v failed: %v\nstderr: %s", tc.args, err, stderr)
+			}
+
+			var envelope serialize.Envelope
+			if err := json.Unmarshal([]byte(stdout), &envelope); err != nil {
+				t.Fatalf("invalid JSON output for %v: %v", tc.args, err)
+			}
+			if (len(envelope.Actions) > 0) != tc.wantActions {
+				t.Errorf("actions count = %d, want non-empty = %v", len(envelope.Actions), tc.wantActions)
+			}
+			if (len(envelope.LineAlignment) > 0) != tc.wantUI {
+				t.Errorf("line_alignment count = %d, want non-empty = %v", len(envelope.LineAlignment), tc.wantUI)
+			}
+			hasHighlights := len(envelope.LeftHighlights) > 0 || len(envelope.RightHighlights) > 0
+			if hasHighlights != tc.wantUI {
+				t.Errorf("highlights present = %v, want %v", hasHighlights, tc.wantUI)
+			}
+		})
 	}
 }
 
