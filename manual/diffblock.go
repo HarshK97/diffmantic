@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -267,18 +268,6 @@ func HandleJob(w http.ResponseWriter, r *http.Request) {
 	}, nil
 }
 
-func renderHeroDiff(absIn string, opts buildOptions) (template.HTML, error) {
-	width := opts.HeroWidth
-	if width <= 0 {
-		width = defaultHeroWidth
-	}
-	return renderHeroDiffWithFormat(absIn, opts, "side-by-side", width)
-}
-
-func renderHeroDiffUnified(absIn string, opts buildOptions) (template.HTML, error) {
-	return renderHeroDiffWithFormat(absIn, opts, "unified", defaultHeroUnifiedWidth)
-}
-
 func renderHeroDiffWithFormat(absIn string, opts buildOptions, format string, width int) (template.HTML, error) {
 	heroDir := filepath.Join(absIn, "testdata", "hero")
 	oldPath := filepath.Join(heroDir, "before.go")
@@ -319,7 +308,7 @@ func renderDiffmBlock(absIn string, opts buildOptions, info, body string) (strin
 	}
 	defer cleanup()
 
-	diffHTML, err := runDiffmHTML(bin, oldPath, newPath, spec.Format, spec.Width)
+	diffHTML, err := runDiffmHTMLInDir(bin, "", oldPath, newPath, spec.Format, spec.Width)
 	if err != nil {
 		return "", err
 	}
@@ -466,12 +455,10 @@ func applyDiffmAttr(spec *diffBlockSpec, k, v string) error {
 
 func splitInlineDiff(body string) (before, after string, ok bool) {
 	lines := strings.Split(body, "\n")
-	for i, line := range lines {
-		if line == "===" {
-			return ensureTrailingNewline(strings.Join(lines[:i], "\n")),
-				ensureTrailingNewline(strings.Join(lines[i+1:], "\n")),
-				true
-		}
+	if i := slices.Index(lines, "==="); i >= 0 {
+		return ensureTrailingNewline(strings.Join(lines[:i], "\n")),
+			ensureTrailingNewline(strings.Join(lines[i+1:], "\n")),
+			true
 	}
 	return "", "", false
 }
@@ -519,10 +506,6 @@ func parseFenceAttrs(info string) map[string]string {
 		}
 	}
 	return attrs
-}
-
-func runDiffmHTML(bin, oldPath, newPath, format string, width int) (string, error) {
-	return runDiffmHTMLInDir(bin, "", oldPath, newPath, format, width)
 }
 
 func runDiffmHTMLInDir(bin, dir, oldPath, newPath, format string, width int) (string, error) {

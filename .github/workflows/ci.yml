@@ -53,8 +53,17 @@ jobs:
           version: v2.15
           args: --timeout=5m ./...
 
+      - name: Lint manual (golangci-lint)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15
+          working-directory: manual
+          args: --timeout=5m ./...
+
       - name: Verify formatting (golangci-lint fmt)
-        run: golangci-lint fmt --diff ./...
+        run: |
+          golangci-lint fmt --diff ./...
+          (cd manual && golangci-lint fmt --diff ./...)
 
   test-linux:
     name: Test & Coverage (Linux)

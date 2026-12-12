@@ -143,10 +143,16 @@ func TestBuildRejectsOrphanMarkdown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_ = os.WriteFile(filepath.Join(inDir, "nav.json"), []byte(`{"sections":[{"title":"S","pages":["index"]}]}`), 0o644)
-	_ = os.WriteFile(filepath.Join(inDir, "templates", "layout.html"), []byte(`{{.Content}}`), 0o644)
-	_ = os.WriteFile(filepath.Join(inDir, "content", "index.md"), []byte(`# Hi`), 0o644)
-	_ = os.WriteFile(filepath.Join(inDir, "content", "orphan.md"), []byte(`# Forgotten`), 0o644)
+	for name, content := range map[string]string{
+		"nav.json":              `{"sections":[{"title":"S","pages":["index"]}]}`,
+		"templates/layout.html": `{{.Content}}`,
+		"content/index.md":      `# Hi`,
+		"content/orphan.md":     `# Forgotten`,
+	} {
+		if err := os.WriteFile(filepath.Join(inDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	err := build(inDir, outDir, buildOptions{})
 	if err == nil || !strings.Contains(err.Error(), "orphan.md") {

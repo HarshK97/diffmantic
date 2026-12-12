@@ -88,8 +88,7 @@ type landingData struct {
 }
 
 type buildOptions struct {
-	DiffmBin  string
-	HeroWidth int
+	DiffmBin string
 }
 
 type templateData struct {
@@ -131,7 +130,7 @@ func (r *codeBlockRenderer) renderFencedCodeBlock(
 		info = strings.TrimSpace(string(n.Info.Segment.Value(source)))
 	}
 
-	var raw bytes.Buffer
+	var raw strings.Builder
 	lines := n.Lines()
 	for i := range lines.Len() {
 		seg := lines.At(i)
@@ -225,12 +224,19 @@ func build(inDir, outDir string, opts buildOptions) error {
 		}
 	}
 
-	orderedSlugs := collectSlugs(manifest)
+	orderedSlugs, err := collectSlugs(manifest)
+	if err != nil {
+		return err
+	}
 	if len(orderedSlugs) == 0 {
 		return errors.New("nav.json defines no pages")
 	}
 	if err := checkOrphanPages(filepath.Join(absIn, "content"), orderedSlugs); err != nil {
 		return err
+	}
+
+	if bin, err := resolveDiffmBinary(absIn, opts.DiffmBin); err == nil {
+		opts.DiffmBin = bin
 	}
 
 	md := newMarkdownEngine(absIn, opts)
@@ -260,11 +266,11 @@ func build(inDir, outDir string, opts buildOptions) error {
 	pagePrefix := ""
 	if landingTmpl != nil {
 		pagePrefix = "manual/"
-		heroDiff, err := renderHeroDiff(absIn, opts)
+		heroDiff, err := renderHeroDiffWithFormat(absIn, opts, "side-by-side", defaultHeroWidth)
 		if err != nil {
 			return err
 		}
-		heroDiffUnified, err := renderHeroDiffUnified(absIn, opts)
+		heroDiffUnified, err := renderHeroDiffWithFormat(absIn, opts, "unified", defaultHeroUnifiedWidth)
 		if err != nil {
 			return err
 		}
@@ -308,12 +314,15 @@ func loadManifest(manifestPath string) (navManifest, error) {
 	return m, nil
 }
 
-func collectSlugs(m navManifest) []string {
+func collectSlugs(m navManifest) ([]string, error) {
 	seen := make(map[string]bool)
 	var slugs []string
 	for _, sec := range m.Sections {
 		for _, slug := range sec.Pages {
 			clean := strings.TrimSuffix(path.Clean(strings.TrimPrefix(slug, "/")), ".md")
+			if clean == ".." || strings.HasPrefix(clean, "../") {
+				return nil, fmt.Errorf("invalid page slug %q in nav.json", slug)
+			}
 			if clean == "" || clean == "." || seen[clean] {
 				continue
 			}
@@ -321,7 +330,7 @@ func collectSlugs(m navManifest) []string {
 			slugs = append(slugs, clean)
 		}
 	}
-	return slugs
+	return slugs, nil
 }
 
 func checkOrphanPages(contentDir string, slugs []string) error {
@@ -422,7 +431,7 @@ func loadAndRenderPage(md goldmark.Markdown, contentDir, slug string) (*pageMeta
 }
 
 func extractSearchText(doc ast.Node, src []byte) string {
-	var buf bytes.Buffer
+	var buf strings.Builder
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
@@ -486,7 +495,7 @@ func parseFrontmatter(src string) (title, description, body string) {
 }
 
 func extractNodeText(n ast.Node, src []byte) string {
-	var buf bytes.Buffer
+	var buf strings.Builder
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		switch node := c.(type) {
 		case *ast.Text:

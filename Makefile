@@ -59,7 +59,7 @@ coverage: ## Coverage report
 	@echo "Full report: go tool cover -html=coverage.out -o coverage.html"
 
 lint: ## Run linter and check code formatting
-	@DIFF=$$(golangci-lint fmt --diff ./...); \
+	@DIFF=$$(golangci-lint fmt --diff ./... && cd manual && golangci-lint fmt --diff ./...); \
 	if [ -n "$$DIFF" ]; then \
 		echo "Formatting errors found:"; \
 		echo "$$DIFF"; \
@@ -68,6 +68,8 @@ lint: ## Run linter and check code formatting
 		exit 1; \
 	fi
 	golangci-lint run ./...
+	cd manual && golangci-lint run ./...
 
 fmt: ## Format all Go code
 	golangci-lint fmt ./...
+	cd manual && golangci-lint fmt ./...

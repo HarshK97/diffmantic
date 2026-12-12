@@ -39,7 +39,7 @@ func (s *ansiStyle) applySGR(params string) {
 		*s = ansiStyle{}
 		return
 	}
-	for _, raw := range strings.Split(params, ";") {
+	for raw := range strings.SplitSeq(params, ";") {
 		code := 0
 		if raw != "" {
 			n, err := strconv.Atoi(raw)
