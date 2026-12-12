@@ -268,8 +268,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 		}
 
 		// Stream mode kicks in when diffm is piped (git diff | diffm) or invoked as a Git pager.
-		pagerFlag, _ := cmd.Flags().GetBool("pager")
-		if len(args) == 0 && (isPipedInput(os.Stdin) || pagerFlag) {
+		if len(args) == 0 && isPipedInput(os.Stdin) {
 			if runStreamMode(cmd, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 				os.Exit(1)
 			}
@@ -1341,7 +1340,6 @@ func init() {
 	rootCmd.Flags().Bool("parse-tree", false, "Parse files and dump the syntax tree for debugging")
 	rootCmd.Flags().Bool("cst", false, "Dump the raw Tree-sitter concrete syntax tree instead of the Diffmantic AST")
 	rootCmd.Flags().Bool("textconv", false, "Allow external text conversion filters to be run when comparing binary files")
-	rootCmd.Flags().Bool("pager", false, "Process incoming Git diff stream from standard input")
 
 	rootCmd.SetHelpFunc(HelpHandler)
 	rootCmd.SetUsageFunc(UsageHandler)

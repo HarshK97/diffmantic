@@ -85,7 +85,7 @@ func TestRenderLongHelp(t *testing.T) {
 		"DIFFM_PARSE_ERROR_LIMIT",
 		"DIFFM_SIZE_LIMIT",
 		"DIFFM_NODE_LIMIT",
-		"DIFFM_NO_PAGER",
+		"DIFFM_PAGER",
 	}
 	for _, ev := range envVars {
 		if !strings.Contains(output, ev) {

@@ -228,8 +228,9 @@ func RenderLongHelp(cmd *cobra.Command, colorize bool) string {
 	buf.WriteString("    " + bold("DIFFM_NODE_LIMIT") + "\n")
 	buf.WriteString("        Maximum CST node count before fallback (0 to disable,\n")
 	buf.WriteString("        default: 100000).\n\n")
-	buf.WriteString("    " + bold("DIFFM_NO_PAGER") + "\n")
-	buf.WriteString("        If set to any non-empty value, disables the interactive terminal pager.\n\n")
+	buf.WriteString("    " + bold("DIFFM_PAGER") + "\n")
+	buf.WriteString("        Pager command to use (e.g. less -RFX, or cat/none to disable;\n")
+	buf.WriteString("        overrides GIT_PAGER and PAGER).\n\n")
 
 	buf.WriteString(bold("SUPPORTED LANGUAGES") + "\n")
 	buf.WriteString("    Diffmantic includes native Tree-sitter parsers for 10 programming languages:\n")
@@ -322,9 +323,6 @@ func PrintLongHelp(cmd *cobra.Command) {
 	}
 
 	noPager, _ := cmd.Flags().GetBool("no-pager")
-	if !cmd.Flags().Changed("no-pager") {
-		noPager = getEnvBool("DIFFM_NO_PAGER", false)
-	}
 	if slices.Contains(os.Args[1:], "--no-pager") {
 		noPager = true
 	}

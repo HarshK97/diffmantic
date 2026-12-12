@@ -13,7 +13,7 @@ import (
 
 // TestMain clears pager env vars so host settings don't change test expectations.
 func TestMain(m *testing.M) {
-	for _, k := range []string{"DIFFM_NO_PAGER", "DIFFM_PAGER", "GIT_PAGER", "PAGER"} {
+	for _, k := range []string{"DIFFM_PAGER", "GIT_PAGER", "PAGER"} {
 		_ = os.Unsetenv(k)
 	}
 	os.Exit(m.Run())
@@ -31,13 +31,36 @@ func TestPager_Disabled(t *testing.T) {
 }
 
 func TestPager_EnvDisabled(t *testing.T) {
-	t.Setenv("DIFFM_NO_PAGER", "1")
-	p, w := Start(false)
-	if p != nil {
-		t.Fatalf("expected nil pager when DIFFM_NO_PAGER=1, got %v", p)
+	for _, val := range []string{"cat", "none", "never"} {
+		t.Setenv("DIFFM_PAGER", val)
+		p, w := Start(false)
+		if p != nil {
+			t.Fatalf("expected nil pager when DIFFM_PAGER=%s, got %v", val, p)
+		}
+		if w != os.Stdout {
+			t.Fatalf("expected os.Stdout writer when DIFFM_PAGER=%s, got %v", val, w)
+		}
 	}
-	if w != os.Stdout {
-		t.Fatalf("expected os.Stdout writer when DIFFM_NO_PAGER=1, got %v", w)
+}
+
+func TestIsPagerDisabled(t *testing.T) {
+	tests := []struct {
+		pref string
+		want bool
+	}{
+		{"", true},
+		{"cat", true},
+		{"none", true},
+		{"never", true},
+		{"less", false},
+		{"less -RFX", false},
+		{"more", false},
+	}
+
+	for _, tt := range tests {
+		if got := isPagerDisabled(tt.pref); got != tt.want {
+			t.Errorf("isPagerDisabled(%q) = %v, want %v", tt.pref, got, tt.want)
+		}
 	}
 }
 
