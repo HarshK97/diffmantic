@@ -188,7 +188,7 @@ diffm before.go after.go -f actions
 | `DIFFM_PARSE_ERROR_LIMIT` | `0` | Maximum parse errors permitted before falling back to line diffing |
 | `DIFFM_SIZE_LIMIT` | `1024` | Maximum file size in KB for AST parsing before fallback (0 to disable) |
 | `DIFFM_NODE_LIMIT` | `100000` | Maximum CST node count before fallback (0 to disable) |
-| `DIFFM_NO_PAGER` | Unset | If set to any non-empty value, disables the interactive terminal pager |
+| `DIFFM_PAGER` | Unset (`less -RFX`) | Pager command to use (`cat`, `none`, or `never` to disable; overrides `GIT_PAGER` and `PAGER`) |
 
 ## How It Works
 

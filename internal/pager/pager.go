@@ -43,12 +43,12 @@ func IsBrokenPipe(err error) bool {
 func Start(disabled bool) (*Pager, io.Writer) {
 	fi, err := os.Stdout.Stat()
 	isTerm := err == nil && (fi.Mode()&os.ModeCharDevice) != 0
-	if disabled || !isTerm || os.Getenv("TERM") == "dumb" || os.Getenv("DIFFM_NO_PAGER") != "" {
+	if disabled || !isTerm || os.Getenv("TERM") == "dumb" {
 		return nil, os.Stdout
 	}
 
 	pref := resolvePagerPreference()
-	if pref == "cat" || pref == "" {
+	if isPagerDisabled(pref) {
 		return nil, os.Stdout
 	}
 
@@ -79,6 +79,10 @@ func Start(disabled bool) (*Pager, io.Writer) {
 	}()
 
 	return p, stdin
+}
+
+func isPagerDisabled(pref string) bool {
+	return pref == "cat" || pref == "none" || pref == "never" || pref == ""
 }
 
 // Close closes the pager input stream and waits for the subprocess to finish.
