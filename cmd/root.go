@@ -829,9 +829,26 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 	return hadErrors
 }
 
-func resolveUnifiedOptions(cmd *cobra.Command) unified.RenderOptions {
+func resolveColorMode(cmd *cobra.Command) bool {
 	colorFlag, _ := cmd.Flags().GetString("color")
+	if !cmd.Flags().Changed("color") {
+		colorFlag = getEnvString("DIFFM_COLOR", "auto")
+	}
 
+	switch colorFlag {
+	case "always":
+		return true
+	case "never":
+		return false
+	default:
+		if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+			return false
+		}
+		return isTerminalFn()
+	}
+}
+
+func resolveUnifiedOptions(cmd *cobra.Command) unified.RenderOptions {
 	contextLines, _ := cmd.Flags().GetInt("context")
 	if contextLines < 0 {
 		contextLines = 3
@@ -840,15 +857,7 @@ func resolveUnifiedOptions(cmd *cobra.Command) unified.RenderOptions {
 	lineNumbers, _ := cmd.Flags().GetBool("line-numbers")
 	annotations, _ := cmd.Flags().GetBool("annotations")
 
-	var useColor bool
-	switch colorFlag {
-	case "always":
-		useColor = true
-	case "never":
-		useColor = false
-	default:
-		useColor = isTerminal(os.Stdout)
-	}
+	useColor := resolveColorMode(cmd)
 
 	wrapChanged := cmd.Flags().Changed("wrap")
 	wrapFlag, _ := cmd.Flags().GetBool("wrap")
@@ -907,8 +916,6 @@ func resolveShowStyleChanges(cmd *cobra.Command) bool {
 }
 
 func resolveSideBySideOptions(cmd *cobra.Command) sidebyside.RenderOptions {
-	colorFlag, _ := cmd.Flags().GetString("color")
-
 	contextLines, _ := cmd.Flags().GetInt("context")
 	if contextLines < 0 {
 		contextLines = 3
@@ -917,15 +924,7 @@ func resolveSideBySideOptions(cmd *cobra.Command) sidebyside.RenderOptions {
 	lineNumbers, _ := cmd.Flags().GetBool("line-numbers")
 	annotations, _ := cmd.Flags().GetBool("annotations")
 
-	var useColor bool
-	switch colorFlag {
-	case "always":
-		useColor = true
-	case "never":
-		useColor = false
-	default:
-		useColor = isTerminal(os.Stdout)
-	}
+	useColor := resolveColorMode(cmd)
 
 	forceSBSFlag, _ := cmd.Flags().GetBool("force-sbs")
 

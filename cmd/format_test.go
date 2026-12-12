@@ -175,3 +175,113 @@ func TestResolveFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveColorMode(t *testing.T) {
+	origIsTerminal := isTerminalFn
+	t.Cleanup(func() {
+		isTerminalFn = origIsTerminal
+	})
+
+	tests := []struct {
+		name     string
+		setupCmd func(c *cobra.Command)
+		envColor string
+		noColor  string
+		term     string
+		isTerm   bool
+		want     bool
+	}{
+		{
+			name:     "DIFFM_COLOR=always enables color on non-TTY",
+			envColor: "always",
+			isTerm:   false,
+			want:     true,
+		},
+		{
+			name:     "DIFFM_COLOR=never disables color on TTY",
+			envColor: "never",
+			isTerm:   true,
+			want:     false,
+		},
+		{
+			name:     "DIFFM_COLOR=auto follows TTY",
+			envColor: "auto",
+			isTerm:   true,
+			want:     true,
+		},
+		{
+			name:     "DIFFM_COLOR=auto disables color on non-TTY",
+			envColor: "auto",
+			isTerm:   false,
+			want:     false,
+		},
+		{
+			name:     "unset DIFFM_COLOR disables color on non-TTY",
+			envColor: "",
+			isTerm:   false,
+			want:     false,
+		},
+		{
+			name:     "invalid DIFFM_COLOR falls back to TTY",
+			envColor: "invalid",
+			isTerm:   true,
+			want:     true,
+		},
+		{
+			name: "explicit --color=never overrides DIFFM_COLOR=always",
+			setupCmd: func(c *cobra.Command) {
+				_ = c.Flags().Set("color", "never")
+			},
+			envColor: "always",
+			isTerm:   true,
+			want:     false,
+		},
+		{
+			name: "explicit --color=always overrides DIFFM_COLOR=never",
+			setupCmd: func(c *cobra.Command) {
+				_ = c.Flags().Set("color", "always")
+			},
+			envColor: "never",
+			isTerm:   false,
+			want:     true,
+		},
+		{
+			name:    "NO_COLOR disables color on TTY in auto mode",
+			noColor: "1",
+			isTerm:  true,
+			want:    false,
+		},
+		{
+			name:   "TERM=dumb disables color on TTY in auto mode",
+			term:   "dumb",
+			isTerm: true,
+			want:   false,
+		},
+		{
+			name:     "DIFFM_COLOR=always overrides NO_COLOR",
+			envColor: "always",
+			noColor:  "1",
+			isTerm:   false,
+			want:     true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DIFFM_COLOR", tt.envColor)
+			t.Setenv("NO_COLOR", tt.noColor)
+			t.Setenv("TERM", tt.term)
+			isTerminalFn = func() bool { return tt.isTerm }
+
+			cmd := &cobra.Command{Use: "test"}
+			cmd.Flags().String("color", "auto", "")
+			if tt.setupCmd != nil {
+				tt.setupCmd(cmd)
+			}
+
+			if got := resolveColorMode(cmd); got != tt.want {
+				t.Errorf("resolveColorMode() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
