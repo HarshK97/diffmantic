@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh
 brew install HarshK97/tap/diffmantic
 ```
 
-For prebuilt binaries, building from source (Go 1.25+ and a C compiler), or uninstalling, see [Installation](manual/content/installation.md).
+For prebuilt binaries, building from source (Go 1.25+ and a C compiler), or uninstalling, see [Installation](https://diffmantic.pages.dev/manual/installation.html).
 
 ## Quick Start
 
@@ -59,7 +59,7 @@ git config --global pager.diff diffm   # Use diffm as your Git pager
 git diff | diffm              # Or pipe any Git patch stream directly
 ```
 
-Full documentation is in [the manual](manual/content/quick-start.md) and `diffm --help` ([CLI Flags & Environment](manual/content/cli-flags.md), [Output Formats](manual/content/output-formats.md), [Git Integration](manual/content/git-integration.md)).
+Full documentation is in [the manual](https://diffmantic.pages.dev/) and `diffm --help` ([CLI Flags & Environment](https://diffmantic.pages.dev/manual/cli-flags.html), [Output Formats](https://diffmantic.pages.dev/manual/output-formats.html), [Git Integration](https://diffmantic.pages.dev/manual/git-integration.html)).
 
 ## Examples
 
@@ -93,7 +93,7 @@ Run `diffm` directly inside any repository or wire it into `pager.diff`, `pager.
 
 Go, Rust, and TypeScript/TSX have seen the most real-world testing so far. The rest have full rule sets and test coverage, just fewer real repos thrown at them yet. If you hit an odd move or highlight, please open an issue.
 
-Unsupported files and mismatched extensions automatically fall back to a weighted line diff. See [Supported Languages](manual/content/supported-languages.md) for the full extension list.
+Unsupported files and mismatched extensions automatically fall back to a weighted line diff. See [Supported Languages](https://diffmantic.pages.dev/manual/supported-languages.html) for the full extension list.
 
 ## Non-goals
 
@@ -114,7 +114,7 @@ Line-based `git diff` treats a moved function as an unrelated deletion and inser
 
 ![diffm output on the same moved function](assets/example_move.png)
 
-See [How It Works](manual/content/how-it-works.md) and [Colors & Moves](manual/content/colors-and-moves.md) for how the AST matching and move coloring work.
+See [How It Works](https://diffmantic.pages.dev/manual/how-it-works.html) and [Colors & Moves](https://diffmantic.pages.dev/manual/colors-and-moves.html) for how the AST matching and move coloring work.
 
 ### What happens on parse errors?
 
@@ -143,7 +143,7 @@ In Git pager mode, combined diffs (`diff --cc` / `diff --combined`) pass straigh
 
 ### Can I use diffmantic as an editor backend?
 
-Yes. `diffm -f json` (`--ui`, `--full`) outputs a stable `v1` schema with AST actions, line alignment, and character highlight spans (see [JSON Schema](manual/content/json-schema.md)).
+Yes. `diffm -f json` (`--ui`, `--full`) outputs a stable `v1` schema with AST actions, line alignment, and character highlight spans (see [JSON Schema](https://diffmantic.pages.dev/manual/json-schema.html)).
 
 ## Editor Integrations
 
