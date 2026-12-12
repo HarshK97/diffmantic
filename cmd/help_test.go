@@ -68,8 +68,9 @@ func TestRenderLongHelp(t *testing.T) {
 	gitSnippets := []string{
 		"Git Pager Integration (Recommended)",
 		"git config --global diff.external diffm",
-		"*.go diff=diffmantic",
 		"7-argument external diff driver protocol",
+		"cat/none/never",
+		"core.pager",
 	}
 	for _, snip := range gitSnippets {
 		if !strings.Contains(output, snip) {
