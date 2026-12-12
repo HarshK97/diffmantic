@@ -834,8 +834,8 @@ func renderStreamBanner(out io.Writer, path string, dr *pipeline.DiffResult, h *
 	significantWhitespace := treesitter.DetectSignificantWhitespace(h.oldPath, h.newPath)
 	ins, del, upd := renderutil.CountLineStats(dr.SrcBytes, dr.DstBytes, dr.Envelope, opts.showStyleChanges, significantWhitespace)
 	annotation := ""
-	if !opts.disableAnnotations && dr.Envelope != nil {
-		annotation = dr.Envelope.FallbackAnnotation
+	if !opts.disableAnnotations {
+		annotation = dr.FallbackAnnotation
 	}
 	return renderutil.RenderFileBanner(path, ins, del, upd, annotation, opts.colorMode, out)
 }

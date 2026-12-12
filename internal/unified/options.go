@@ -13,6 +13,8 @@ type RenderOptions struct {
 	DisableAnnotations bool
 	// SuppressHunkFallbackAnnotation stops hunk headers from repeating the fallback tag when the file banner already shows it.
 	SuppressHunkFallbackAnnotation bool
+	// FallbackAnnotation sets the human-readable fallback notice displayed in hunk headers.
+	FallbackAnnotation string
 	// Wrap enables soft line wrapping to fit the terminal width.
 	Wrap bool
 	// TerminalWidth is the wrap boundary (0 to auto-detect from the terminal).

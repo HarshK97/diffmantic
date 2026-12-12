@@ -146,6 +146,7 @@ func Render(
 			LineNumbers:                    opts.LineNumbers,
 			DisableAnnotations:             opts.DisableAnnotations,
 			SuppressHunkFallbackAnnotation: opts.SuppressHunkFallbackAnnotation,
+			FallbackAnnotation:             opts.FallbackAnnotation,
 			TabWidth:                       opts.TabWidth,
 			ShowStyleChanges:               opts.ShowStyleChanges,
 		}
@@ -204,8 +205,8 @@ func Render(
 	hasDst := len(dstBytes) > 0 && dstFile != os.DevNull && dstFile != "/dev/null"
 
 	extra := ""
-	if !opts.DisableAnnotations && !opts.SuppressHunkFallbackAnnotation && env.FallbackAnnotation != "" {
-		extra = " " + env.FallbackAnnotation
+	if !opts.DisableAnnotations && !opts.SuppressHunkFallbackAnnotation && opts.FallbackAnnotation != "" {
+		extra = " " + opts.FallbackAnnotation
 	}
 	if len(srcBytes) == 0 && !opts.ForceSideBySide {
 		return renderWholeFileSingleColumn(dstLines, rightSpansByLine, dstLineBadges, numWidth, termWidth, opts, scratch, color.ActionInsert, w, dstEndsWithNL, extra)

@@ -189,8 +189,8 @@ func Render(srcFile, dstFile string, srcBytes, dstBytes []byte, env *serialize.E
 	out.Grow(len(srcBytes) + len(dstBytes))
 
 	extra := ""
-	if !opts.DisableAnnotations && !opts.SuppressHunkFallbackAnnotation && env.FallbackAnnotation != "" {
-		extra = " " + env.FallbackAnnotation
+	if !opts.DisableAnnotations && !opts.SuppressHunkFallbackAnnotation && opts.FallbackAnnotation != "" {
+		extra = " " + opts.FallbackAnnotation
 	}
 
 	for hunkIdx, h := range hunks {

@@ -108,19 +108,18 @@ func formatLineCount(n int) string {
 
 // Envelope wraps the serialized actions list with a schema version.
 type Envelope struct {
-	Version            string              `json:"version"`
-	IsBinary           bool                `json:"is_binary,omitempty"`
-	FallbackReason     FallbackReason      `json:"fallback_reason,omitempty"`
-	FallbackAnnotation string              `json:"fallback_annotation,omitempty"`
-	Actions            []Action            `json:"actions,omitempty"`
-	LineAlignment      []LineAlignmentPair `json:"line_alignment,omitempty"`
-	LeftHighlights     []HighlightSpan     `json:"left_highlights,omitempty"`
-	RightHighlights    []HighlightSpan     `json:"right_highlights,omitempty"`
+	Version         string              `json:"version"`
+	IsBinary        bool                `json:"is_binary,omitempty"`
+	FallbackReason  FallbackReason      `json:"fallback_reason,omitempty"`
+	Actions         []Action            `json:"actions,omitempty"`
+	LineAlignment   []LineAlignmentPair `json:"line_alignment,omitempty"`
+	LeftHighlights  []HighlightSpan     `json:"left_highlights,omitempty"`
+	RightHighlights []HighlightSpan     `json:"right_highlights,omitempty"`
 }
 
 // IsFallback reports whether the envelope represents a line-diff fallback rather than a clean AST diff.
 func (e *Envelope) IsFallback() bool {
-	return e == nil || e.FallbackReason != FallbackReasonNone || e.FallbackAnnotation != ""
+	return e == nil || e.FallbackReason != FallbackReasonNone
 }
 
 // Action is a single AST edit operation. Omitting "subtree" on the wire implicitly means false.

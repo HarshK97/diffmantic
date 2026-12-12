@@ -504,9 +504,6 @@ func TestCLI_LargeFileFallback_Exceeds1MB(t *testing.T) {
 	if envelope.FallbackReason != serialize.FallbackReasonFileSizeLimit {
 		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonFileSizeLimit, envelope.FallbackReason)
 	}
-	if !strings.Contains(envelope.FallbackAnnotation, "DIFFM_SIZE_LIMIT") {
-		t.Errorf("expected FallbackAnnotation to mention DIFFM_SIZE_LIMIT, got %q", envelope.FallbackAnnotation)
-	}
 
 	// Check unified hunk header.
 	stdoutUnified, stderrUnified, err := runDiffm(oldPath, newPath, "-u")
@@ -552,9 +549,6 @@ func TestCLI_NodeLimitFallback(t *testing.T) {
 
 	if envelope.FallbackReason != serialize.FallbackReasonNodeLimit {
 		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonNodeLimit, envelope.FallbackReason)
-	}
-	if !strings.Contains(envelope.FallbackAnnotation, "DIFFM_NODE_LIMIT") {
-		t.Errorf("expected FallbackAnnotation to mention DIFFM_NODE_LIMIT, got %q", envelope.FallbackAnnotation)
 	}
 
 	// Check unified hunk header.
