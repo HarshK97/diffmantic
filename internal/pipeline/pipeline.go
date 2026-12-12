@@ -39,16 +39,17 @@ type DiffOptions struct {
 
 // DiffResult holds the computed ASTs, mappings, edit script, and serialized envelope.
 type DiffResult struct {
-	SrcBytes    []byte
-	DstBytes    []byte
-	SrcFile     string
-	DstFile     string
-	IsBinary    bool
-	SrcAST      *treesitter.ASTNode
-	DstAST      *treesitter.ASTNode
-	MatchResult *engine.MatchResult
-	EditScript  *actions.EditScript
-	Envelope    *serialize.Envelope
+	SrcBytes           []byte
+	DstBytes           []byte
+	SrcFile            string
+	DstFile            string
+	IsBinary           bool
+	SrcAST             *treesitter.ASTNode
+	DstAST             *treesitter.ASTNode
+	MatchResult        *engine.MatchResult
+	EditScript         *actions.EditScript
+	Envelope           *serialize.Envelope
+	FallbackAnnotation string
 }
 
 // IsBinary detects whether a byte buffer contains binary data (null bytes in the first 8000 bytes).
@@ -99,13 +100,13 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 	fallbackResult := func(reason serialize.FallbackReason, annotation string) (*DiffResult, error) {
 		env := serialize.BuildLineDiffEnvelopeWithOptions(srcBytes, dstBytes, envOpts)
 		env.FallbackReason = reason
-		env.FallbackAnnotation = annotation
 		return &DiffResult{
-			SrcBytes: srcBytes,
-			DstBytes: dstBytes,
-			SrcFile:  srcFile,
-			DstFile:  dstFile,
-			Envelope: env,
+			SrcBytes:           srcBytes,
+			DstBytes:           dstBytes,
+			SrcFile:            srcFile,
+			DstFile:            dstFile,
+			Envelope:           env,
+			FallbackAnnotation: annotation,
 		}, nil
 	}
 

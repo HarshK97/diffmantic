@@ -26,8 +26,8 @@ func TestPipeline_NodeLimitFallback(t *testing.T) {
 	if res.Envelope.FallbackReason != serialize.FallbackReasonNodeLimit {
 		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonNodeLimit, res.Envelope.FallbackReason)
 	}
-	if !strings.Contains(res.Envelope.FallbackAnnotation, "DIFFM_NODE_LIMIT") {
-		t.Errorf("expected FallbackAnnotation to mention DIFFM_NODE_LIMIT, got %q", res.Envelope.FallbackAnnotation)
+	if !strings.Contains(res.FallbackAnnotation, "DIFFM_NODE_LIMIT") {
+		t.Errorf("expected FallbackAnnotation to mention DIFFM_NODE_LIMIT, got %q", res.FallbackAnnotation)
 	}
 
 	resUnlimited, err := Run(src, src, "main.go", "main.go", DiffOptions{
@@ -74,8 +74,8 @@ func TestPipeline_FileSizeLimitFallback(t *testing.T) {
 		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonFileSizeLimit, res.Envelope.FallbackReason)
 	}
 	expectedAnnotation := serialize.FormatFallbackAnnotationSizeLimit(len(content))
-	if res.Envelope.FallbackAnnotation != expectedAnnotation {
-		t.Errorf("expected FallbackAnnotation %q, got %q", expectedAnnotation, res.Envelope.FallbackAnnotation)
+	if res.FallbackAnnotation != expectedAnnotation {
+		t.Errorf("expected FallbackAnnotation %q, got %q", expectedAnnotation, res.FallbackAnnotation)
 	}
 
 	resUnlimited, err := Run(content, content, "main.go", "main.go", DiffOptions{
@@ -100,9 +100,9 @@ func TestPipeline_FileSizeLimitFallback(t *testing.T) {
 		t.Errorf("expected FallbackReason %q for large unsupported file, got %q",
 			serialize.FallbackReasonUnsupportedLanguage, resUnsupported.Envelope.FallbackReason)
 	}
-	if resUnsupported.Envelope.FallbackAnnotation != "" {
+	if resUnsupported.FallbackAnnotation != "" {
 		t.Errorf("expected empty FallbackAnnotation for unsupported large file, got %q",
-			resUnsupported.Envelope.FallbackAnnotation)
+			resUnsupported.FallbackAnnotation)
 	}
 }
 
@@ -121,8 +121,8 @@ func TestPipeline_ConflictFallback(t *testing.T) {
 	if res.Envelope.FallbackReason != serialize.FallbackReasonConflict {
 		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonConflict, res.Envelope.FallbackReason)
 	}
-	if res.Envelope.FallbackAnnotation != serialize.FallbackAnnotationConflict {
-		t.Errorf("expected FallbackAnnotation %q, got %q", serialize.FallbackAnnotationConflict, res.Envelope.FallbackAnnotation)
+	if res.FallbackAnnotation != serialize.FallbackAnnotationConflict {
+		t.Errorf("expected FallbackAnnotation %q, got %q", serialize.FallbackAnnotationConflict, res.FallbackAnnotation)
 	}
 }
 
@@ -222,8 +222,8 @@ func TestPipeline_ParseErrorFallbackBoundary(t *testing.T) {
 		if res.Envelope.FallbackReason != serialize.FallbackReasonParseError {
 			t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonParseError, res.Envelope.FallbackReason)
 		}
-		if res.Envelope.FallbackAnnotation != serialize.FallbackAnnotationParseError {
-			t.Errorf("expected FallbackAnnotation %q, got %q", serialize.FallbackAnnotationParseError, res.Envelope.FallbackAnnotation)
+		if res.FallbackAnnotation != serialize.FallbackAnnotationParseError {
+			t.Errorf("expected FallbackAnnotation %q, got %q", serialize.FallbackAnnotationParseError, res.FallbackAnnotation)
 		}
 	})
 
@@ -239,8 +239,8 @@ func TestPipeline_ParseErrorFallbackBoundary(t *testing.T) {
 			t.Errorf("expected FallbackReason %q on asymmetric diff, got %q",
 				serialize.FallbackReasonUnsupportedLanguage, res.Envelope.FallbackReason)
 		}
-		if res.Envelope.FallbackAnnotation != "" {
-			t.Errorf("expected empty FallbackAnnotation on asymmetric diff, got annotation=%q", res.Envelope.FallbackAnnotation)
+		if res.FallbackAnnotation != "" {
+			t.Errorf("expected empty FallbackAnnotation on asymmetric diff, got annotation=%q", res.FallbackAnnotation)
 		}
 	})
 
@@ -256,8 +256,8 @@ func TestPipeline_ParseErrorFallbackBoundary(t *testing.T) {
 			t.Errorf("expected FallbackReason %q on unsupported language diff, got %q",
 				serialize.FallbackReasonUnsupportedLanguage, res.Envelope.FallbackReason)
 		}
-		if res.Envelope.FallbackAnnotation != "" {
-			t.Errorf("expected empty FallbackAnnotation on unsupported language diff, got annotation=%q", res.Envelope.FallbackAnnotation)
+		if res.FallbackAnnotation != "" {
+			t.Errorf("expected empty FallbackAnnotation on unsupported language diff, got annotation=%q", res.FallbackAnnotation)
 		}
 	})
 
@@ -274,8 +274,8 @@ func TestPipeline_ParseErrorFallbackBoundary(t *testing.T) {
 			t.Errorf("expected FallbackReason %q on mismatched language diff, got %q",
 				serialize.FallbackReasonMismatchedLanguages, res.Envelope.FallbackReason)
 		}
-		if res.Envelope.FallbackAnnotation != "" {
-			t.Errorf("expected empty FallbackAnnotation on mismatched language diff, got annotation=%q", res.Envelope.FallbackAnnotation)
+		if res.FallbackAnnotation != "" {
+			t.Errorf("expected empty FallbackAnnotation on mismatched language diff, got annotation=%q", res.FallbackAnnotation)
 		}
 	})
 
@@ -346,8 +346,8 @@ int main(void) {
 		if res.Envelope.FallbackReason != "" {
 			t.Errorf("expected empty FallbackReason, got %q", res.Envelope.FallbackReason)
 		}
-		if res.Envelope.FallbackAnnotation != "" {
-			t.Errorf("expected empty FallbackAnnotation, got %q", res.Envelope.FallbackAnnotation)
+		if res.FallbackAnnotation != "" {
+			t.Errorf("expected empty FallbackAnnotation, got %q", res.FallbackAnnotation)
 		}
 
 		// Whole-snippet verification:

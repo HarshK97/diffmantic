@@ -316,8 +316,7 @@ func TestRender_FallbackAnnotation(t *testing.T) {
 	dst := []byte("line1\nline3\n")
 
 	env := &serialize.Envelope{
-		FallbackReason:     serialize.FallbackReasonParseError,
-		FallbackAnnotation: serialize.FallbackAnnotationParseError,
+		FallbackReason: serialize.FallbackReasonParseError,
 		LineAlignment: []serialize.LineAlignmentPair{
 			{LeftLine: 0, RightLine: 0},
 			{LeftLine: 1, RightLine: -1},
@@ -330,21 +329,21 @@ func TestRender_FallbackAnnotation(t *testing.T) {
 	}
 
 	t.Run("DefaultEnabled", func(t *testing.T) {
-		got := Render("a.txt", "b.txt", src, dst, env, RenderOptions{Color: false, ContextLines: 3, LineNumbers: false, DisableAnnotations: false})
+		got := Render("a.txt", "b.txt", src, dst, env, RenderOptions{Color: false, ContextLines: 3, LineNumbers: false, DisableAnnotations: false, FallbackAnnotation: serialize.FallbackAnnotationParseError})
 		if !strings.Contains(got, "@@ -1,2 +1,2 @@ [parse error, falling back to line diff]") {
 			t.Errorf("expected hunk header to contain fallback annotation, got:\n%s", got)
 		}
 	})
 
 	t.Run("AnnotationsDisabled", func(t *testing.T) {
-		got := Render("a.txt", "b.txt", src, dst, env, RenderOptions{Color: false, ContextLines: 3, LineNumbers: false, DisableAnnotations: true})
+		got := Render("a.txt", "b.txt", src, dst, env, RenderOptions{Color: false, ContextLines: 3, LineNumbers: false, DisableAnnotations: true, FallbackAnnotation: serialize.FallbackAnnotationParseError})
 		if strings.Contains(got, "[parse error, falling back to line diff]") {
 			t.Errorf("expected fallback annotation suppressed when DisableAnnotations=true, got:\n%s", got)
 		}
 	})
 
 	t.Run("SuppressHunkFallbackAnnotation", func(t *testing.T) {
-		got := Render("a.txt", "b.txt", src, dst, env, RenderOptions{Color: false, ContextLines: 3, LineNumbers: false, SuppressHunkFallbackAnnotation: true})
+		got := Render("a.txt", "b.txt", src, dst, env, RenderOptions{Color: false, ContextLines: 3, LineNumbers: false, SuppressHunkFallbackAnnotation: true, FallbackAnnotation: serialize.FallbackAnnotationParseError})
 		if strings.Contains(got, "[parse error, falling back to line diff]") {
 			t.Errorf("expected fallback annotation suppressed from hunk when SuppressHunkFallbackAnnotation=true, got:\n%s", got)
 		}

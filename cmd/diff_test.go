@@ -147,8 +147,8 @@ func TestComputeDiffWithParseErrorLimit(t *testing.T) {
 	if resDefault.Envelope.FallbackReason != serialize.FallbackReasonParseError {
 		t.Errorf("expected FallbackReason %q, got %q", serialize.FallbackReasonParseError, resDefault.Envelope.FallbackReason)
 	}
-	if resDefault.Envelope.FallbackAnnotation != serialize.FallbackAnnotationParseError {
-		t.Errorf("expected FallbackAnnotation %q, got %q", serialize.FallbackAnnotationParseError, resDefault.Envelope.FallbackAnnotation)
+	if resDefault.FallbackAnnotation != serialize.FallbackAnnotationParseError {
+		t.Errorf("expected FallbackAnnotation %q, got %q", serialize.FallbackAnnotationParseError, resDefault.FallbackAnnotation)
 	}
 	if resDefault.SrcAST != nil || resDefault.DstAST != nil {
 		t.Errorf("expected SrcAST and DstAST to be nil on parse error fallback, got src=%v, dst=%v", resDefault.SrcAST, resDefault.DstAST)
@@ -162,9 +162,9 @@ func TestComputeDiffWithParseErrorLimit(t *testing.T) {
 	if resAllowed.MatchResult == nil {
 		t.Error("expected structural AST match result when limit is 5")
 	}
-	if resAllowed.Envelope != nil && (resAllowed.Envelope.FallbackReason != "" || resAllowed.Envelope.FallbackAnnotation != "") {
+	if resAllowed.Envelope != nil && (resAllowed.Envelope.FallbackReason != "" || resAllowed.FallbackAnnotation != "") {
 		t.Errorf("expected empty FallbackReason and FallbackAnnotation when errors allowed, got reason=%q, annotation=%q",
-			resAllowed.Envelope.FallbackReason, resAllowed.Envelope.FallbackAnnotation)
+			resAllowed.Envelope.FallbackReason, resAllowed.FallbackAnnotation)
 	}
 }
 
@@ -172,8 +172,7 @@ func TestRenderDiffResult_UnifiedPreservesFallbackAnnotationWhenShowBanner(t *te
 	src := []byte("line1\nline2\n")
 	dst := []byte("line1\nline3\n")
 	env := &serialize.Envelope{
-		FallbackReason:     serialize.FallbackReasonParseError,
-		FallbackAnnotation: serialize.FallbackAnnotationParseError,
+		FallbackReason: serialize.FallbackReasonParseError,
 		LineAlignment: []serialize.LineAlignmentPair{
 			{LeftLine: 0, RightLine: 0},
 			{LeftLine: 1, RightLine: -1},
@@ -185,11 +184,12 @@ func TestRenderDiffResult_UnifiedPreservesFallbackAnnotationWhenShowBanner(t *te
 		},
 	}
 	dr := &pipeline.DiffResult{
-		SrcBytes: src,
-		DstBytes: dst,
-		SrcFile:  "a.txt",
-		DstFile:  "b.txt",
-		Envelope: env,
+		SrcBytes:           src,
+		DstBytes:           dst,
+		SrcFile:            "a.txt",
+		DstFile:            "b.txt",
+		Envelope:           env,
+		FallbackAnnotation: serialize.FallbackAnnotationParseError,
 	}
 
 	var buf bytes.Buffer

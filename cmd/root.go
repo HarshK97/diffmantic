@@ -398,6 +398,8 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 		sbsOpts := rc.sbsOpts
 		if rc.showBanner {
 			sbsOpts.SuppressHunkFallbackAnnotation = true
+		} else {
+			sbsOpts.FallbackAnnotation = dr.FallbackAnnotation
 		}
 		err := sidebyside.Render(srcFile, dstFile, srcBytes, dstBytes, dr.Envelope, sbsOpts, rc.writer)
 		if err != nil {
@@ -417,6 +419,8 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 		unifiedOpts := rc.unifiedOpts
 		if rc.showBanner {
 			unifiedOpts.SuppressHunkFallbackAnnotation = true
+		} else {
+			unifiedOpts.FallbackAnnotation = dr.FallbackAnnotation
 		}
 		output := unified.Render(srcFile, dstFile, srcBytes, dstBytes, dr.Envelope, unifiedOpts)
 		if output != "" {
@@ -479,8 +483,8 @@ func renderFileBannerForResult(srcFile, dstFile string, srcBytes, dstBytes []byt
 	numIns, numDel, numUpd := renderutil.CountLineStats(srcBytes, dstBytes, dr.Envelope, opts.showStyleChanges, significantWhitespace)
 	bannerPath := resolveBannerPath(srcFile, dstFile)
 	bannerAnnotation := ""
-	if !opts.disableAnnotations && dr.Envelope != nil {
-		bannerAnnotation = dr.Envelope.FallbackAnnotation
+	if !opts.disableAnnotations {
+		bannerAnnotation = dr.FallbackAnnotation
 	}
 	return renderutil.RenderFileBanner(bannerPath, numIns, numDel, numUpd, bannerAnnotation, opts.colorMode, w)
 }
@@ -1102,6 +1106,7 @@ func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB st
 		defer p.Close()
 
 		renderOpts := resolveSideBySideOptions(cmd)
+		renderOpts.FallbackAnnotation = dr.FallbackAnnotation
 		err := sidebyside.Render(displayA, displayB, dr.SrcBytes, dr.DstBytes, dr.Envelope, renderOpts, writer)
 		if err != nil {
 			if pager.IsBrokenPipe(err) {
@@ -1115,6 +1120,7 @@ func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB st
 		defer p.Close()
 
 		renderOpts := resolveUnifiedOptions(cmd)
+		renderOpts.FallbackAnnotation = dr.FallbackAnnotation
 		output := unified.Render(displayA, displayB, dr.SrcBytes, dr.DstBytes, dr.Envelope, renderOpts)
 		if output != "" {
 			if _, err := io.WriteString(writer, output); err != nil {

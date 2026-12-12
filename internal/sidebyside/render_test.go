@@ -268,8 +268,7 @@ func TestRender_SideBySideFallbackAnnotation(t *testing.T) {
 	dst := []byte("package main\n\nfunc main() {\n\tx := 1\n}\n")
 
 	env := &serialize.Envelope{
-		FallbackReason:     serialize.FallbackReasonParseError,
-		FallbackAnnotation: serialize.FallbackAnnotationParseError,
+		FallbackReason: serialize.FallbackReasonParseError,
 		LineAlignment: []serialize.LineAlignmentPair{
 			{LeftLine: 0, RightLine: 0},
 			{LeftLine: 1, RightLine: 1},
@@ -285,11 +284,12 @@ func TestRender_SideBySideFallbackAnnotation(t *testing.T) {
 	}
 
 	opts := RenderOptions{
-		TerminalWidth:   120,
-		ContextLines:    3,
-		LineNumbers:     true,
-		Color:           false,
-		ForceSideBySide: true,
+		TerminalWidth:      120,
+		ContextLines:       3,
+		LineNumbers:        true,
+		Color:              false,
+		ForceSideBySide:    true,
+		FallbackAnnotation: serialize.FallbackAnnotationParseError,
 	}
 
 	t.Run("DefaultEnabled", func(t *testing.T) {
