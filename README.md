@@ -222,7 +222,7 @@ MIT. See [LICENSE](LICENSE).
 The engine is based on foundational research in AST differencing, tree edit distance, and edit script generation:
 
 - [GumTree: A Complete Approach for AST Differencing](https://hal.science/hal-04855170v1/file/GumTree_simple__fine_grained__accurate_and_scalable_source_differencing.pdf), Falleri et al.
-- [Beyond GumTree](https://www.researchgate.net/publication/335498580_Beyond_GumTree_A_Hybrid_Approach_to_Generate_Edit_Scripts), Huvier et al.
+- [Beyond GumTree: A Hybrid Approach to Generate Edit Scripts](https://www.researchgate.net/publication/335498580_Beyond_GumTree_A_Hybrid_Approach_to_Generate_Edit_Scripts), Junnosuke Matsumoto, Yoshiki Higo, and Shinji Kusumoto (MSR, 2019).
 - [Simple Fast Algorithms for the Editing Distance Between Trees and Related Problems](https://doi.org/10.1137/0218082), Kaizhong Zhang and Dennis Shasha (SIAM Journal on Computing, 1989).
 - [Change Detection in Hierarchically Structured Information](https://doi.org/10.1145/235968.235970), Sudarshan S. Chawathe, Anand Rajaraman, Hector Garcia-Molina, and Jennifer Widom (ACM SIGMOD, 1996).
 - [GumTree GitHub Repository](https://github.com/GumTreeDiff/gumtree)

@@ -1,0 +1,46 @@
+{
+  "title": "diffm manual",
+  "version": "",
+  "repoUrl": "https://github.com/HarshK97/diffmantic",
+  "sections": [
+    {
+      "title": "Getting Started",
+      "pages": [
+        "quick-start",
+        "installation"
+      ]
+    },
+    {
+      "title": "Core Concepts",
+      "pages": [
+        "how-it-works",
+        "colors-and-moves",
+        "comments-and-strings"
+      ]
+    },
+    {
+      "title": "Usages",
+      "pages": [
+        "files-and-directories",
+        "git-mode",
+        "output-formats",
+        "cli-flags"
+      ]
+    },
+    {
+      "title": "Integrations",
+      "pages": [
+        "git-integration",
+        "neovim"
+      ]
+    },
+    {
+      "title": "References",
+      "pages": [
+        "supported-languages",
+        "json-schema",
+        "faq"
+      ]
+    }
+  ]
+}

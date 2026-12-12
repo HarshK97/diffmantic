@@ -1,0 +1,488 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseFrontmatter(t *testing.T) {
+	src := "---\ntitle: \"Getting Started\"\ndescription: Quick install guide\n---\n\n# Heading\nBody"
+	title, desc, body := parseFrontmatter(src)
+	if title != "Getting Started" {
+		t.Fatalf("got title %q, want %q", title, "Getting Started")
+	}
+	if desc != "Quick install guide" {
+		t.Fatalf("got description %q, want %q", desc, "Quick install guide")
+	}
+	if body != "# Heading\nBody" {
+		t.Fatalf("got body %q, want %q", body, "# Heading\nBody")
+	}
+
+	plain := "# No Frontmatter\nHello"
+	title, desc, body = parseFrontmatter(plain)
+	if title != "" || desc != "" || body != plain {
+		t.Fatalf("unexpected parse for plain markdown: title=%q desc=%q body=%q", title, desc, body)
+	}
+}
+
+func TestRelativeRoot(t *testing.T) {
+	cases := []struct {
+		slug string
+		want string
+	}{
+		{"index", ""},
+		{"git-integration", ""},
+		{"formats/json", "../"},
+		{"a/b/c", "../../"},
+	}
+	for _, tc := range cases {
+		if got := relativeRoot(tc.slug); got != tc.want {
+			t.Errorf("relativeRoot(%q) = %q, want %q", tc.slug, got, tc.want)
+		}
+	}
+}
+
+func TestBuildEndToEnd(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "in")
+	outDir := filepath.Join(tmp, "out")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content", "guides"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(inDir, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite("nav.json", `{
+		"title": "diffm manual",
+		"sections": [
+			{"title": "Start", "pages": ["index", "guides/git"]}
+		]
+	}`)
+	mustWrite("templates/layout.html", `<!doctype html>
+<html>
+<head><title>{{.PageTitle}}</title><link rel="stylesheet" href="{{.RelRoot}}static/style.css"></head>
+<body>
+<nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}{{end}}</nav>
+<main>{{.Content}}</main>
+<aside>{{range .TOC}}<a href="#{{.ID}}">{{.Title}}</a>{{end}}</aside>
+<footer>{{if .Prev}}<a rel="prev" href="{{.Prev.Href}}">{{.Prev.Title}}</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next.Href}}">{{.Next.Title}}</a>{{end}}</footer>
+</body>
+</html>`)
+	mustWrite("static/style.css", "body{margin:0}")
+	mustWrite("content/index.md", "---\ntitle: Overview\n---\n\n# Overview\n\n## Why AST Diffs\n\n```shell\ndiffm old.go new.go\n```\n")
+	mustWrite("content/guides/git.md", "# Git Setup\n\n## Pager Mode\n\nUse `diffm`.\n")
+
+	if err := build(inDir, outDir, buildOptions{}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	indexHTML, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotIndex := string(indexHTML)
+	for _, want := range []string{
+		`<title>Overview</title>`,
+		`href="static/style.css"`,
+		`<a href="index.html" aria-current="page">Overview</a>`,
+		`<a href="#why-ast-diffs">Why AST Diffs</a>`,
+		`<a rel="next" href="guides/git.html">Git Setup</a>`,
+		`<span class="code-lang">shell</span>`,
+		`data-copy-text="diffm old.go new.go"`,
+	} {
+		if !strings.Contains(gotIndex, want) {
+			t.Errorf("index.html missing %q\ngot:\n%s", want, gotIndex)
+		}
+	}
+
+	gitHTML, err := os.ReadFile(filepath.Join(outDir, "guides", "git.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotGit := string(gitHTML)
+	for _, want := range []string{
+		`<title>Git Setup</title>`,
+		`href="../static/style.css"`,
+		`<a rel="prev" href="../index.html">Overview</a>`,
+		`<a href="../guides/git.html" aria-current="page">Git Setup</a>`,
+	} {
+		if !strings.Contains(gotGit, want) {
+			t.Errorf("guides/git.html missing %q\ngot:\n%s", want, gotGit)
+		}
+	}
+
+	if _, err := os.Stat(filepath.Join(outDir, "static", "style.css")); err != nil {
+		t.Fatalf("static asset missing: %v", err)
+	}
+}
+
+func TestBuildRejectsOrphanMarkdown(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "in")
+	outDir := filepath.Join(tmp, "out")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range map[string]string{
+		"nav.json":              `{"sections":[{"title":"S","pages":["index"]}]}`,
+		"templates/layout.html": `{{.Content}}`,
+		"content/index.md":      `# Hi`,
+		"content/orphan.md":     `# Forgotten`,
+	} {
+		if err := os.WriteFile(filepath.Join(inDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := build(inDir, outDir, buildOptions{})
+	if err == nil || !strings.Contains(err.Error(), "orphan.md") {
+		t.Fatalf("expected orphan error, got %v", err)
+	}
+}
+
+func TestBuildLandingAndVersion(t *testing.T) {
+	tmp := t.TempDir()
+	cmdDir := filepath.Join(tmp, "cmd")
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+
+	for _, dir := range []string{
+		cmdDir,
+		filepath.Join(inDir, "content", "guides"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(cmdDir, "root.go"), `package cmd
+var rootCmd = &cobra.Command{
+	Use: "diffm",
+	Version: "0.18.0",
+}
+`)
+	mustWrite(filepath.Join(inDir, "nav.json"), `{
+		"title": "diffm manual",
+		"repoUrl": "https://github.com/HarshK97/diffmantic",
+		"sections": [{"title": "Manual", "pages": ["index", "guides/git"]}]
+	}`)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
+	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n")
+	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
+
+	if err := build(inDir, outDir, buildOptions{}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	landingRaw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	landing := string(landingRaw)
+	for _, want := range []string{
+		`<span class="v">v0.18.0</span>`,
+		`<code>curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh</code>`,
+		`href="manual/index.html"`,
+	} {
+		if !strings.Contains(landing, want) {
+			t.Errorf("dist/index.html missing %q\ngot:\n%s", want, landing)
+		}
+	}
+
+	manualRaw, err := os.ReadFile(filepath.Join(outDir, "manual", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manualHTML := string(manualRaw)
+	for _, want := range []string{
+		`href="../static/style.css"`,
+		`href="../index.html"`,
+		`<span class="v">v0.18.0</span>`,
+		`href="guides/git.html"`,
+	} {
+		if !strings.Contains(manualHTML, want) {
+			t.Errorf("dist/manual/index.html missing %q\ngot:\n%s", want, manualHTML)
+		}
+	}
+
+	gitRaw, err := os.ReadFile(filepath.Join(outDir, "manual", "guides", "git.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitHTML := string(gitRaw)
+	for _, want := range []string{
+		`href="../../static/style.css"`,
+		`href="../../index.html"`,
+		`href="../index.html"`,
+	} {
+		if !strings.Contains(gitHTML, want) {
+			t.Errorf("dist/manual/guides/git.html missing %q\ngot:\n%s", want, gitHTML)
+		}
+	}
+}
+
+func TestAnsiToHTML(t *testing.T) {
+	in := "\x1b[1;94m@@ -5,9 +5,16 @@\x1b[0m\n" +
+		"\x1b[90m 8 \x1b[0m\x1b[1m\x1b[36mfunc f() <T> {\x1b[0m\x1b[2m\x1b[3m\x1b[36m ↳ L22\x1b[0m\n" +
+		"\x1b[1m\x1b[33m30\x1b[0m \x1b[32m+added\x1b[39m \x1b[31m-del\x1b[0m \x1b[1m\x1b[4m\x1b[33mupd\x1b[0m \x1b[35mswap\x1b[0m"
+
+	got := ansiToHTML(in)
+	for _, want := range []string{
+		`<span class="diff-hdr diff-bold">@@ -5,9 +5,16 @@</span>`,
+		`<span class="diff-muted"> 8 </span>`,
+		`<span class="diff-move diff-bold">func f() &lt;T&gt; {</span>`,
+		`<span class="diff-move diff-dim diff-italic"> ↳ L22</span>`,
+		`<span class="diff-update diff-bold">30</span>`,
+		`<span class="diff-insert">+added</span>`,
+		`<span class="diff-delete">-del</span>`,
+		`<span class="diff-update diff-bold diff-underline">upd</span>`,
+		`<span class="diff-move-alt">swap</span>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ansiToHTML output missing %q\ngot:\n%s", want, got)
+		}
+	}
+
+	if strings.Count(got, "<span ") != strings.Count(got, "</span>") {
+		t.Fatalf("unbalanced span tags in:\n%s", got)
+	}
+}
+
+func TestBuildWithHeroDiff(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+	binPath := filepath.Join(tmp, "fake-diffm.sh")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "testdata", "hero"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(inDir, "nav.json"), `{"sections":[{"title":"Manual","pages":["index"]}]}`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<main>{{.Content}}</main>`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<pre><code>{{.HeroDiff}}</code></pre>`, 0o644)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
+	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Start\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "before.go"), "package p\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "after.go"), "package p\n", 0o644)
+	mustWrite(binPath, "#!/bin/sh\nprintf '\\033[1;94m@@ -1 +1 @@\\033[0m\\n\\033[32m+ok\\033[0m\\n'\n", 0o755)
+
+	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	want := `<pre><code><span class="diff-hdr diff-bold">@@ -1 +1 @@</span>` + "\n" + `<span class="diff-insert">+ok</span></code></pre>`
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestParseDiffmBlock(t *testing.T) {
+	fileSpec, err := parseDiffmBlock("diffm", "old: testdata/hero/before.go\nnew: testdata/hero/after.go\nformat: unified\nwidth: 84\ncmd: diffm -u a.go b.go\n")
+	if err != nil {
+		t.Fatalf("parseDiffmBlock file pair failed: %v", err)
+	}
+	if fileSpec.OldPath != "testdata/hero/before.go" || fileSpec.NewPath != "testdata/hero/after.go" ||
+		fileSpec.Format != "unified" || fileSpec.Width != 84 || fileSpec.Cmd != "diffm -u a.go b.go" {
+		t.Fatalf("unexpected fileSpec: %+v", fileSpec)
+	}
+
+	inlineSpec, err := parseDiffmBlock(`diffm lang=go format=unified cmd="diffm -u old.go new.go"`, "func a() {}\n===\nfunc b() {}\n")
+	if err != nil {
+		t.Fatalf("parseDiffmBlock inline failed: %v", err)
+	}
+	if inlineSpec.Ext != "go" || inlineSpec.Format != "unified" || inlineSpec.Cmd != "diffm -u old.go new.go" {
+		t.Fatalf("unexpected inlineSpec: %+v", inlineSpec)
+	}
+	if inlineSpec.Before != "func a() {}\n" || inlineSpec.After != "func b() {}\n" {
+		t.Fatalf("unexpected inline snippets: %q / %q", inlineSpec.Before, inlineSpec.After)
+	}
+
+	if _, err := parseDiffmBlock("diffm", "func a() {}\n===\nfunc b() {}\n"); err == nil {
+		t.Fatal("expected error when inline diffm block omits lang")
+	}
+	if _, err := parseDiffmBlock("diffm", "old: a.go\nformat: json\n"); err == nil {
+		t.Fatal("expected error for unsupported diffm format")
+	}
+}
+
+func TestBuildMarkdownDiffmBlocks(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+	binPath := filepath.Join(tmp, "fake-diffm.sh")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "testdata", "pair"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(inDir, "nav.json"), `{"sections":[{"title":"Manual","pages":["index"]}]}`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<main>{{.Content}}</main>`, 0o644)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "pair", "old.go"), "package p\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "pair", "new.go"), "package p\n", 0o644)
+	mustWrite(binPath, "#!/bin/sh\nprintf '\\033[36mMOVED %s -> %s (%s)\\033[0m\\n' \"$2\" \"$(basename \"$4\")\" \"$(basename \"$5\")\"\n", 0o755)
+	mustWrite(filepath.Join(inDir, "content", "index.md"), `# Examples
+
+`+"```diffm"+`
+old: testdata/pair/old.go
+new: testdata/pair/new.go
+`+"```"+`
+
+`+"```diffm lang=go format=unified cmd=\"diffm -u ex.go\""+`
+func oldName() {}
+===
+func newName() {}
+`+"```"+`
+`, 0o644)
+
+	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	for _, want := range []string{
+		`<div class="diffm-block">`,
+		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm old.go new.go</div>`,
+		`<pre class="diffm-pre"><code><span class="diff-move">MOVED side-by-side -&gt; old.go (new.go)</span></code></pre>`,
+		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -u ex.go</div>`,
+		`<pre class="diffm-pre"><code><span class="diff-move">MOVED unified -&gt; before.go (after.go)</span></code></pre>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("index.html missing %q\ngot:\n%s", want, got)
+		}
+	}
+}
+
+func TestBuildWithHeroDiffUnifiedAndSearchIndex(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "manual")
+	outDir := filepath.Join(tmp, "dist")
+	binPath := filepath.Join(tmp, "fake-diffm.sh")
+
+	for _, dir := range []string{
+		filepath.Join(inDir, "content"),
+		filepath.Join(inDir, "templates"),
+		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "testdata", "hero"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite := func(path, content string, perm os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite(filepath.Join(inDir, "nav.json"), `{"sections":[{"title":"Guide","pages":["intro"]}]}`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<main>{{.Content}}</main>`, 0o644)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<div class="sbs">{{.HeroDiff}}</div><div class="uni">{{.HeroDiffUnified}}</div>`, 0o644)
+	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
+	mustWrite(filepath.Join(inDir, "content", "intro.md"), "# Introduction\n\n## Move Detection\n\nTracks structural moves.\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "before.go"), "package p\n", 0o644)
+	mustWrite(filepath.Join(inDir, "testdata", "hero", "after.go"), "package p\n", 0o644)
+	mustWrite(binPath, "#!/bin/sh\nprintf '%s:%s:%s' \"$2\" \"$4\" \"$5\"\n", 0o755)
+
+	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
+		t.Fatalf("build failed: %v", err)
+	}
+
+	landingRaw, err := os.ReadFile(filepath.Join(outDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLanding := `<div class="sbs">side-by-side:before.go:after.go</div><div class="uni">unified:before.go:after.go</div>`
+	if string(landingRaw) != wantLanding {
+		t.Fatalf("landing got:\n%s\nwant:\n%s", string(landingRaw), wantLanding)
+	}
+
+	searchRaw, err := os.ReadFile(filepath.Join(outDir, "search-index.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	searchStr := string(searchRaw)
+	for _, want := range []string{
+		`window.__DIFFM_SEARCH_INDEX__=`,
+		`"title":"Introduction"`,
+		`"section":"Guide"`,
+		`"href":"manual/intro.html"`,
+		`"id":"move-detection"`,
+		`Tracks structural moves.`,
+	} {
+		if !strings.Contains(searchStr, want) {
+			t.Errorf("search-index.js missing %q\ngot:\n%s", want, searchStr)
+		}
+	}
+}

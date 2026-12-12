@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test test-unit test-e2e lint fmt coverage grammars-native clean install uninstall
+.PHONY: build manual test test-unit test-e2e lint fmt coverage grammars-native clean install uninstall
 
 ifeq ($(OS),Windows_NT)
     EXE_EXT := .exe
@@ -41,6 +41,9 @@ uninstall: ## Remove installed binary
 clean: ## Remove built binaries and coverage files
 	rm -rf diffm diffm$(EXE_EXT) dist coverage.out coverage.html
 
+manual: build ## Build static HTML landing page and manual into dist
+	cd manual && go run . -in . -out ../dist -diffm ../diffm$(EXE_EXT)
+
 test: lint test-unit test-e2e ## Run everything
 
 test-unit: ## Unit tests only
@@ -56,7 +59,7 @@ coverage: ## Coverage report
 	@echo "Full report: go tool cover -html=coverage.out -o coverage.html"
 
 lint: ## Run linter and check code formatting
-	@DIFF=$$(golangci-lint fmt --diff ./...); \
+	@DIFF=$$(golangci-lint fmt --diff ./... && cd manual && golangci-lint fmt --diff ./...); \
 	if [ -n "$$DIFF" ]; then \
 		echo "Formatting errors found:"; \
 		echo "$$DIFF"; \
@@ -65,6 +68,8 @@ lint: ## Run linter and check code formatting
 		exit 1; \
 	fi
 	golangci-lint run ./...
+	cd manual && golangci-lint run ./...
 
 fmt: ## Format all Go code
 	golangci-lint fmt ./...
+	cd manual && golangci-lint fmt ./...
