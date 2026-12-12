@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh
 
 # Install a specific release
 curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh \
-  | sh -s -- --version=v0.18.0
+  | sh -s -- --version=v0.19.0
 ```
 
 ## Homebrew
