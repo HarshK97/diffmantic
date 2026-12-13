@@ -2,9 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -43,6 +48,123 @@ func TestRelativeRoot(t *testing.T) {
 		if got := relativeRoot(tc.slug); got != tc.want {
 			t.Errorf("relativeRoot(%q) = %q, want %q", tc.slug, got, tc.want)
 		}
+	}
+}
+
+var flagRegistrationMethods = map[string]bool{
+	"String": true, "StringP": true,
+	"Bool": true, "BoolP": true,
+	"Int": true, "IntP": true,
+	"Int64": true, "Int64P": true,
+	"Uint": true, "UintP": true,
+	"Float64": true, "Float64P": true,
+	"Duration": true, "DurationP": true,
+	"StringSlice": true, "StringSliceP": true,
+	"StringArray": true, "StringArrayP": true,
+}
+
+// readCmdFlagNames extracts flag names registered through cobra/pflag calls
+// such as rootCmd.Flags().StringP("format", ...) across the cmd package.
+func readCmdFlagNames(cmdDir string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(cmdDir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+
+	var names []string
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || !flagRegistrationMethods[sel.Sel.Name] {
+				return true
+			}
+			recv, ok := sel.X.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			recvSel, ok := recv.Fun.(*ast.SelectorExpr)
+			if !ok || (recvSel.Sel.Name != "Flags" && recvSel.Sel.Name != "PersistentFlags") {
+				return true
+			}
+			if len(call.Args) == 0 {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			name, err := strconv.Unquote(lit.Value)
+			if err == nil {
+				names = append(names, name)
+			}
+			return true
+		})
+	}
+
+	slices.Sort(names)
+	return names, nil
+}
+
+func TestCLIFlagsDocumented(t *testing.T) {
+	flags, err := readCmdFlagNames(filepath.Join("..", "cmd"))
+	if err != nil {
+		t.Fatalf("read flags from cmd: %v", err)
+	}
+	if len(flags) == 0 {
+		t.Fatal("no flags discovered in cmd")
+	}
+
+	raw, err := os.ReadFile(filepath.Join("content", "cli-flags.md"))
+	if err != nil {
+		t.Fatalf("read content/cli-flags.md: %v", err)
+	}
+	doc := string(raw)
+
+	defined := make(map[string]bool, len(flags))
+	for _, name := range flags {
+		defined[name] = true
+		token := "--" + name
+		if !strings.Contains(doc, token) {
+			t.Errorf("%s is defined in cmd/ but missing from content/cli-flags.md", token)
+		}
+	}
+
+	// The reverse direction catches stale docs after a flag is renamed or removed.
+	docFlagRe := regexp.MustCompile(`--[a-z0-9][a-z0-9-]*`)
+	for _, token := range docFlagRe.FindAllString(doc, -1) {
+		name := strings.TrimPrefix(token, "--")
+		if !defined[name] {
+			t.Errorf("%s is documented in content/cli-flags.md but not defined in cmd/", token)
+		}
+	}
+}
+
+func TestVerifyASTDiffRejectsFallback(t *testing.T) {
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "fake-diffm.sh")
+	script := `#!/bin/sh
+printf '{"fallback_reason":"parse_error"}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := verifyASTDiff(bin, "", "old.go", "new.go")
+	if err == nil || !strings.Contains(err.Error(), "parse_error") {
+		t.Fatalf("expected fallback error, got %v", err)
 	}
 }
 
@@ -313,7 +435,15 @@ func TestBuildWithHeroDiff(t *testing.T) {
 	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Start\n", 0o644)
 	mustWrite(filepath.Join(inDir, "testdata", "hero", "before.go"), "package p\n", 0o644)
 	mustWrite(filepath.Join(inDir, "testdata", "hero", "after.go"), "package p\n", 0o644)
-	mustWrite(binPath, "#!/bin/sh\nprintf '\\033[1;94m@@ -1 +1 @@\\033[0m\\n\\033[32m+ok\\033[0m\\n'\n", 0o755)
+	mustWrite(binPath, `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "json" ]; then
+    printf '{"version":"v1"}'
+    exit 0
+  fi
+done
+printf '\033[1;94m@@ -1 +1 @@\033[0m\n\033[32m+ok\033[0m\n'
+`, 0o755)
 
 	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
 		t.Fatalf("build failed: %v", err)
@@ -388,7 +518,15 @@ func TestBuildMarkdownDiffmBlocks(t *testing.T) {
 	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}", 0o644)
 	mustWrite(filepath.Join(inDir, "testdata", "pair", "old.go"), "package p\n", 0o644)
 	mustWrite(filepath.Join(inDir, "testdata", "pair", "new.go"), "package p\n", 0o644)
-	mustWrite(binPath, "#!/bin/sh\nprintf '\\033[36mMOVED %s -> %s (%s)\\033[0m\\n' \"$2\" \"$(basename \"$4\")\" \"$(basename \"$5\")\"\n", 0o755)
+	mustWrite(binPath, `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "json" ]; then
+    printf '{"version":"v1"}'
+    exit 0
+  fi
+done
+printf '\033[36mMOVED %s -> %s (%s)\033[0m\n' "$2" "$(basename "$4")" "$(basename "$5")"
+`, 0o755)
 	mustWrite(filepath.Join(inDir, "content", "index.md"), `# Examples
 
 `+"```diffm"+`
@@ -456,7 +594,15 @@ func TestBuildWithHeroDiffUnifiedAndSearchIndex(t *testing.T) {
 	mustWrite(filepath.Join(inDir, "content", "intro.md"), "# Introduction\n\n## Move Detection\n\nTracks structural moves.\n", 0o644)
 	mustWrite(filepath.Join(inDir, "testdata", "hero", "before.go"), "package p\n", 0o644)
 	mustWrite(filepath.Join(inDir, "testdata", "hero", "after.go"), "package p\n", 0o644)
-	mustWrite(binPath, "#!/bin/sh\nprintf '%s:%s:%s' \"$2\" \"$4\" \"$5\"\n", 0o755)
+	mustWrite(binPath, `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "json" ]; then
+    printf '{"version":"v1"}'
+    exit 0
+  fi
+done
+printf '%s:%s:%s' "$2" "$4" "$5"
+`, 0o755)
 
 	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
 		t.Fatalf("build failed: %v", err)

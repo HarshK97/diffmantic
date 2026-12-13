@@ -7,8 +7,6 @@ package treesitter
 #cgo darwin,amd64 LDFLAGS: -L${SRCDIR}/../../native/bridge/lib/darwin_amd64
 #cgo darwin,arm64 LDFLAGS: -L${SRCDIR}/../../native/bridge/lib/darwin_arm64
 #cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../native/bridge/lib/windows_amd64
-#cgo darwin LDFLAGS: -lc++
-#cgo !darwin LDFLAGS: -lstdc++
 #cgo LDFLAGS: -L${SRCDIR}/../../native/bridge/lib -ldiffmantic_grammars
 #include "bridge.h"
 #include "../../native/bridge/src/bridge.c"

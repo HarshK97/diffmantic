@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -94,6 +95,9 @@ func renderLandingExamples(absIn string, opts buildOptions) ([]landingExample, e
 	examples := make([]landingExample, 0, len(defs))
 	for _, d := range defs {
 		exDir := filepath.Join(landingDir, d.dir)
+		if err := verifyASTDiff(bin, exDir, d.old, d.new); err != nil {
+			return nil, fmt.Errorf("verify landing example %s: %w", d.dir, err)
+		}
 		sbs, err := runDiffmHTMLInDir(bin, exDir, d.old, d.new, "side-by-side", defaultDocDiffWidth)
 		if err != nil {
 			return nil, fmt.Errorf("render landing example %s: %w", d.dir, err)
@@ -284,6 +288,10 @@ func renderHeroDiffWithFormat(absIn string, opts buildOptions, format string, wi
 		return "", err
 	}
 
+	if err := verifyASTDiff(bin, heroDir, "before.go", "after.go"); err != nil {
+		return "", err
+	}
+
 	out, err := runDiffmHTMLInDir(bin, heroDir, "before.go", "after.go", format, width)
 	if err != nil {
 		return "", err
@@ -307,6 +315,10 @@ func renderDiffmBlock(absIn string, opts buildOptions, info, body string) (strin
 		return "", err
 	}
 	defer cleanup()
+
+	if err := verifyASTDiff(bin, "", oldPath, newPath); err != nil {
+		return "", err
+	}
 
 	diffHTML, err := runDiffmHTMLInDir(bin, "", oldPath, newPath, spec.Format, spec.Width)
 	if err != nil {
@@ -506,6 +518,41 @@ func parseFenceAttrs(info string) map[string]string {
 		}
 	}
 	return attrs
+}
+
+// astDiffCheck is the minimal JSON envelope needed to detect a line-diff fallback.
+type astDiffCheck struct {
+	FallbackReason string `json:"fallback_reason"`
+}
+
+// verifyASTDiff ensures the example actually exercised AST diffing. A snippet
+// that silently falls back to a line diff would make the rendered output
+// disagree with the prose around it, so treat any fallback as a build error.
+func verifyASTDiff(bin, dir, oldPath, newPath string) error {
+	cmd := exec.Command(bin, "-f", "json", oldPath, newPath)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = cleanDiffmEnv(defaultDocDiffWidth)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("verify AST diff: %w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+
+	var check astDiffCheck
+	if err := json.Unmarshal(stdout.Bytes(), &check); err != nil {
+		return fmt.Errorf("verify AST diff: decode JSON: %w", err)
+	}
+	if check.FallbackReason != "" {
+		return fmt.Errorf(
+			"diffm fell back to line diff (%s); the example must exercise AST diffing",
+			check.FallbackReason,
+		)
+	}
+	return nil
 }
 
 func runDiffmHTMLInDir(bin, dir, oldPath, newPath, format string, width int) (string, error) {

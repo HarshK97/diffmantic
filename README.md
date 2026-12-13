@@ -114,7 +114,7 @@ Questions on parse error tolerances, automatic line-diff fallbacks, suppressed w
 
 ### Neovim
 
-[diffmantic.nvim](https://github.com/HarshK97/diffmantic.nvim) is the Neovim plugin that started this whole project. It currently ships with its own embedded alpha engine and is being migrated to use the `diffm` CLI as its backend via JSON output (see [Neovim Integration](https://diffmantic.pages.dev/manual/neovim.html)).
+[diffmantic.nvim](https://github.com/HarshK97/diffmantic.nvim) is the Neovim plugin that started this whole project. It currently ships with its own embedded alpha engine and is being migrated to use the `diffm` CLI as its backend via JSON output (see [Editors](https://diffmantic.pages.dev/manual/editors.html)).
 
 ### VS Code
 

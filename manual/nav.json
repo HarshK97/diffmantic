@@ -19,7 +19,7 @@
       ]
     },
     {
-      "title": "Usages",
+      "title": "Usage",
       "pages": [
         "files-and-directories",
         "git-mode",
@@ -31,7 +31,7 @@
       "title": "Integrations",
       "pages": [
         "git-integration",
-        "neovim"
+        "editors"
       ]
     },
     {
