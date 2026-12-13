@@ -7,6 +7,8 @@ description: Schema v1 specification for diffm -f json, --ui, and --full output.
 
 `diffm` outputs structured JSON (schema `"v1"`) for editor plugins, review tools, and custom frontends.
 
+For editor and UI plugins, use `diffm -f json --ui`. It gives you pre-resolved line alignment and highlight spans without the extra payload of raw AST `actions`. Use `--full` only when you also need the AST edit script.
+
 ## Output modes
 
 | Command | Included fields |
@@ -68,7 +70,39 @@ Each entry in `left_highlights` and `right_highlights` is serialized as a 4-elem
 | `"unsupported_language"` | File extension has no Tree-sitter grammar |
 | `"mismatched_languages"` | Left and right files have different languages |
 
-## Example (--ui)
+## Example (`--ui`)
+
+Given `before.go` and `after.go` where `sub` moves above `add` and renames parameter `a` to `x`:
+
+`before.go`:
+
+```go
+package calc
+
+func add(a, b int) int {
+	return a + b
+}
+
+func sub(a, b int) int {
+	return a - b
+}
+```
+
+`after.go`:
+
+```go
+package calc
+
+func sub(x, b int) int {
+	return x - b
+}
+
+func add(a, b int) int {
+	return a + b
+}
+```
+
+Running `diffm -f json --ui before.go after.go` produces:
 
 ```json
 {
@@ -76,14 +110,36 @@ Each entry in `left_highlights` and `right_highlights` is serialized as a 4-elem
   "line_alignment": [
     [0, 0],
     [1, 1],
-    [2, -1],
-    [-1, 2]
+    [-1, 2],
+    [-1, 3],
+    [-1, 4],
+    [-1, 5],
+    [2, 6],
+    [3, 7],
+    [4, 8],
+    [5, 9],
+    [6, -1],
+    [7, -1],
+    [8, -1],
+    [9, -1]
   ],
   "left_highlights": [
-    [2, 1, 11, "move"]
+    [6, 0, 9, "move"],
+    [6, 9, 10, "move_update"],
+    [6, 10, 24, "move"],
+    [7, 0, 8, "move"],
+    [7, 8, 9, "move_update"],
+    [7, 9, 13, "move"],
+    [8, 0, 1, "move"]
   ],
   "right_highlights": [
-    [2, 1, 7, "move"]
+    [2, 0, 9, "move"],
+    [2, 9, 10, "move_update"],
+    [2, 10, 24, "move"],
+    [3, 0, 8, "move"],
+    [3, 8, 9, "move_update"],
+    [3, 9, 13, "move"],
+    [4, 0, 1, "move"]
   ]
 }
 ```

@@ -12,6 +12,18 @@ By default, `diffm` uses `-f auto` and picks a layout based on your terminal wid
 
 You can override this any time with `-f` (`--format`), `-u`, or `DIFFM_FORMAT`.
 
+## File banner
+
+Multi-file diffs (Git and directory modes) and streamed Git diffs in `side-by-side` and `unified` mode start each file with a banner showing the file path and line stats:
+
+```text
+pkg/auth/token.go  [+12 -4 ~3]
+```
+
+- **`+N`** (green): lines added in the new file.
+- **`-N`** (red): lines removed from the old file.
+- **`~N`** (yellow): lines present on both sides that changed in place. Whitespace and style-only edits don't count here unless you pass `--show-style-changes`. When `~N` is `0`, `diffm` drops it and just prints `[+N -N]`.
+
 ## Side-by-side and hybrid mode
 
 Side-by-side (`-f side-by-side` or `-f sbs`) puts the old and new versions next to each other with aligned line numbers:

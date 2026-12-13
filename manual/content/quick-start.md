@@ -61,6 +61,9 @@ In the output above, `diffm` separates movement from edits using color:
 - **Yellow**: in-place updates (`nums` was renamed to `values` inside the moved function).
 - **Green / Red**: added and deleted code.
 - **Magenta**: a second move color used when nearby or swapped blocks move independently.
+- **Red / Green line numbers**: a line with no counterpart at that spot on the other side gets a **red** number in the old file (removed from there) or a **green** number in the new file (added there). That's why `sum` has red line numbers `13–19` on the left and green `3–9` on the right, while aligned lines stay gray.
+
+In multi-file and Git diffs, the `[+N -N ~N]` banner at the top of each file counts added, removed, and updated lines (see [File banner](output-formats.html#file-banner)).
 
 ## Diffing files
 
