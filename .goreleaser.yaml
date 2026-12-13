@@ -13,6 +13,7 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
+      - -X github.com/HarshK97/diffmantic/cmd.buildVersion={{.Version}}
     env:
       - CGO_ENABLED=1
     targets:
@@ -73,5 +74,5 @@ brews:
     install: |
       bin.install "diffm"
     test: |
-      system "#{bin}/diffm --version"
+      system "#{bin}/diffm", "--version"
 

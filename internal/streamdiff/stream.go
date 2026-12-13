@@ -523,7 +523,7 @@ func Process(in io.Reader, out io.Writer, cwd string, cfg StreamConfig) error {
 		return rErr
 	}
 	if ctx.Err() == nil && firstWorkerErr != nil {
-		return fmt.Errorf("streamdiff worker: %w", firstWorkerErr)
+		return fmt.Errorf("processing diff stream: %w", firstWorkerErr)
 	}
 	return nil
 }
@@ -791,7 +791,7 @@ func renderDiff(out io.Writer, dr *pipeline.DiffResult, h *fileHunk, cfg StreamC
 		}
 		return nil
 	case "json":
-		jsonData, err := json.MarshalIndent(dr.Envelope, "", "  ")
+		jsonData, err := json.Marshal(dr.Envelope)
 		if err != nil {
 			return err
 		}

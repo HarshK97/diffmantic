@@ -992,3 +992,22 @@ func TestRunFileDiff_GitAttributes(t *testing.T) {
 		}
 	})
 }
+
+func TestShouldColorizeHelp_FlagOverridesEnv(t *testing.T) {
+	origTermFn := isTerminalFn
+	t.Cleanup(func() {
+		isTerminalFn = origTermFn
+		resetRootCmdFlags()
+	})
+	isTerminalFn = func() bool { return true }
+
+	resetRootCmdFlags()
+	t.Setenv("DIFFM_COLOR", "always")
+	t.Setenv("NO_COLOR", "1")
+	if err := rootCmd.Flags().Set("color", "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if shouldColorizeHelp(rootCmd) {
+		t.Error("expected explicit --color=auto to override DIFFM_COLOR=always in shouldColorizeHelp")
+	}
+}
