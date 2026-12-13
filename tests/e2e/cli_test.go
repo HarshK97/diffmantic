@@ -1662,3 +1662,29 @@ func TestE2E_ShowStyleChanges(t *testing.T) {
 		t.Errorf("expected Python indentation change to appear in diff output with --show-style-changes, got:\n%s", string(outPyWithStyle))
 	}
 }
+
+func TestE2E_ExtraPositionalArgsAndCompletion(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+
+	// 3 positional args outside a Git repo should fail with an arity error, not a Git repo error.
+	cmdExtra := exec.Command(binaryPath, "a.go", "b.go", "c.go")
+	cmdExtra.Dir = tmpDir
+	outExtra, errExtra := cmdExtra.CombinedOutput()
+	if errExtra == nil {
+		t.Fatalf("expected non-zero exit for 3 positional arguments, got success:\n%s", string(outExtra))
+	}
+	if !strings.Contains(string(outExtra), "expected at most 2 arguments, got 3") {
+		t.Errorf("expected arity error for 3 positional arguments, got:\n%s", string(outExtra))
+	}
+
+	cmdComp := exec.Command(binaryPath, "completion", "zsh")
+	cmdComp.Dir = tmpDir
+	outComp, errComp := cmdComp.CombinedOutput()
+	if errComp != nil {
+		t.Fatalf("expected clean exit for 'diffm completion zsh', got: %v\n%s", errComp, string(outComp))
+	}
+	if !strings.Contains(string(outComp), "#compdef diffm") {
+		t.Errorf("expected zsh completion script header, got:\n%s", string(outComp))
+	}
+}
