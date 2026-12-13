@@ -1499,7 +1499,7 @@ button:focus-visible {
   align-items: center;
   gap: 14px;
   min-width: 0;
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
   font-size: 16px;
   font-weight: 600;
   line-height: 22px;

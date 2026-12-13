@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh
 
 # Install a specific release
 curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh \
-  | sh -s -- --version=v0.19.0
+  | sh -s -- --version={{.Version}}
 ```
 
 ## Homebrew
@@ -33,14 +33,14 @@ brew install HarshK97/tap/diffmantic
 
 ## Prebuilt binaries
 
-Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are available on the [GitHub Releases](https://github.com/HarshK97/diffmantic/releases) page.
+Prebuilt archives for Linux (`amd64`, `arm64`), macOS (`amd64`, `arm64`), and Windows (`amd64`) are available on the [GitHub Releases](https://github.com/HarshK97/diffmantic/releases) page.
 
 - **Linux / macOS**: Extract the archive and move `diffm` to a directory on your `$PATH` (such as `~/.local/bin` or `/usr/local/bin`).
 - **Windows**: Download the Windows `.zip` archive, extract `diffm.exe` to a folder (for example `%LOCALAPPDATA%\Programs\diffm\`), and add that folder to your user `Path` environment variable.
 
 ## Build from source
 
-Building from source requires **Go 1.25+** and a **C compiler** (`gcc` or `clang`) for the native Tree-sitter bridge.
+Building from source requires **Go 1.25+**, a **C compiler** (`gcc` or `clang`), **git**, and **ar** for the native Tree-sitter bridge.
 
 ```shell
 git clone https://github.com/HarshK97/diffmantic.git
