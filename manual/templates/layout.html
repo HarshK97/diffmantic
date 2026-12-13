@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}} - {{.SiteTitle}}</title>
   {{if .Description}}<meta name="description" content="{{.Description}}">{{end}}
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="{{.PageTitle}} - {{.SiteTitle}}">
+  {{if .Description}}<meta property="og:description" content="{{.Description}}">{{end}}
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="{{.PageTitle}} - {{.SiteTitle}}">
+  {{if .Description}}<meta name="twitter:description" content="{{.Description}}">{{end}}
   <link rel="icon" type="image/svg+xml" href="{{.RelRoot}}static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -132,7 +138,7 @@
     <div class="search-dialog">
       <div class="search-input-wrap">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="16.5" y1="16.5" x2="21" y2="21"></line></svg>
-        <input type="search" id="search-input" class="search-input" placeholder="Search manual..." autocomplete="off" spellcheck="false">
+        <input type="search" id="search-input" class="search-input" placeholder="Search manual..." autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="search-results">
         <button type="button" class="search-esc" id="search-close" aria-label="Close search">ESC</button>
       </div>
       <div class="search-results" id="search-results" role="listbox"></div>
@@ -176,6 +182,11 @@
         document.body.classList.toggle('nav-drawer-open', open);
         navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
         backdrop.hidden = !open;
+        if (open && closeBtn) {
+          closeBtn.focus();
+        } else if (!open && sidebar.contains(document.activeElement)) {
+          navToggle.focus();
+        }
       }
 
       if (navToggle) navToggle.addEventListener('click', function () { setDrawer(!sidebar.classList.contains('is-open')); });
@@ -228,14 +239,20 @@
         var q = raw.trim().toLowerCase();
         var index = window.__DIFFM_SEARCH_INDEX__ || [];
         if (!q) {
-          resultsEl.innerHTML = index.slice(0, 8).map(function (entry, i) {
-            return '<a class="search-item' + (i === 0 ? ' is-selected' : '') + '" href="' + relRoot + entry.href + '">' +
+          var defaults = index.slice(0, 8);
+          resultsEl.innerHTML = defaults.map(function (entry, i) {
+            return '<a id="search-opt-' + i + '" role="option" aria-selected="' + (i === 0 ? 'true' : 'false') + '" class="search-item' + (i === 0 ? ' is-selected' : '') + '" href="' + relRoot + entry.href + '">' +
               '<span class="search-item-section">' + escapeHTML(entry.section) + '</span>' +
               '<span class="search-item-title">' + escapeHTML(entry.title) + '</span>' +
               (entry.description ? '<span class="search-item-snippet">' + escapeHTML(entry.description) + '</span>' : '') +
               '</a>';
           }).join('');
-          activeIdx = index.length ? 0 : -1;
+          activeIdx = defaults.length ? 0 : -1;
+          if (defaults.length) {
+            searchInput.setAttribute('aria-activedescendant', 'search-opt-0');
+          } else {
+            searchInput.removeAttribute('aria-activedescendant');
+          }
           return;
         }
 
@@ -266,20 +283,25 @@
         if (!top.length) {
           resultsEl.innerHTML = '<div class="search-empty">No matching sections for "' + escapeHTML(raw.trim()) + '".</div>';
           activeIdx = -1;
+          searchInput.removeAttribute('aria-activedescendant');
           return;
         }
         resultsEl.innerHTML = top.map(function (h, i) {
-          return '<a class="search-item' + (i === 0 ? ' is-selected' : '') + '" href="' + relRoot + h.href + '">' +
+          return '<a id="search-opt-' + i + '" role="option" aria-selected="' + (i === 0 ? 'true' : 'false') + '" class="search-item' + (i === 0 ? ' is-selected' : '') + '" href="' + relRoot + h.href + '">' +
             '<span class="search-item-section">' + escapeHTML(h.section) + '</span>' +
             '<span class="search-item-title">' + highlight(h.title, q) + '</span>' +
             (h.snippet ? '<span class="search-item-snippet">' + highlight(h.snippet, q) + '</span>' : '') +
             '</a>';
         }).join('');
         activeIdx = 0;
+        searchInput.setAttribute('aria-activedescendant', 'search-opt-0');
       }
+
+      var lastFocusedEl = null;
 
       function openSearch() {
         if (!modal) return;
+        lastFocusedEl = document.activeElement;
         setDrawer(false);
         modal.hidden = false;
         document.body.classList.add('search-open');
@@ -292,6 +314,12 @@
         if (!modal) return;
         modal.hidden = true;
         document.body.classList.remove('search-open');
+        if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') {
+          lastFocusedEl.focus();
+        } else if (openBtn) {
+          openBtn.focus();
+        }
+        lastFocusedEl = null;
       }
 
       if (openBtn) openBtn.addEventListener('click', openSearch);
@@ -315,8 +343,34 @@
           } else {
             return;
           }
-          items.forEach(function (el, idx) { el.classList.toggle('is-selected', idx === activeIdx); });
-          items[activeIdx].scrollIntoView({ block: 'nearest' });
+          items.forEach(function (el, idx) {
+            var sel = idx === activeIdx;
+            el.classList.toggle('is-selected', sel);
+            el.setAttribute('aria-selected', sel ? 'true' : 'false');
+          });
+          if (activeIdx >= 0 && items[activeIdx]) {
+            searchInput.setAttribute('aria-activedescendant', items[activeIdx].id);
+            items[activeIdx].scrollIntoView({ block: 'nearest' });
+          }
+        });
+      }
+
+      if (modal) {
+        modal.addEventListener('keydown', function (e) {
+          if (e.key !== 'Tab' || modal.hidden) return;
+          var focusables = Array.prototype.slice.call(modal.querySelectorAll('input, button, a[href]')).filter(function (el) {
+            return !el.disabled && el.offsetParent !== null;
+          });
+          if (!focusables.length) return;
+          var first = focusables[0];
+          var last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
         });
       }
 

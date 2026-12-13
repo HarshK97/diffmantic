@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>diffm: Stop diffing text. Start diffing structure.</title>
   <meta name="description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="diffmantic — Stop diffing text. Start diffing structure.">
+  <meta property="og:description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="diffmantic — Stop diffing text. Start diffing structure.">
+  <meta name="twitter:description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
   <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -24,10 +30,10 @@
             <div class="hero-actions">
               <div class="install-wrap">
                 <div class="install-tabs" role="tablist" aria-label="Install method">
-                  <button type="button" class="install-tab is-active" role="tab" aria-selected="true" data-install-cmd="{{.InstallCmd}}">curl</button>
-                  <button type="button" class="install-tab" role="tab" aria-selected="false" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
+                  <button type="button" class="install-tab is-active" role="tab" aria-selected="true" tabindex="0" data-install-cmd="{{.InstallCmd}}">curl</button>
+                  <button type="button" class="install-tab" role="tab" aria-selected="false" tabindex="-1" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
                 </div>
-                <div class="install-box">
+                <div class="install-box" role="tabpanel">
                   <div class="install-cmd">
                     <span class="install-prompt" aria-hidden="true">$</span>
                     <code id="install-cmd-text">{{.InstallCmd}}</code>
@@ -204,16 +210,31 @@
     (function () {
       var cmdText = document.getElementById('install-cmd-text');
       var copyBtn = document.getElementById('install-copy-btn');
-      document.querySelectorAll('.install-tab').forEach(function (tab) {
+      var installTabs = Array.prototype.slice.call(document.querySelectorAll('.install-tab'));
+      function selectInstallTab(tab, focusTab) {
+        var cmd = tab.getAttribute('data-install-cmd') || '';
+        installTabs.forEach(function (t) {
+          var active = t === tab;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+          t.setAttribute('tabindex', active ? '0' : '-1');
+        });
+        if (cmdText) cmdText.textContent = cmd;
+        if (copyBtn) copyBtn.setAttribute('data-copy-text', cmd);
+        if (focusTab) tab.focus();
+      }
+      installTabs.forEach(function (tab, idx) {
         tab.addEventListener('click', function () {
-          var cmd = tab.getAttribute('data-install-cmd') || '';
-          document.querySelectorAll('.install-tab').forEach(function (t) {
-            var active = t === tab;
-            t.classList.toggle('is-active', active);
-            t.setAttribute('aria-selected', active ? 'true' : 'false');
-          });
-          if (cmdText) cmdText.textContent = cmd;
-          if (copyBtn) copyBtn.setAttribute('data-copy-text', cmd);
+          selectInstallTab(tab, false);
+        });
+        tab.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            selectInstallTab(installTabs[(idx + 1) % installTabs.length], true);
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            selectInstallTab(installTabs[(idx - 1 + installTabs.length) % installTabs.length], true);
+          }
         });
       });
 

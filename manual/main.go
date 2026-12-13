@@ -242,7 +242,7 @@ func build(inDir, outDir string, opts buildOptions) error {
 	md := newMarkdownEngine(absIn, opts)
 	pages := make(map[string]*pageMeta, len(orderedSlugs))
 	for _, slug := range orderedSlugs {
-		page, err := loadAndRenderPage(md, filepath.Join(absIn, "content"), slug)
+		page, err := loadAndRenderPage(md, filepath.Join(absIn, "content"), slug, manifest.Version)
 		if err != nil {
 			return err
 		}
@@ -368,7 +368,7 @@ func newMarkdownEngine(absIn string, opts buildOptions) goldmark.Markdown {
 	)
 }
 
-func loadAndRenderPage(md goldmark.Markdown, contentDir, slug string) (*pageMeta, error) {
+func loadAndRenderPage(md goldmark.Markdown, contentDir, slug, version string) (*pageMeta, error) {
 	srcPath := filepath.Join(contentDir, filepath.FromSlash(slug)+".md")
 	raw, err := os.ReadFile(srcPath)
 	if err != nil {
@@ -376,6 +376,9 @@ func loadAndRenderPage(md goldmark.Markdown, contentDir, slug string) (*pageMeta
 	}
 
 	title, desc, body := parseFrontmatter(string(raw))
+	if version != "" {
+		body = strings.ReplaceAll(body, "{{.Version}}", version)
+	}
 	bodyBytes := []byte(body)
 	doc := md.Parser().Parse(text.NewReader(bodyBytes))
 

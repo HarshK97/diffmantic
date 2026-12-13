@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -198,7 +200,7 @@ var rootCmd = &cobra.Command{
 	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
 	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
 	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
-	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n")
+	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n\nInstall {{.Version}}.\n")
 	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
 
 	if err := build(inDir, outDir, buildOptions{}); err != nil {
@@ -229,6 +231,7 @@ var rootCmd = &cobra.Command{
 		`href="../static/style.css"`,
 		`href="../index.html"`,
 		`<span class="v">v0.18.0</span>`,
+		`Install v0.18.0.`,
 		`href="guides/git.html"`,
 	} {
 		if !strings.Contains(manualHTML, want) {
@@ -483,6 +486,57 @@ func TestBuildWithHeroDiffUnifiedAndSearchIndex(t *testing.T) {
 	} {
 		if !strings.Contains(searchStr, want) {
 			t.Errorf("search-index.js missing %q\ngot:\n%s", want, searchStr)
+		}
+	}
+}
+
+func TestContentNavAndLinksIntegrity(t *testing.T) {
+	navRaw, err := os.ReadFile("nav.json")
+	if err != nil {
+		t.Fatalf("read nav.json: %v", err)
+	}
+	var nav navManifest
+	if err := json.Unmarshal(navRaw, &nav); err != nil {
+		t.Fatalf("parse nav.json: %v", err)
+	}
+
+	knownHTML := map[string]bool{
+		"index.html":    true,
+		"../index.html": true,
+	}
+	for _, sec := range nav.Sections {
+		for _, slug := range sec.Pages {
+			mdPath := filepath.Join("content", slug+".md")
+			if _, err := os.Stat(mdPath); err != nil {
+				t.Errorf("nav.json references %q, but %s is missing: %v", slug, mdPath, err)
+			}
+			knownHTML[slug+".html"] = true
+		}
+	}
+
+	mdFiles, err := filepath.Glob(filepath.Join("content", "*.md"))
+	if err != nil {
+		t.Fatalf("glob content/*.md: %v", err)
+	}
+	if len(mdFiles) == 0 {
+		t.Fatal("expected markdown files in content/")
+	}
+
+	linkRe := regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	for _, mdPath := range mdFiles {
+		raw, err := os.ReadFile(mdPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", mdPath, err)
+		}
+		for _, m := range linkRe.FindAllStringSubmatch(string(raw), -1) {
+			href := m[1]
+			if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") || strings.HasPrefix(href, "#") {
+				continue
+			}
+			target, _, _ := strings.Cut(href, "#")
+			if strings.HasSuffix(target, ".html") && !knownHTML[target] {
+				t.Errorf("%s has broken internal link %q", mdPath, href)
+			}
 		}
 	}
 }
