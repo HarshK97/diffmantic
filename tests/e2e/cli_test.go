@@ -1687,4 +1687,15 @@ func TestE2E_ExtraPositionalArgsAndCompletion(t *testing.T) {
 	if !strings.Contains(string(outComp), "#compdef diffm") {
 		t.Errorf("expected zsh completion script header, got:\n%s", string(outComp))
 	}
+
+	// Invalid --color mode should fail with a clear error.
+	cmdBadColor := exec.Command(binaryPath, "--color=bogus")
+	cmdBadColor.Dir = tmpDir
+	outBadColor, errBadColor := cmdBadColor.CombinedOutput()
+	if errBadColor == nil {
+		t.Fatalf("expected non-zero exit for --color=bogus, got success:\n%s", string(outBadColor))
+	}
+	if !strings.Contains(string(outBadColor), "unsupported color mode") {
+		t.Errorf("expected 'unsupported color mode' error, got:\n%s", string(outBadColor))
+	}
 }

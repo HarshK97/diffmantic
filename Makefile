@@ -48,6 +48,7 @@ test: lint test-unit test-e2e ## Run everything
 
 test-unit: ## Unit tests only
 	$(TEST_RUNNER) ./internal/... -count=1
+	cd manual && $(TEST_RUNNER) ./... -count=1
 
 test-e2e: ## E2E CLI tests
 	$(TEST_RUNNER) ./tests/e2e/ -count=1 -v

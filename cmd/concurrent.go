@@ -64,7 +64,10 @@ func processDiffJob(ctx context.Context, j *diffJob, diffOpts pipeline.DiffOptio
 	rc.writer = &buf
 
 	if j.isBinary {
-		renderBinaryDiff(j.displayA, j.displayB, rc)
+		if err := renderBinaryDiff(j.displayA, j.displayB, rc); err != nil {
+			j.err = err
+			return
+		}
 		j.out, j.rendered = buf.Bytes(), true
 		return
 	}

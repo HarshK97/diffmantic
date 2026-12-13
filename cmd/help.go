@@ -341,19 +341,23 @@ func isShortHelp() bool {
 // regardless of where they sit in the command line.
 func shouldColorizeHelp(cmd *cobra.Command) bool {
 	colorMode := "auto"
+	colorExplicit := false
 	if cmd != nil && cmd.Flags().Changed("color") {
 		if val, err := cmd.Flags().GetString("color"); err == nil && val != "" {
 			colorMode = val
+			colorExplicit = true
 		}
 	}
 	for i, arg := range os.Args[1:] {
 		if arg == "--color" && i+2 < len(os.Args) {
 			colorMode = os.Args[i+2]
+			colorExplicit = true
 		} else if val, ok := strings.CutPrefix(arg, "--color="); ok {
 			colorMode = val
+			colorExplicit = true
 		}
 	}
-	if colorMode == "auto" {
+	if !colorExplicit {
 		colorMode = getEnvString("DIFFM_COLOR", "auto")
 	}
 	switch colorMode {
@@ -365,7 +369,7 @@ func shouldColorizeHelp(cmd *cobra.Command) bool {
 		if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 			return false
 		}
-		return isTerminal(os.Stdout)
+		return isTerminalFn()
 	}
 }
 

@@ -117,6 +117,12 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 			os.Exit(1)
 		}
 
+		colorMode := rawColorMode(cmd)
+		if !slices.Contains(validColorModes, colorMode) {
+			fmt.Fprintf(os.Stderr, "Error: unsupported color mode %q. Supported modes: always, never, auto\n", colorMode)
+			os.Exit(1)
+		}
+
 		ignoreComments, _ := cmd.Flags().GetBool("ignore-comments")
 		if !cmd.Flags().Changed("ignore-comments") {
 			ignoreComments = getEnvBool("DIFFM_IGNORE_COMMENTS", false)
@@ -252,11 +258,11 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 
 			// Neither arg is a git ref; report stat errors for missing files
 			if errA != nil && argA != os.DevNull {
-				fmt.Fprintf(os.Stderr, "Error: statting %s: %v\n", argA, errA)
+				fmt.Fprintf(os.Stderr, "Error: accessing %s: %v\n", argA, errA)
 				os.Exit(1)
 			}
 			if errB != nil && argB != os.DevNull {
-				fmt.Fprintf(os.Stderr, "Error: statting %s: %v\n", argB, errB)
+				fmt.Fprintf(os.Stderr, "Error: accessing %s: %v\n", argB, errB)
 				os.Exit(1)
 			}
 		}
@@ -297,9 +303,12 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 }
 
 var (
-	validFormats  = []string{"side-by-side", "unified", "json", "actions"}
-	termFdWidthFn = defaultTerminalFdWidth
-	isTerminalFn  = func() bool { return isTerminal(os.Stdout) }
+	// buildVersion is optionally injected at link time via -ldflags "-X github.com/HarshK97/diffmantic/cmd.buildVersion=...".
+	buildVersion    string
+	validFormats    = []string{"side-by-side", "unified", "json", "actions"}
+	validColorModes = []string{"always", "never", "auto"}
+	termFdWidthFn   = defaultTerminalFdWidth
+	isTerminalFn    = func() bool { return isTerminal(os.Stdout) }
 )
 
 func normalizeFormat(f string) string {
@@ -384,8 +393,7 @@ type renderConfig struct {
 // renderDiffResult writes a single diff result to writer in the requested format.
 func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pipeline.DiffResult, rc renderConfig) error {
 	if dr.IsBinary {
-		renderBinaryDiff(srcFile, dstFile, rc)
-		return nil
+		return renderBinaryDiff(srcFile, dstFile, rc)
 	}
 
 	switch rc.format {
@@ -446,13 +454,14 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 		} else {
 			jsonData, err = json.MarshalIndent(dr.Envelope, "", "  ")
 		}
-		if err == nil {
-			if _, err := rc.writer.Write(jsonData); err != nil {
-				return err
-			}
-			if _, err := rc.writer.Write([]byte("\n")); err != nil {
-				return err
-			}
+		if err != nil {
+			return err
+		}
+		if _, err := rc.writer.Write(jsonData); err != nil {
+			return err
+		}
+		if _, err := rc.writer.Write([]byte("\n")); err != nil {
+			return err
 		}
 	case "actions":
 		if _, err := fmt.Fprintf(rc.writer, "Diffing  %s  →  %s\n\n", srcFile, dstFile); err != nil {
@@ -495,19 +504,25 @@ func renderFileBannerForResult(srcFile, dstFile string, srcBytes, dstBytes []byt
 }
 
 // renderBinaryDiff prints the "Binary files ... differ" notice for the active format.
-func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) {
+func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) error {
 	bannerPath := resolveBannerPath(srcFile, dstFile)
 	switch rc.format {
 	case "side-by-side":
 		if rc.showBanner {
-			_ = renderutil.RenderFileBanner(bannerPath, 0, 0, 0, "", rc.sbsOpts.Color, rc.writer)
+			if err := renderutil.RenderFileBanner(bannerPath, 0, 0, 0, "", rc.sbsOpts.Color, rc.writer); err != nil {
+				return err
+			}
 		}
-		_, _ = fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
+		_, err := fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
+		return err
 	case "unified":
 		if rc.showBanner {
-			_ = renderutil.RenderFileBanner(bannerPath, 0, 0, 0, "", rc.unifiedOpts.Color, rc.writer)
+			if err := renderutil.RenderFileBanner(bannerPath, 0, 0, 0, "", rc.unifiedOpts.Color, rc.writer); err != nil {
+				return err
+			}
 		}
-		_, _ = fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
+		_, err := fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
+		return err
 	case "json":
 		env := &serialize.Envelope{
 			Version:  serialize.SchemaVersion,
@@ -520,13 +535,19 @@ func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) {
 		} else {
 			jsonData, err = json.MarshalIndent(env, "", "  ")
 		}
-		if err == nil {
-			_, _ = rc.writer.Write(jsonData)
-			_, _ = rc.writer.Write([]byte("\n"))
+		if err != nil {
+			return err
 		}
+		if _, err := rc.writer.Write(jsonData); err != nil {
+			return err
+		}
+		_, err = rc.writer.Write([]byte("\n"))
+		return err
 	case "actions":
-		_, _ = fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
+		_, err := fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
+		return err
 	}
+	return nil
 }
 
 // runGitMode diffs Git revisions or working tree changes, returning true if any file had errors.
@@ -828,13 +849,16 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 	return hadErrors
 }
 
-func resolveColorMode(cmd *cobra.Command) bool {
+func rawColorMode(cmd *cobra.Command) string {
 	colorFlag, _ := cmd.Flags().GetString("color")
 	if !cmd.Flags().Changed("color") {
 		colorFlag = getEnvString("DIFFM_COLOR", "auto")
 	}
+	return colorFlag
+}
 
-	switch colorFlag {
+func resolveColorMode(cmd *cobra.Command) bool {
+	switch rawColorMode(cmd) {
 	case "always":
 		return true
 	case "never":
@@ -1151,18 +1175,54 @@ func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB st
 			fmt.Fprintf(os.Stderr, "Error: serializing JSON: %v\n", err)
 			return true
 		}
-		_, _ = os.Stdout.Write(jsonData)
-		_, _ = os.Stdout.Write([]byte("\n"))
+		if _, err := os.Stdout.Write(jsonData); err != nil {
+			if pager.IsBrokenPipe(err) {
+				return false
+			}
+			fmt.Fprintf(os.Stderr, "Error: writing JSON output: %v\n", err)
+			return true
+		}
+		if _, err := os.Stdout.Write([]byte("\n")); err != nil {
+			if pager.IsBrokenPipe(err) {
+				return false
+			}
+			fmt.Fprintf(os.Stderr, "Error: writing newline: %v\n", err)
+			return true
+		}
 	case "actions":
 		p, writer := pager.Start(noPager)
 		defer p.Close()
 		if dr.IsBinary {
-			_, _ = fmt.Fprintf(writer, "Binary files %s and %s differ\n", displayA, displayB)
+			if _, err := fmt.Fprintf(writer, "Binary files %s and %s differ\n", displayA, displayB); err != nil {
+				if pager.IsBrokenPipe(err) {
+					return false
+				}
+				fmt.Fprintf(os.Stderr, "Error: writing output: %v\n", err)
+				return true
+			}
 			return false
 		}
-		_, _ = fmt.Fprintf(writer, "Diffing  %s  →  %s\n\n", displayA, displayB)
-		_ = engine.FprintMappings(writer, dr.MatchResult)
-		_ = actions.FprintActions(writer, dr.EditScript)
+		if _, err := fmt.Fprintf(writer, "Diffing  %s  →  %s\n\n", displayA, displayB); err != nil {
+			if pager.IsBrokenPipe(err) {
+				return false
+			}
+			fmt.Fprintf(os.Stderr, "Error: writing output: %v\n", err)
+			return true
+		}
+		if err := engine.FprintMappings(writer, dr.MatchResult); err != nil {
+			if pager.IsBrokenPipe(err) {
+				return false
+			}
+			fmt.Fprintf(os.Stderr, "Error: writing mappings: %v\n", err)
+			return true
+		}
+		if err := actions.FprintActions(writer, dr.EditScript); err != nil {
+			if pager.IsBrokenPipe(err) {
+				return false
+			}
+			fmt.Fprintf(os.Stderr, "Error: writing actions: %v\n", err)
+			return true
+		}
 	}
 	return false
 }
@@ -1215,7 +1275,7 @@ func runStreamMode(
 	repoRoot := cmp.Or(git.FindRepoRoot("."), ".")
 
 	if err := streamdiff.Process(os.Stdin, writer, repoRoot, cfg); err != nil && !pager.IsBrokenPipe(err) {
-		fmt.Fprintf(os.Stderr, "Error: processing diff stream: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return true
 	}
 	return false
@@ -1314,6 +1374,9 @@ func RootCmd() *cobra.Command {
 }
 
 func init() {
+	if buildVersion != "" {
+		rootCmd.Version = strings.TrimPrefix(buildVersion, "v")
+	}
 	rootCmd.Flags().StringP("format", "f", "", "Output format: side-by-side, unified (or -u), json, actions, auto (default: auto, side-by-side if width >= 120)")
 	rootCmd.Flags().BoolP("unified", "u", false, "Generate unified diff output (equivalent to -f unified)")
 	rootCmd.Flags().BoolP("ignore-comments", "C", false, "Ignore all comments when diffing")
