@@ -264,6 +264,15 @@ func TestResolveColorMode(t *testing.T) {
 			isTerm:   false,
 			want:     true,
 		},
+		{
+			name:    "explicit --color=always overrides NO_COLOR",
+			noColor: "1",
+			isTerm:  true,
+			setupCmd: func(cmd *cobra.Command) {
+				_ = cmd.Flags().Set("color", "always")
+			},
+			want: true,
+		},
 	}
 
 	for _, tt := range tests {

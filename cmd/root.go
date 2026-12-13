@@ -180,6 +180,11 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 			return
 		}
 
+		if len(args) > 2 {
+			fmt.Fprintf(os.Stderr, "Error: expected at most 2 arguments, got %d\n", len(args))
+			os.Exit(1)
+		}
+
 		// Two args: diff two files directly, or compare revisions/paths if in a git repo.
 		if len(args) == 2 {
 			argA, argB := args[0], args[1]
