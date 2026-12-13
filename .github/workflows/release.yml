@@ -89,3 +89,59 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+
+  verify-install:
+    name: Verify Install (${{ matrix.os }})
+    needs: release
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout install script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install released binary via install.sh
+        shell: bash
+        run: |
+          INSTALL_DIR="$RUNNER_TEMP/diffm-bin"
+          sh ./install.sh --dir="$INSTALL_DIR" --version="${GITHUB_REF_NAME}"
+          echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+
+      - name: Smoke test installed diffm binary
+        shell: bash
+        run: |
+          EXPECTED_VERSION="${GITHUB_REF_NAME#v}"
+          ACTUAL_OUTPUT=$(diffm --version)
+          ACTUAL_VERSION=$(echo "$ACTUAL_OUTPUT" | awk '{print $NF}')
+          echo "Installed: $ACTUAL_OUTPUT"
+          if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
+            echo "::error::Expected version $EXPECTED_VERSION, got $ACTUAL_VERSION"
+            exit 1
+          fi
+
+          WORK_DIR="$RUNNER_TEMP/diffm-smoke"
+          mkdir -p "$WORK_DIR"
+          cat <<'EOF' > "$WORK_DIR/before.go"
+          package main
+
+          func add(a, b int) int {
+              return a + b
+          }
+          EOF
+          cat <<'EOF' > "$WORK_DIR/after.go"
+          package main
+
+          func add(x, y int) int {
+              return x + y
+          }
+          EOF
+
+          diffm --no-pager -u "$WORK_DIR/before.go" "$WORK_DIR/after.go"
+          diffm --no-pager -f json --ui "$WORK_DIR/before.go" "$WORK_DIR/after.go" | grep -q '"version"'
