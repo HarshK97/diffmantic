@@ -31,6 +31,7 @@ type diffBlockSpec struct {
 	Format  string
 	Width   int
 	Cmd     string
+	KeepSBS bool
 }
 
 func isDiffmFence(info string) bool {
@@ -334,14 +335,46 @@ func renderDiffmBlock(absIn string, opts buildOptions, info, body string) (strin
 		cmdLabel = "diffm " + flagPart + filepath.Base(oldPath) + " " + filepath.Base(newPath)
 	}
 
+	writeBlock := func(b *strings.Builder, extraClass, cmd, bodyHTML string) {
+		b.WriteString(`<div class="diffm-block`)
+		if extraClass != "" {
+			b.WriteByte(' ')
+			b.WriteString(extraClass)
+		}
+		b.WriteString(`">`)
+		b.WriteString(`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> `)
+		b.WriteString(html.EscapeString(cmd))
+		b.WriteString(`</div>`)
+		b.WriteString(`<pre class="diffm-pre"><code>`)
+		b.WriteString(bodyHTML)
+		b.WriteString(`</code></pre></div>` + "\n")
+	}
+
 	var b strings.Builder
-	b.WriteString(`<div class="diffm-block">`)
-	b.WriteString(`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> `)
-	b.WriteString(html.EscapeString(cmdLabel))
-	b.WriteString(`</div>`)
-	b.WriteString(`<pre class="diffm-pre"><code>`)
-	b.WriteString(diffHTML)
-	b.WriteString(`</code></pre></div>` + "\n")
+	if spec.Format == "side-by-side" && !spec.KeepSBS {
+		uniHTML, err := runDiffmHTMLInDir(bin, "", oldPath, newPath, "unified", defaultHeroUnifiedWidth)
+		if err != nil {
+			return "", err
+		}
+		uniCmd := "diffm -u " + filepath.Base(oldPath) + " " + filepath.Base(newPath)
+		if spec.Cmd != "" {
+			uniCmd = spec.Cmd
+			for _, flag := range []string{"-f sbs", "-f side-by-side", "--format=sbs", "--format=side-by-side", "--format sbs", "--format side-by-side"} {
+				if replaced, ok := strings.CutPrefix(uniCmd, "diffm "+flag+" "); ok {
+					uniCmd = "diffm -u " + replaced
+					break
+				}
+			}
+			if uniCmd == spec.Cmd && strings.HasPrefix(uniCmd, "diffm ") && !strings.Contains(uniCmd, " -u") {
+				uniCmd = "diffm -u " + strings.TrimPrefix(uniCmd, "diffm ")
+			}
+		}
+		writeBlock(&b, "diffm-block-sbs", cmdLabel, diffHTML)
+		writeBlock(&b, "diffm-block-unified", uniCmd, uniHTML)
+		return b.String(), nil
+	}
+
+	writeBlock(&b, "", cmdLabel, diffHTML)
 	return b.String(), nil
 }
 
@@ -459,6 +492,12 @@ func applyDiffmAttr(spec *diffBlockSpec, k, v string) error {
 		spec.Width = n
 	case "cmd":
 		spec.Cmd = v
+	case "keep-sbs":
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("invalid diffm keep-sbs %q", v)
+		}
+		spec.KeepSBS = b
 	default:
 		return fmt.Errorf("unknown diffm attribute %q", k)
 	}

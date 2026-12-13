@@ -487,6 +487,9 @@ func TestParseDiffmBlock(t *testing.T) {
 	if _, err := parseDiffmBlock("diffm", "old: a.go\nformat: json\n"); err == nil {
 		t.Fatal("expected error for unsupported diffm format")
 	}
+	if _, err := parseDiffmBlock("diffm keep-sbs=invalid", "old: a.go\nnew: b.go\n"); err == nil {
+		t.Fatal("expected error for invalid keep-sbs value")
+	}
 }
 
 func TestBuildMarkdownDiffmBlocks(t *testing.T) {
@@ -539,6 +542,12 @@ func oldName() {}
 ===
 func newName() {}
 `+"```"+`
+
+`+"```diffm lang=go keep-sbs=true cmd=\"diffm -f sbs keep.go\""+`
+func keepOld() {}
+===
+func keepNew() {}
+`+"```"+`
 `, 0o644)
 
 	if err := build(inDir, outDir, buildOptions{DiffmBin: binPath}); err != nil {
@@ -551,15 +560,23 @@ func newName() {}
 	}
 	got := string(raw)
 	for _, want := range []string{
-		`<div class="diffm-block">`,
+		`<div class="diffm-block diffm-block-sbs">`,
 		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm old.go new.go</div>`,
 		`<pre class="diffm-pre"><code><span class="diff-move">MOVED side-by-side -&gt; old.go (new.go)</span></code></pre>`,
+		`<div class="diffm-block diffm-block-unified">`,
+		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -u old.go new.go</div>`,
+		`<pre class="diffm-pre"><code><span class="diff-move">MOVED unified -&gt; old.go (new.go)</span></code></pre>`,
+		`<div class="diffm-block">`,
 		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -u ex.go</div>`,
 		`<pre class="diffm-pre"><code><span class="diff-move">MOVED unified -&gt; before.go (after.go)</span></code></pre>`,
+		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -f sbs keep.go</div>`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("index.html missing %q\ngot:\n%s", want, got)
 		}
+	}
+	if strings.Contains(got, `diffm -u keep.go`) {
+		t.Errorf("keep-sbs=true block unexpectedly emitted unified fallback:\n%s", got)
 	}
 }
 

@@ -16,7 +16,7 @@ You can override this any time with `-f` (`--format`), `-u`, or `DIFFM_FORMAT`.
 
 Side-by-side (`-f side-by-side` or `-f sbs`) puts the old and new versions next to each other with aligned line numbers:
 
-```diffm lang=go cmd="diffm -f sbs before.go after.go"
+```diffm lang=go keep-sbs=true cmd="diffm -f sbs before.go after.go"
 package cache
 
 func getTTL(fast bool) int {
@@ -38,7 +38,7 @@ func getTTL(mode string) int {
 
 When a second pane would just be empty space (a new or deleted file, or a pure-addition/deletion hunk), `-f sbs` automatically switches that hunk to a single-column **hybrid** layout (and on terminals narrower than 80 columns, `-f sbs` falls back to unified mode unless `--force-sbs` is passed):
 
-```diffm lang=go cmd="diffm -f sbs before.go after.go"
+```diffm lang=go keep-sbs=true cmd="diffm -f sbs before.go after.go"
 package cache
 
 func defaultTTL() int {

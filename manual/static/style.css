@@ -293,7 +293,7 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  width: min(100%, 680px);
+  width: min(100%, 760px);
   min-width: 0;
 }
 
@@ -331,11 +331,11 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  height: 48px;
+  min-height: 48px;
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  padding: 0 16px;
+  padding: 10px 16px;
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius);
@@ -344,19 +344,20 @@ button:focus-visible {
 
 .install-cmd {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
-  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 20px;
   color: var(--on-surface);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .install-cmd code {
   font-family: var(--font-mono);
+  min-width: 0;
 }
 
 .install-prompt {
@@ -569,7 +570,11 @@ button:focus-visible {
     padding-top: clamp(0px, 0.4svh, 4px);
   }
 
-  .hero .install-box,
+  .hero .install-box {
+    min-height: clamp(38px, 4.8svh, 48px);
+    height: auto;
+  }
+
   .hero .btn-primary,
   .hero .btn-secondary {
     height: clamp(38px, 4.8svh, 48px);
@@ -932,6 +937,10 @@ button:focus-visible {
   overflow: hidden;
 }
 
+.diffm-block-unified {
+  display: none;
+}
+
 .diffm-block ::selection {
   background: #e6e6e6;
   color: #000000;
@@ -1114,15 +1123,6 @@ button:focus-visible {
     display: inline-flex;
   }
 
-  .hero-diff-sbs {
-    display: none;
-  }
-
-  .hero-diff-unified {
-    display: block;
-    width: 100%;
-  }
-
   .columns {
     flex-direction: column;
   }
@@ -1217,6 +1217,20 @@ button:focus-visible {
   .content {
     padding: 24px 20px 48px;
   }
+
+  .diffm-cmd,
+  .hero-diff-cmd {
+    padding: 12px 12px 4px;
+    font-size: clamp(10px, 1.3vw, 13px);
+    line-height: 1.45;
+  }
+
+  .prose .diffm-pre,
+  .hero-diff-pre {
+    padding: 0 12px 14px;
+    font-size: clamp(9.5px, 1.25vw, 13px);
+    line-height: 1.45;
+  }
 }
 
 @media (max-width: 767px) {
@@ -1246,7 +1260,27 @@ button:focus-visible {
   }
 
   .install-cmd {
-    overflow-x: auto;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .diffm-block-sbs,
+  .hero-diff-sbs {
+    display: none;
+  }
+
+  .diffm-block-unified,
+  .hero-diff-unified {
+    display: block;
+    width: 100%;
+  }
+
+  .diffm-block-unified .diffm-cmd,
+  .prose .diffm-block-unified .diffm-pre,
+  .hero-diff-unified .hero-diff-cmd,
+  .hero-diff-unified .hero-diff-pre {
+    font-size: 12px;
+    line-height: 18px;
   }
 
   .prose h1 {
@@ -1468,6 +1502,28 @@ button:focus-visible {
 .example-item .hero-diff-pre {
   font-size: 13px;
   line-height: 20px;
+}
+
+@media (max-width: 1023px) {
+  .example-item .hero-diff-cmd {
+    padding: 12px 12px 4px;
+    font-size: clamp(10px, 1.3vw, 13px);
+    line-height: 1.45;
+  }
+
+  .example-item .hero-diff-pre {
+    padding: 0 12px 14px;
+    font-size: clamp(9.5px, 1.25vw, 13px);
+    line-height: 1.45;
+  }
+}
+
+@media (max-width: 767px) {
+  .example-item .hero-diff-unified .hero-diff-cmd,
+  .example-item .hero-diff-unified .hero-diff-pre {
+    font-size: 12px;
+    line-height: 18px;
+  }
 }
 
 .hero-diff-git {
