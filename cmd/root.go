@@ -60,10 +60,10 @@ func isPipedInput(f *os.File) bool {
 var rootCmd = &cobra.Command{
 	Use:     "diffm [refA] [refB]",
 	Version: "0.19.0",
-	Short:   "Semantic diff engine powered by Tree-sitter",
+	Short:   "Structural diff engine powered by Tree-sitter",
 	Long: `diffmantic is a structural source code diff engine.
 
-It parses source files into ASTs using Tree-sitter and computes semantic
+It parses source files into ASTs using Tree-sitter and computes structural
 differences. It detects not just what lines changed, but what code structures
 were inserted, deleted, updated, moved, or renamed.
 
@@ -1325,10 +1325,10 @@ func init() {
 	if buildVersion != "" {
 		rootCmd.Version = strings.TrimPrefix(buildVersion, "v")
 	}
-	rootCmd.Flags().StringP("format", "f", "", "Output format: side-by-side, unified (or -u), json, auto (default: auto, side-by-side if width >= 120)")
+	rootCmd.Flags().StringP("format", "f", "", "Output format: side-by-side (sbs), unified (-u, uni), json, auto (default: auto, side-by-side if width >= 120)")
 	rootCmd.Flags().BoolP("unified", "u", false, "Generate unified diff output (equivalent to -f unified)")
 	rootCmd.Flags().BoolP("ignore-comments", "C", false, "Ignore all comments when diffing")
-	rootCmd.Flags().IntP("parse-error-limit", "e", 0, "Maximum parse errors allowed before falling back to line diffing")
+	rootCmd.Flags().IntP("parse-error-limit", "e", 0, "Maximum parse errors allowed before falling back to line diffing (default: 0)")
 	rootCmd.Flags().Int("size-limit", 1024, "Maximum file size in KB for AST parsing before falling back to line diff (0 to disable limit)")
 	rootCmd.Flags().Int("node-limit", 100000, "Maximum CST node count before falling back to line diff (0 to disable limit)")
 	rootCmd.Flags().Bool("ui", false, "Include line alignment and highlight spans in JSON output")
@@ -1337,11 +1337,11 @@ func init() {
 	rootCmd.Flags().String("color", "auto", "Color output: always, never, auto")
 	rootCmd.Flags().IntP("context", "U", 3, "Lines of context to show for diff")
 	rootCmd.Flags().BoolP("line-numbers", "n", true, "Show line numbers in diff output")
-	rootCmd.Flags().Bool("annotations", true, "Include AST move annotations in diff")
+	rootCmd.Flags().Bool("annotations", true, "Include AST move and fallback annotations in diff")
 	rootCmd.Flags().Bool("force-sbs", false, "Force strict 50/50 side-by-side rendering without adaptive hybrid unified switching")
 	rootCmd.Flags().Bool("no-pager", false, "Do not pipe output into a pager")
 	rootCmd.Flags().Bool("wrap", false, "Wrap long lines to terminal width in unified diff")
-	rootCmd.Flags().Int("wrap-width", 0, "Explicit column width for line wrapping (0 to auto-detect terminal width)")
+	rootCmd.Flags().Int("wrap-width", 0, "Explicit column width for line wrapping; implies --wrap when > 0 (0 to auto-detect terminal width)")
 	rootCmd.Flags().Int("tab-width", 4, "Number of spaces per tab stop in diff output")
 	rootCmd.Flags().Bool("show-style-changes", false, "Show changes that only differ in whitespace or formatting")
 	rootCmd.Flags().Bool("parse-tree", false, "Parse files and dump the syntax tree for debugging")

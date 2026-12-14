@@ -87,11 +87,21 @@ func TestRenderLongHelp(t *testing.T) {
 		"DIFFM_SIZE_LIMIT",
 		"DIFFM_NODE_LIMIT",
 		"DIFFM_PAGER",
+		"NO_COLOR",
+		"TERM",
+		"COLUMNS",
 	}
 	for _, ev := range envVars {
 		if !strings.Contains(output, ev) {
 			t.Errorf("expected environment variable %q in long help", ev)
 		}
+	}
+
+	if strings.Contains(strings.ToLower(output), "semantic") {
+		t.Errorf("expected no occurrence of 'semantic' in long help")
+	}
+	if !strings.Contains(output, "diffm completion <bash|zsh|fish|powershell>") {
+		t.Errorf("expected completion subcommand in long help")
 	}
 
 	languages := []string{
