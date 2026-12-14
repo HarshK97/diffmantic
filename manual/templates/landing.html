@@ -5,16 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>diffm: Stop diffing text. Start diffing structure.</title>
   <meta name="description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
+  {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
+  <meta property="og:site_name" content="diffmantic">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="diffmantic — Stop diffing text. Start diffing structure.">
+  {{if .CanonicalURL}}<meta property="og:url" content="{{.CanonicalURL}}">{{end}}
+  <meta property="og:title" content="diffmantic: Stop diffing text. Start diffing structure.">
   <meta property="og:description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
   {{if .OGImageURL}}<meta property="og:image" content="{{.OGImageURL}}">
+  <meta property="og:image:alt" content="diffmantic structural AST diff preview">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">{{end}}
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="diffmantic — Stop diffing text. Start diffing structure.">
+  <meta name="twitter:title" content="diffmantic: Stop diffing text. Start diffing structure.">
   <meta name="twitter:description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
-  {{if .OGImageURL}}<meta name="twitter:image" content="{{.OGImageURL}}">{{end}}
+  {{if .OGImageURL}}<meta name="twitter:image" content="{{.OGImageURL}}">
+  <meta name="twitter:image:alt" content="diffmantic structural AST diff preview">{{end}}
   <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,8 +27,9 @@
   <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to content</a>
   <div class="shell">
-    <main class="hero-main">
+    <main id="main-content" class="hero-main" tabindex="-1">
       <section class="hero" id="install">
         <div class="hero-inner">
           <div class="hero-copy">
@@ -34,10 +40,10 @@
             <div class="hero-actions">
               <div class="install-wrap">
                 <div class="install-tabs" role="tablist" aria-label="Install method">
-                  <button type="button" class="install-tab is-active" role="tab" aria-selected="true" tabindex="0" data-install-cmd="{{.InstallCmd}}">curl</button>
-                  <button type="button" class="install-tab" role="tab" aria-selected="false" tabindex="-1" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
+                  <button type="button" id="tab-curl" class="install-tab is-active" role="tab" aria-selected="true" tabindex="0" data-install-cmd="{{.InstallCmd}}">curl</button>
+                  <button type="button" id="tab-brew" class="install-tab" role="tab" aria-selected="false" tabindex="-1" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
                 </div>
-                <div class="install-box" role="tabpanel">
+                <div class="install-box" role="tabpanel" aria-labelledby="tab-curl">
                   <div class="install-cmd">
                     <span class="install-prompt" aria-hidden="true">$</span>
                     <code id="install-cmd-text">{{.InstallCmd}}</code>
@@ -210,51 +216,6 @@
     </footer>
   </div>
 
-  <script>
-    (function () {
-      var cmdText = document.getElementById('install-cmd-text');
-      var copyBtn = document.getElementById('install-copy-btn');
-      var installTabs = Array.prototype.slice.call(document.querySelectorAll('.install-tab'));
-      function selectInstallTab(tab, focusTab) {
-        var cmd = tab.getAttribute('data-install-cmd') || '';
-        installTabs.forEach(function (t) {
-          var active = t === tab;
-          t.classList.toggle('is-active', active);
-          t.setAttribute('aria-selected', active ? 'true' : 'false');
-          t.setAttribute('tabindex', active ? '0' : '-1');
-        });
-        if (cmdText) cmdText.textContent = cmd;
-        if (copyBtn) copyBtn.setAttribute('data-copy-text', cmd);
-        if (focusTab) tab.focus();
-      }
-      installTabs.forEach(function (tab, idx) {
-        tab.addEventListener('click', function () {
-          selectInstallTab(tab, false);
-        });
-        tab.addEventListener('keydown', function (e) {
-          if (e.key === 'ArrowRight') {
-            e.preventDefault();
-            selectInstallTab(installTabs[(idx + 1) % installTabs.length], true);
-          } else if (e.key === 'ArrowLeft') {
-            e.preventDefault();
-            selectInstallTab(installTabs[(idx - 1 + installTabs.length) % installTabs.length], true);
-          }
-        });
-      });
-
-      document.querySelectorAll('.install-copy-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var text = btn.getAttribute('data-copy-text') || '';
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).catch(function () {});
-          }
-          btn.classList.add('is-copied');
-          setTimeout(function () {
-            btn.classList.remove('is-copied');
-          }, 1200);
-        });
-      });
-    })();
-  </script>
+  <script src="static/landing.js" defer></script>
 </body>
 </html>

@@ -79,6 +79,7 @@ type pageLink struct {
 type landingData struct {
 	Version         string
 	RepoURL         string
+	CanonicalURL    string
 	OGImageURL      string
 	ManualHref      string
 	InstallCmd      string
@@ -94,18 +95,19 @@ type buildOptions struct {
 }
 
 type templateData struct {
-	SiteTitle   string
-	Version     string
-	RepoURL     string
-	OGImageURL  string
-	PageTitle   string
-	Description string
-	RelRoot     string
-	Sidebar     []sidebarSection
-	TOC         []tocItem
-	Content     template.HTML
-	Prev        *pageLink
-	Next        *pageLink
+	SiteTitle    string
+	Version      string
+	RepoURL      string
+	CanonicalURL string
+	OGImageURL   string
+	PageTitle    string
+	Description  string
+	RelRoot      string
+	Sidebar      []sidebarSection
+	TOC          []tocItem
+	Content      template.HTML
+	Prev         *pageLink
+	Next         *pageLink
 }
 
 type codeBlockRenderer struct {
@@ -227,6 +229,15 @@ func build(inDir, outDir string, opts buildOptions) error {
 		}
 	}
 
+	notFoundPath := filepath.Join(absIn, "templates", "404.html")
+	var notFoundTmpl *template.Template
+	if _, statErr := os.Stat(notFoundPath); statErr == nil {
+		notFoundTmpl, err = template.ParseFiles(notFoundPath)
+		if err != nil {
+			return fmt.Errorf("parse 404 template: %w", err)
+		}
+	}
+
 	orderedSlugs, err := collectSlugs(manifest)
 	if err != nil {
 		return err
@@ -298,6 +309,20 @@ func build(inDir, outDir string, opts buildOptions) error {
 		if err := writePage(tmpl, manifest, orderedSlugs, pages, idx, slug, pagePrefix, absOut); err != nil {
 			return err
 		}
+	}
+	if notFoundTmpl != nil {
+		if err := write404Page(notFoundTmpl, manifest, pagePrefix+orderedSlugs[0]+".html", absOut); err != nil {
+			return err
+		}
+	}
+	if err := writeSitemap(manifest.SiteURL, landingTmpl != nil, orderedSlugs, pagePrefix, absOut); err != nil {
+		return err
+	}
+	if err := writeRobotsTxt(manifest.SiteURL, absOut); err != nil {
+		return err
+	}
+	if err := writeSecurityHeaders(absOut); err != nil {
+		return err
 	}
 	return nil
 }
@@ -524,6 +549,17 @@ func ogImageURL(siteURL, relRoot, filename string) string {
 	return relRoot + "static/" + filename
 }
 
+func canonicalPageURL(siteURL, relPath string) string {
+	base := strings.TrimRight(strings.TrimSpace(siteURL), "/")
+	if base == "" {
+		return ""
+	}
+	if relPath == "" || relPath == "/" {
+		return base + "/"
+	}
+	return base + "/" + strings.TrimLeft(relPath, "/")
+}
+
 func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff, heroDiffUnified template.HTML, examples []landingExample, gitPagerEx *landingExample, outDir string) error {
 	outPath := filepath.Join(outDir, "index.html")
 	f, err := os.Create(outPath)
@@ -533,6 +569,7 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug s
 	data := landingData{
 		Version:         manifest.Version,
 		RepoURL:         manifest.RepoURL,
+		CanonicalURL:    canonicalPageURL(manifest.SiteURL, ""),
 		OGImageURL:      ogImageURL(manifest.SiteURL, "", "og-image.png"),
 		ManualHref:      "manual/" + firstSlug + ".html",
 		InstallCmd:      "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
@@ -605,18 +642,19 @@ func writePage(
 	}
 
 	data := templateData{
-		SiteTitle:   manifest.Title,
-		Version:     manifest.Version,
-		RepoURL:     manifest.RepoURL,
-		OGImageURL:  ogImageURL(manifest.SiteURL, relRoot, "og-manual.png"),
-		PageTitle:   page.Title,
-		Description: page.Description,
-		RelRoot:     relRoot,
-		Sidebar:     sidebar,
-		TOC:         page.TOC,
-		Content:     page.Body,
-		Prev:        prev,
-		Next:        next,
+		SiteTitle:    manifest.Title,
+		Version:      manifest.Version,
+		RepoURL:      manifest.RepoURL,
+		CanonicalURL: canonicalPageURL(manifest.SiteURL, fullSlug+".html"),
+		OGImageURL:   ogImageURL(manifest.SiteURL, relRoot, "og-manual.png"),
+		PageTitle:    page.Title,
+		Description:  page.Description,
+		RelRoot:      relRoot,
+		Sidebar:      sidebar,
+		TOC:          page.TOC,
+		Content:      page.Body,
+		Prev:         prev,
+		Next:         next,
 	}
 
 	outPath := filepath.Join(outDir, filepath.FromSlash(fullSlug)+".html")
@@ -636,6 +674,68 @@ func writePage(
 		return fmt.Errorf("close %s: %w", outPath, err)
 	}
 	return nil
+}
+
+func write404Page(tmpl *template.Template, manifest navManifest, manualHref, outDir string) error {
+	outPath := filepath.Join(outDir, "404.html")
+	f, err := os.Create(outPath)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", outPath, err)
+	}
+	data := struct {
+		SiteTitle  string
+		ManualHref string
+	}{
+		SiteTitle:  manifest.Title,
+		ManualHref: "/" + strings.TrimLeft(manualHref, "/"),
+	}
+	if err := tmpl.Execute(f, data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("execute 404 template: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", outPath, err)
+	}
+	return nil
+}
+
+func writeSitemap(siteURL string, hasLanding bool, slugs []string, pagePrefix, outDir string) error {
+	base := strings.TrimRight(strings.TrimSpace(siteURL), "/")
+	if base == "" {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
+	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
+	if hasLanding {
+		b.WriteString("  <url><loc>" + html.EscapeString(base+"/") + "</loc></url>\n")
+	}
+	for _, slug := range slugs {
+		loc := base + "/" + pagePrefix + slug + ".html"
+		b.WriteString("  <url><loc>" + html.EscapeString(loc) + "</loc></url>\n")
+	}
+	b.WriteString("</urlset>\n")
+	return os.WriteFile(filepath.Join(outDir, "sitemap.xml"), []byte(b.String()), 0o644)
+}
+
+func writeRobotsTxt(siteURL, outDir string) error {
+	var b strings.Builder
+	b.WriteString("User-agent: *\nAllow: /\n")
+	if base := strings.TrimRight(strings.TrimSpace(siteURL), "/"); base != "" {
+		b.WriteString("\nSitemap: " + base + "/sitemap.xml\n")
+	}
+	return os.WriteFile(filepath.Join(outDir, "robots.txt"), []byte(b.String()), 0o644)
+}
+
+func writeSecurityHeaders(outDir string) error {
+	headers := `/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://cdn.jsdelivr.net; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+`
+	return os.WriteFile(filepath.Join(outDir, "_headers"), []byte(headers), 0o644)
 }
 
 type searchIndexEntry struct {
