@@ -233,9 +233,19 @@ button:focus-visible {
 }
 
 .hero-inner {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
   padding: 40px 24px;
+}
+
+@media (min-width: 768px) {
+  .hero {
+    min-height: 100svh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
 }
 
 .hero-copy {
