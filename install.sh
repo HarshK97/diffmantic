@@ -154,7 +154,10 @@ REAL_BINARY_NAME="$BINARY_NAME"
 if [ "$TARGET_OS" = "windows" ]; then
   FORMAT="zip"
   REAL_BINARY_NAME="${BINARY_NAME}.exe"
-  need_cmd unzip
+  if ! command -v unzip >/dev/null 2>&1 && ! command -v powershell.exe >/dev/null 2>&1 && ! command -v pwsh >/dev/null 2>&1; then
+    echo "Error: Required command 'unzip' or PowerShell not found." >&2
+    exit 1
+  fi
 else
   need_cmd tar
 fi
@@ -251,7 +254,21 @@ fi
 
 echo "Extracting binary..."
 if [ "$FORMAT" = "zip" ]; then
-  unzip -q -o "$TEMP_FILE" -d "$TEMP_DIR"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$TEMP_FILE" -d "$TEMP_DIR"
+  else
+    WIN_ZIP="$TEMP_FILE"
+    WIN_DEST="$TEMP_DIR"
+    if command -v cygpath >/dev/null 2>&1; then
+      WIN_ZIP=$(cygpath -w "$TEMP_FILE")
+      WIN_DEST=$(cygpath -w "$TEMP_DIR")
+    fi
+    if command -v powershell.exe >/dev/null 2>&1; then
+      powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$WIN_ZIP' -DestinationPath '$WIN_DEST'"
+    else
+      pwsh -NoProfile -Command "Expand-Archive -Force -LiteralPath '$WIN_ZIP' -DestinationPath '$WIN_DEST'"
+    fi
+  fi
 else
   tar -xzf "$TEMP_FILE" -C "$TEMP_DIR"
 fi
