@@ -5,13 +5,16 @@
     <img alt="diffmantic" src="assets/logo-light.svg" width="320">
   </picture>
   <p>
-    <strong>Stop diffing text. Start diffing structure.</strong>
+    <strong>A structural AST diff engine that understands code movement and in-place changes.</strong>
   </p>
   <p>
     <a href="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml"><img src="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/HarshK97/diffmantic/releases/latest"><img src="https://img.shields.io/github/v/release/HarshK97/diffmantic?label=release" alt="Latest Release"></a>
     <a href="https://github.com/HarshK97/diffmantic/blob/main/LICENSE"><img src="https://img.shields.io/github/license/HarshK97/diffmantic" alt="License: MIT"></a>
     <a href="https://github.com/HarshK97/diffmantic/blob/main/go.mod"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go Version"></a>
+  </p>
+  <p>
+    <a href="https://diffmantic.pages.dev/"><strong>Read the Manual &rarr;</strong></a>
   </p>
 </div>
 

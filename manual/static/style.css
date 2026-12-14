@@ -302,22 +302,13 @@ main:focus {
   color: var(--on-surface);
 }
 
-.hero-tagline {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-  color: var(--on-surface);
-}
-
 .hero-subtitle {
   margin: 0;
   max-width: 672px;
   font-family: var(--font-body);
   font-size: 16px;
   line-height: 25px;
-  color: var(--on-surface-muted);
+  color: var(--on-surface);
 }
 
 .hero-actions {
@@ -596,11 +587,6 @@ main:focus {
   .hero .hero-title {
     font-size: clamp(32px, 4.8svh, 48px);
     line-height: 1.125;
-  }
-
-  .hero .hero-tagline {
-    font-size: clamp(14px, 1.8svh, 16px);
-    line-height: 1.4;
   }
 
   .hero .hero-subtitle {
