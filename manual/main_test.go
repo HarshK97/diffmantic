@@ -340,8 +340,9 @@ var rootCmd = &cobra.Command{
 		"siteUrl": "https://diffmantic.pages.dev/",
 		"sections": [{"title": "Manual", "pages": ["index", "guides/git"]}]
 	}`)
-	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<meta property="og:image" content="{{.OGImageURL}}"><title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
-	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<meta property="og:image" content="{{.OGImageURL}}"><link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta property="og:image" content="{{.OGImageURL}}"><title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta property="og:image" content="{{.OGImageURL}}"><link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
+	mustWrite(filepath.Join(inDir, "templates", "404.html"), `<title>404</title><a href="{{.ManualHref}}">Manual</a>`)
 	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
 	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n\nInstall {{.Version}}.\n")
 	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
@@ -356,6 +357,7 @@ var rootCmd = &cobra.Command{
 	}
 	landing := string(landingRaw)
 	for _, want := range []string{
+		`<link rel="canonical" href="https://diffmantic.pages.dev/">`,
 		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-image.png">`,
 		`<span class="v">v0.18.0</span>`,
 		`<code>curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh</code>`,
@@ -372,6 +374,7 @@ var rootCmd = &cobra.Command{
 	}
 	manualHTML := string(manualRaw)
 	for _, want := range []string{
+		`<link rel="canonical" href="https://diffmantic.pages.dev/manual/index.html">`,
 		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
 		`href="../static/style.css"`,
 		`href="../index.html"`,
@@ -390,6 +393,7 @@ var rootCmd = &cobra.Command{
 	}
 	gitHTML := string(gitRaw)
 	for _, want := range []string{
+		`<link rel="canonical" href="https://diffmantic.pages.dev/manual/guides/git.html">`,
 		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
 		`href="../../static/style.css"`,
 		`href="../../index.html"`,
@@ -397,6 +401,47 @@ var rootCmd = &cobra.Command{
 	} {
 		if !strings.Contains(gitHTML, want) {
 			t.Errorf("dist/manual/guides/git.html missing %q\ngot:\n%s", want, gitHTML)
+		}
+	}
+
+	for _, tc := range []struct {
+		file string
+		want []string
+	}{
+		{
+			file: "404.html",
+			want: []string{`<title>404</title>`, `href="/manual/index.html"`},
+		},
+		{
+			file: "sitemap.xml",
+			want: []string{
+				`<loc>https://diffmantic.pages.dev/</loc>`,
+				`<loc>https://diffmantic.pages.dev/manual/index.html</loc>`,
+				`<loc>https://diffmantic.pages.dev/manual/guides/git.html</loc>`,
+			},
+		},
+		{
+			file: "robots.txt",
+			want: []string{`Allow: /`, `Sitemap: https://diffmantic.pages.dev/sitemap.xml`},
+		},
+		{
+			file: "_headers",
+			want: []string{
+				`X-Content-Type-Options: nosniff`,
+				`X-Frame-Options: DENY`,
+				`Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net;`,
+			},
+		},
+	} {
+		raw, err := os.ReadFile(filepath.Join(outDir, tc.file))
+		if err != nil {
+			t.Fatalf("reading %s: %v", tc.file, err)
+		}
+		got := string(raw)
+		for _, w := range tc.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("dist/%s missing %q\ngot:\n%s", tc.file, w, got)
+			}
 		}
 	}
 }

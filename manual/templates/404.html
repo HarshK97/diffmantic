@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>404: Page Not Found - {{.SiteTitle}}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to content</a>
+  <div class="shell">
+    <main id="main-content" class="not-found-main" tabindex="-1">
+      <p class="not-found-code" aria-hidden="true">404</p>
+      <h1 class="not-found-title">Page not found</h1>
+      <p class="not-found-message">The page you are looking for does not exist or has moved.</p>
+      <div class="not-found-actions">
+        <a class="btn-primary" href="/">Home</a>
+        <a class="btn-secondary" href="{{.ManualHref}}">Manual</a>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
