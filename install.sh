@@ -154,7 +154,10 @@ REAL_BINARY_NAME="$BINARY_NAME"
 if [ "$TARGET_OS" = "windows" ]; then
   FORMAT="zip"
   REAL_BINARY_NAME="${BINARY_NAME}.exe"
-  need_cmd unzip
+  if ! command -v unzip >/dev/null 2>&1 && ! command -v powershell.exe >/dev/null 2>&1 && ! command -v pwsh >/dev/null 2>&1; then
+    echo "Error: Required command 'unzip' or PowerShell not found." >&2
+    exit 1
+  fi
 else
   need_cmd tar
 fi
@@ -185,8 +188,18 @@ VERSION_TAG="v${VERSION_CLEAN}"
 
 # Build Asset Name (must match .goreleaser.yaml name_template)
 ASSET_NAME="diffmantic_${VERSION_CLEAN}_${TARGET_OS}_${TARGET_ARCH}.${FORMAT}"
-DOWNLOAD_URL="https://github.com/$OWNER/$REPO/releases/download/$VERSION_TAG/$ASSET_NAME"
-CHECKSUMS_URL="https://github.com/$OWNER/$REPO/releases/download/$VERSION_TAG/checksums.txt"
+RELEASE_BASE_URL="${DIFFM_RELEASE_BASE_URL:-https://github.com/$OWNER/$REPO/releases/download}"
+RELEASE_BASE_URL="${RELEASE_BASE_URL%/}"
+DOWNLOAD_URL="$RELEASE_BASE_URL/$VERSION_TAG/$ASSET_NAME"
+CHECKSUMS_URL="$RELEASE_BASE_URL/$VERSION_TAG/checksums.txt"
+
+fetch() {
+  if [ -n "${DIFFM_RELEASE_BASE_URL:-}" ]; then
+    curl -fsSL -o "$1" "$2"
+  else
+    curl --proto '=https' --tlsv1.2 -fsSL -o "$1" "$2"
+  fi
+}
 
 echo "Resolved target: OS=$TARGET_OS, ARCH=$TARGET_ARCH, VERSION=$VERSION_TAG"
 
@@ -201,7 +214,7 @@ TEMP_DIR=$(mktemp -d)
 TEMP_FILE="$TEMP_DIR/$ASSET_NAME"
 
 echo "Downloading $DOWNLOAD_URL ..."
-if ! curl --proto '=https' --tlsv1.2 -fsSL -o "$TEMP_FILE" "$DOWNLOAD_URL"; then
+if ! fetch "$TEMP_FILE" "$DOWNLOAD_URL"; then
   echo "Error: Failed to download release asset: $ASSET_NAME" >&2
   exit 1
 fi
@@ -209,7 +222,7 @@ fi
 if [ "$VERIFY_CHECKSUM" -eq 1 ]; then
   echo "Verifying checksum..."
   CHECKSUM_FILE="$TEMP_DIR/checksums.txt"
-  if ! curl --proto '=https' --tlsv1.2 -fsSL -o "$CHECKSUM_FILE" "$CHECKSUMS_URL"; then
+  if ! fetch "$CHECKSUM_FILE" "$CHECKSUMS_URL"; then
     echo "Error: Failed to download checksums.txt (pass --no-verify to skip)." >&2
     exit 1
   fi
@@ -241,7 +254,21 @@ fi
 
 echo "Extracting binary..."
 if [ "$FORMAT" = "zip" ]; then
-  unzip -q -o "$TEMP_FILE" -d "$TEMP_DIR"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q -o "$TEMP_FILE" -d "$TEMP_DIR"
+  else
+    WIN_ZIP="$TEMP_FILE"
+    WIN_DEST="$TEMP_DIR"
+    if command -v cygpath >/dev/null 2>&1; then
+      WIN_ZIP=$(cygpath -w "$TEMP_FILE")
+      WIN_DEST=$(cygpath -w "$TEMP_DIR")
+    fi
+    if command -v powershell.exe >/dev/null 2>&1; then
+      powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$WIN_ZIP' -DestinationPath '$WIN_DEST'"
+    else
+      pwsh -NoProfile -Command "Expand-Archive -Force -LiteralPath '$WIN_ZIP' -DestinationPath '$WIN_DEST'"
+    fi
+  fi
 else
   tar -xzf "$TEMP_FILE" -C "$TEMP_DIR"
 fi
@@ -254,6 +281,31 @@ mv -f "$STAGE_BIN" "$INSTALL_DIR/$REAL_BINARY_NAME"
 STAGE_BIN=""
 
 echo "Successfully installed $REAL_BINARY_NAME to $INSTALL_DIR/$REAL_BINARY_NAME"
+
+# Install shell completions into user data/config dirs (best-effort; skip under sudo so $HOME stays user-owned)
+install_completion() {
+  comp_shell="$1"
+  comp_dest="$2"
+  comp_dir=$(dirname "$comp_dest")
+  if mkdir -p "$comp_dir" 2>/dev/null && [ -w "$comp_dir" ]; then
+    comp_tmp="$TEMP_DIR/${BINARY_NAME}.${comp_shell}"
+    if "$INSTALL_DIR/$REAL_BINARY_NAME" completion "$comp_shell" > "$comp_tmp" 2>/dev/null &&
+       mv -f "$comp_tmp" "$comp_dest" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+if [ "$TARGET_OS" != "windows" ] && [ -n "${HOME:-}" ] && [ -z "${SUDO_USER:-}" ] && { [ "$(id -u)" -ne 0 ] || [ "$HOME" = "/root" ]; }; then
+  DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+  CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+  install_completion bash "$DATA_HOME/bash-completion/completions/$BINARY_NAME" || true
+  if install_completion zsh "$DATA_HOME/zsh/site-functions/_$BINARY_NAME"; then
+    echo "Installed zsh completions to $DATA_HOME/zsh/site-functions/_$BINARY_NAME (ensure this dir is on fpath before compinit)"
+  fi
+  install_completion fish "$CONFIG_HOME/fish/completions/${BINARY_NAME}.fish" || true
+fi
 
 # Check if INSTALL_DIR is on PATH
 case ":$PATH:" in

@@ -73,6 +73,7 @@ brews:
     license: "MIT"
     install: |
       bin.install "diffm"
+      generate_completions_from_executable(bin/"diffm", "completion")
     test: |
       system "#{bin}/diffm", "--version"
 
