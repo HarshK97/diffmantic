@@ -18,7 +18,7 @@
 ---
 
 <p align="center">
-  <img src="assets/demo.png" alt="diffmantic structural diff demo" width="800">
+  <img src="assets/demo.png" alt="diffmantic structural diff demo">
 </p>
 
 ---
