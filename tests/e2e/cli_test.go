@@ -171,24 +171,6 @@ func TestCLI_NonInteractive_DefaultsToSideBySide(t *testing.T) {
 }
 
 // --------------------------------------------------------------------------
-// Actions format tests
-// --------------------------------------------------------------------------
-
-func TestCLI_ActionsFormat(t *testing.T) {
-	oldPath, newPath := sampleGoFiles(t)
-
-	stdout, stderr, err := runDiffm(oldPath, newPath, "-f", "actions")
-	if err != nil {
-		t.Fatalf("diffm failed: %v\nstderr: %s", err, stderr)
-	}
-
-	// Verify the actions output format contains the Diffing header.
-	if !strings.Contains(stdout, "Diffing") {
-		t.Errorf("actions output missing 'Diffing' header:\n%s", stdout[:min(len(stdout), 500)])
-	}
-}
-
-// --------------------------------------------------------------------------
 // Error handling tests
 // --------------------------------------------------------------------------
 
@@ -605,7 +587,7 @@ func TestCLI_IgnoreComments(t *testing.T) {
 
 func TestCLI_EnvVarDefaults(t *testing.T) {
 	t.Setenv("DIFFM_IGNORE_COMMENTS", "1")
-	t.Setenv("DIFFM_FORMAT", "actions")
+	t.Setenv("DIFFM_FORMAT", "json")
 
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.go")
@@ -617,14 +599,20 @@ func TestCLI_EnvVarDefaults(t *testing.T) {
 	_ = os.WriteFile(oldPath, []byte(oldContent), 0o644)
 	_ = os.WriteFile(newPath, []byte(newContent), 0o644)
 
-	// No CLI flags passed - should pick up format=actions and ignore_comments from env vars
+	// No CLI flags passed - should pick up format=json and ignore_comments from env vars
 	stdout, stderr, err := runDiffm(oldPath, newPath)
 	if err != nil {
 		t.Fatalf("diffm failed with env vars: %v\nstderr: %s", err, stderr)
 	}
 
-	if !strings.Contains(stdout, "Diffing") {
-		t.Errorf("expected actions output with 'Diffing' header from DIFFM_FORMAT, got: %s", stdout)
+	var env struct {
+		Actions []any `json:"actions"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+		t.Fatalf("expected valid JSON output from DIFFM_FORMAT=json, got %q: %v", stdout, err)
+	}
+	if len(env.Actions) != 0 {
+		t.Errorf("expected 0 actions with DIFFM_IGNORE_COMMENTS=1, got %d", len(env.Actions))
 	}
 }
 

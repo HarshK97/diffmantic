@@ -2,8 +2,6 @@ package engine
 
 import (
 	"cmp"
-	"fmt"
-	"io"
 	"slices"
 	"strings"
 
@@ -815,36 +813,6 @@ func sortMappingsByPreOrder(m *Mapping) {
 	slices.SortStableFunc(m.Pairs, func(a, b MappingPair) int {
 		return cmp.Compare(a.Src.ID, b.Src.ID)
 	})
-}
-
-func FprintMappings(w io.Writer, r *MatchResult) error {
-	if r == nil || r.Mappings == nil {
-		_, err := fmt.Fprintln(w, "(no mappings)")
-		return err
-	}
-
-	pairs := r.Mappings.Pairs
-	if len(pairs) == 0 {
-		_, err := fmt.Fprintln(w, "(no mappings found)")
-		return err
-	}
-	if _, err := fmt.Fprintf(w, "%-4s  %-30s %-20s  →  %-30s %-20s\n",
-		"#", "T1 Type", "T1 Label", "T2 Type", "T2 Label"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(w, "─────────────────────────────────────────────────────────────────────────────────────"); err != nil {
-		return err
-	}
-	for i, p := range pairs {
-		t1Label := cmp.Or(p.Src.Label, "-")
-		t2Label := cmp.Or(p.Dst.Label, "-")
-		if _, err := fmt.Fprintf(w, "%-4d  %-30s %-20s  →  %-30s %-20s\n",
-			i+1, p.Src.Type, t1Label, p.Dst.Type, t2Label); err != nil {
-			return err
-		}
-	}
-	_, err := fmt.Fprintf(w, "\nTotal mappings: %d\n", len(pairs))
-	return err
 }
 
 type decKey struct {

@@ -1,6 +1,6 @@
 ---
 title: Output Formats
-description: Side-by-side, hybrid, unified, actions, and JSON output formats in diffm.
+description: Side-by-side, hybrid, unified, and JSON output formats in diffm.
 ---
 
 # Output Formats
@@ -99,9 +99,6 @@ func getTTL(fast bool, maxTTL int) int {
 
 Unified mode works well in narrow editor splits or when skimming `git log -p`. Add `--wrap` (and optionally `--wrap-width <cols>`) to wrap long lines cleanly.
 
-## Actions and JSON
+## JSON
 
-For scripting or inspecting what the AST matcher did:
-
-- **`-f actions`**: Prints the raw AST edit script (`Insert`, `Delete`, `Move`, `Update`).
-- **`-f json`**: Outputs structured JSON (add `--ui` for line alignment and highlight spans, or `--full` for both). See [JSON Schema](json-schema.html) for the full format.
+For scripting or inspecting what the AST matcher did, `-f json` outputs structured JSON (add `--ui` for line alignment and highlight spans, or `--full` for both). See [JSON Schema](json-schema.html) for the full format.

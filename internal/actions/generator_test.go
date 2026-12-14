@@ -1,7 +1,6 @@
 package actions
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/HarshK97/diffmantic/internal/engine"
@@ -97,44 +96,4 @@ func TestChawatheUpdateLeaf(t *testing.T) {
 	es := GenerateEditScript(src, dst, matchResult.Mappings)
 
 	assertHasUpdateAction(t, es, srcID, "new_val")
-}
-
-// --- PrintActions test ---
-
-func TestPrintActions(t *testing.T) {
-	ast, err := treesitter.Parse([]byte("foo = 1\n"), "test.py")
-	if err != nil {
-		t.Fatalf("failed to parse: %v", err)
-	}
-	es := NewEditScript()
-	parent := ast
-	node := ast.Children[0]
-	es.Add(Action{Type: Insert, Node: node, Parent: parent, Position: 0})
-	es.Add(Action{Type: Delete, Node: node})
-	es.Add(Action{Type: Update, Node: node, Value: "bar"})
-
-	var buf strings.Builder
-	_ = FprintActions(&buf, es)
-	output := buf.String()
-
-	if !strings.Contains(output, "insert") {
-		t.Error("output missing insert")
-	}
-	if !strings.Contains(output, "delete") {
-		t.Error("output missing delete")
-	}
-	if !strings.Contains(output, "update") {
-		t.Error("output missing update")
-	}
-	if !strings.Contains(output, "Total actions: 3") {
-		t.Error("output missing total count")
-	}
-}
-
-func TestPrintActionsEmpty(t *testing.T) {
-	var buf strings.Builder
-	_ = FprintActions(&buf, NewEditScript())
-	if !strings.Contains(buf.String(), "no edit actions") {
-		t.Error("empty script should print 'no edit actions'")
-	}
 }

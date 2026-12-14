@@ -42,7 +42,6 @@ By default, `diffm` uses `-f auto`: it picks `side-by-side` when your terminal i
 | `--force-sbs` | Strict 50/50 | Disables hybrid single-column hunks in side-by-side |
 | `-u` / `-f unified` | Unified | AST-aware unified view with move highlights and badges |
 | `-f json` | JSON | AST edit actions (`--ui` adds alignment & spans; `--full` includes everything) |
-| `-f actions` | Actions | Human-readable list of raw AST edit actions |
 
 ### Wrapping long lines
 
