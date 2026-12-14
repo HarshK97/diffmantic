@@ -5,23 +5,16 @@ import (
 	"net/http"
 )
 
-func parsePort(raw string) int {
-	if raw == "" {
-		return 8080
+func handle(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	if !hasAPIKey(r) {
+		writeErr(w, 401)
+		return
 	}
-	return mustAtoi(raw)
-}
-
-func NewMux(ctx context.Context, svc Service) http.Handler {
+	items, err := loadItems(ctx, r.Body)
+	if err != nil {
+		writeErr(w, 400)
+		return
+	}
 	timeout := 60
-	return withTimeout(ctx, svc.Routes(), timeout)
-}
-
-func writeJSON(w http.ResponseWriter, code int) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-}
-
-func healthCheck(w http.ResponseWriter) {
-	w.WriteHeader(http.StatusOK)
+	charge(ctx, items, timeout)
 }
