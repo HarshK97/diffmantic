@@ -1,15 +1,19 @@
-<p align="center">
-  <h1 align="center">diffmantic</h1>
-  <p align="center">
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+    <img alt="diffmantic" src="assets/logo-light.svg" width="320">
+  </picture>
+  <p>
     <strong>Stop diffing text. Start diffing structure.</strong>
   </p>
-  <p align="center">
+  <p>
     <a href="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml"><img src="https://github.com/HarshK97/diffmantic/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://github.com/HarshK97/diffmantic/releases/latest"><img src="https://img.shields.io/github/v/release/HarshK97/diffmantic?label=release" alt="Latest Release"></a>
     <a href="https://github.com/HarshK97/diffmantic/blob/main/LICENSE"><img src="https://img.shields.io/github/license/HarshK97/diffmantic" alt="License: MIT"></a>
     <a href="https://github.com/HarshK97/diffmantic/blob/main/go.mod"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go Version"></a>
   </p>
-</p>
+</div>
 
 ---
 
@@ -19,7 +23,7 @@
 
 ---
 
-`diffmantic` (`diffm`) is a structural diff tool powered by [Tree-sitter](https://tree-sitter.github.io/). Instead of showing a moved function as a full delete and re-add, it tracks structural movement separately from in-place edits, diffs comments and strings at the word level ([Comments & Strings](https://diffmantic.pages.dev/manual/comments-and-strings.html)), and highlights exact AST node changes.
+`diffmantic` (`diffm`) is a structural diff tool powered by [Tree-sitter](https://tree-sitter.github.io/). Instead of showing a moved function as a full delete and re-add, it tracks structural movement separately from in-place edits, diffs comments and strings at the word level, and highlights exact AST node changes.
 
 **Color key:** **Green** insert · **Red** delete · **Yellow** in-place update · **Cyan / Magenta** moved code.
 
@@ -91,20 +95,6 @@ Unsupported files and mismatched extensions automatically fall back to a weighte
 
 - **POSIX patch generation:** `diffmantic` is built strictly for human diff comprehension, not `git apply` or `patch`. Use `git diff` or `diff` when you need an applyable patch.
 - **3-way merging:** AST-aware merging is out of scope.
-
-## vs. `git diff`
-
-Line-based `git diff` treats a moved function as an unrelated deletion and insertion, burying small edits inside the moved code. `diffm` tracks the move directly and highlights only the actual parameter rename (`nums` -> `values`):
-
-**`git diff`**
-
-![git diff output on moved function](assets/compare_git_diff.png)
-
-**`diffm`**
-
-![diffm output on the same moved function](assets/example_move.png)
-
-See [How It Works](https://diffmantic.pages.dev/manual/how-it-works.html) and [Colors & Moves](https://diffmantic.pages.dev/manual/colors-and-moves.html) for how the AST matching and move coloring work.
 
 ## FAQ
 
