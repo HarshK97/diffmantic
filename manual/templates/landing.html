@@ -4,13 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>diffm: Stop diffing text. Start diffing structure.</title>
-  <meta name="description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
+  <meta name="description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="diffmantic — Stop diffing text. Start diffing structure.">
-  <meta property="og:description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
+  {{if .OGImageURL}}<meta property="og:image" content="{{.OGImageURL}}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">{{end}}
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="diffmantic — Stop diffing text. Start diffing structure.">
-  <meta name="twitter:description" content="A structural, semantic AST diff engine that understands code movement and in-place changes.">
+  <meta name="twitter:description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
+  {{if .OGImageURL}}<meta name="twitter:image" content="{{.OGImageURL}}">{{end}}
   <link rel="icon" type="image/svg+xml" href="static/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

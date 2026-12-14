@@ -34,6 +34,7 @@ type navManifest struct {
 	Title    string       `json:"title"`
 	Version  string       `json:"version"`
 	RepoURL  string       `json:"repoUrl"`
+	SiteURL  string       `json:"siteUrl"`
 	Sections []navSection `json:"sections"`
 }
 
@@ -78,6 +79,7 @@ type pageLink struct {
 type landingData struct {
 	Version         string
 	RepoURL         string
+	OGImageURL      string
 	ManualHref      string
 	InstallCmd      string
 	BrewCmd         string
@@ -95,6 +97,7 @@ type templateData struct {
 	SiteTitle   string
 	Version     string
 	RepoURL     string
+	OGImageURL  string
 	PageTitle   string
 	Description string
 	RelRoot     string
@@ -514,6 +517,13 @@ func extractNodeText(n ast.Node, src []byte) string {
 	return buf.String()
 }
 
+func ogImageURL(siteURL, relRoot, filename string) string {
+	if base := strings.TrimRight(strings.TrimSpace(siteURL), "/"); base != "" {
+		return base + "/static/" + filename
+	}
+	return relRoot + "static/" + filename
+}
+
 func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff, heroDiffUnified template.HTML, examples []landingExample, gitPagerEx *landingExample, outDir string) error {
 	outPath := filepath.Join(outDir, "index.html")
 	f, err := os.Create(outPath)
@@ -523,6 +533,7 @@ func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug s
 	data := landingData{
 		Version:         manifest.Version,
 		RepoURL:         manifest.RepoURL,
+		OGImageURL:      ogImageURL(manifest.SiteURL, "", "og-image.png"),
 		ManualHref:      "manual/" + firstSlug + ".html",
 		InstallCmd:      "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
 		BrewCmd:         "brew install HarshK97/tap/diffmantic",
@@ -597,6 +608,7 @@ func writePage(
 		SiteTitle:   manifest.Title,
 		Version:     manifest.Version,
 		RepoURL:     manifest.RepoURL,
+		OGImageURL:  ogImageURL(manifest.SiteURL, relRoot, "og-manual.png"),
 		PageTitle:   page.Title,
 		Description: page.Description,
 		RelRoot:     relRoot,

@@ -51,6 +51,26 @@ func TestRelativeRoot(t *testing.T) {
 	}
 }
 
+func TestOGImageURL(t *testing.T) {
+	cases := []struct {
+		siteURL  string
+		relRoot  string
+		filename string
+		want     string
+	}{
+		{"https://diffmantic.pages.dev", "", "og-image.png", "https://diffmantic.pages.dev/static/og-image.png"},
+		{"https://diffmantic.pages.dev/ ", "../", "og-manual.png", "https://diffmantic.pages.dev/static/og-manual.png"},
+		{"", "", "og-image.png", "static/og-image.png"},
+		{"  ", "../", "og-manual.png", "../static/og-manual.png"},
+		{"", "../../", "og-manual.png", "../../static/og-manual.png"},
+	}
+	for _, tc := range cases {
+		if got := ogImageURL(tc.siteURL, tc.relRoot, tc.filename); got != tc.want {
+			t.Errorf("ogImageURL(%q, %q, %q) = %q, want %q", tc.siteURL, tc.relRoot, tc.filename, got, tc.want)
+		}
+	}
+}
+
 var flagRegistrationMethods = map[string]bool{
 	"String": true, "StringP": true,
 	"Bool": true, "BoolP": true,
@@ -317,10 +337,11 @@ var rootCmd = &cobra.Command{
 	mustWrite(filepath.Join(inDir, "nav.json"), `{
 		"title": "diffm manual",
 		"repoUrl": "https://github.com/HarshK97/diffmantic",
+		"siteUrl": "https://diffmantic.pages.dev/",
 		"sections": [{"title": "Manual", "pages": ["index", "guides/git"]}]
 	}`)
-	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
-	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<meta property="og:image" content="{{.OGImageURL}}"><title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<meta property="og:image" content="{{.OGImageURL}}"><link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
 	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
 	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n\nInstall {{.Version}}.\n")
 	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
@@ -335,6 +356,7 @@ var rootCmd = &cobra.Command{
 	}
 	landing := string(landingRaw)
 	for _, want := range []string{
+		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-image.png">`,
 		`<span class="v">v0.18.0</span>`,
 		`<code>curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh</code>`,
 		`href="manual/index.html"`,
@@ -350,6 +372,7 @@ var rootCmd = &cobra.Command{
 	}
 	manualHTML := string(manualRaw)
 	for _, want := range []string{
+		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
 		`href="../static/style.css"`,
 		`href="../index.html"`,
 		`<span class="v">v0.18.0</span>`,
@@ -367,6 +390,7 @@ var rootCmd = &cobra.Command{
 	}
 	gitHTML := string(gitRaw)
 	for _, want := range []string{
+		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
 		`href="../../static/style.css"`,
 		`href="../../index.html"`,
 		`href="../index.html"`,
