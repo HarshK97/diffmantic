@@ -124,7 +124,7 @@ func runDirectoryDiff(
 
 	var p *pager.Pager
 	var writer io.Writer = os.Stdout
-	if format == "unified" || format == "side-by-side" || format == "actions" {
+	if format == "unified" || format == "side-by-side" {
 		p, writer = pager.Start(noPager)
 	}
 

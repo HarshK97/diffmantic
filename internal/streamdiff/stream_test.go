@@ -416,7 +416,7 @@ index %s..0000000
 	}
 }
 
-func TestStreamFormatDispatch_JsonAndActions(t *testing.T) {
+func TestStreamFormatDispatch_Json(t *testing.T) {
 	repoDir, oldOID, newOID := setupStreamRepo(t)
 	input := fmt.Sprintf(`diff --git a/calc.go b/calc.go
 index %s..%s 100644
@@ -437,20 +437,6 @@ index %s..%s 100644
 		}
 		if !strings.Contains(out.String(), `"actions":`) && !strings.Contains(out.String(), `"alignment":`) {
 			t.Errorf("Expected JSON envelope output, got:\n%s", out.String())
-		}
-	}
-
-	// 2. Actions format
-	{
-		var out bytes.Buffer
-		cfg := StreamConfig{Format: "actions"}
-		err := Process(strings.NewReader(input), &out, repoDir, cfg)
-		if err != nil {
-			t.Fatalf("Process format=actions failed: %v", err)
-		}
-		outStr := out.String()
-		if !strings.Contains(outStr, "Diffing  calc.go") {
-			t.Errorf("Expected actions header, got:\n%s", outStr)
 		}
 	}
 }

@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/HarshK97/diffmantic/internal/actions"
-	"github.com/HarshK97/diffmantic/internal/engine"
 	"github.com/HarshK97/diffmantic/internal/git"
 	"github.com/HarshK97/diffmantic/internal/pager"
 	"github.com/HarshK97/diffmantic/internal/pipeline"
@@ -77,7 +75,6 @@ editor plugins (Neovim, VS Code) via JSON output.`,
   git diff | diffm                             Stream Git diff with AST highlighting
   git log -p | diffm                           Stream Git commit log with AST highlighting
   diffm before.go after.go -f json             JSON output for editor plugins
-  diffm before.go after.go -f actions          Print structural actions list
   diffm                                        Git mode on unstaged changes
   diffm --cached                               Git staged changes diff
   diffm HEAD~1 HEAD                            Git revision comparison`,
@@ -113,7 +110,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 		if !slices.Contains(validFormats, normFormat) {
 			rawFormat, _ := cmd.Flags().GetString("format")
 			rawFormat = cmp.Or(rawFormat, getEnvString("DIFFM_FORMAT", ""))
-			fmt.Fprintf(os.Stderr, "Error: Unsupported output format %q. Supported formats: side-by-side, unified, json, actions, auto\n", rawFormat)
+			fmt.Fprintf(os.Stderr, "Error: Unsupported output format %q. Supported formats: side-by-side, unified, json, auto\n", rawFormat)
 			os.Exit(1)
 		}
 
@@ -305,7 +302,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 var (
 	// buildVersion is optionally injected at link time via -ldflags "-X github.com/HarshK97/diffmantic/cmd.buildVersion=...".
 	buildVersion    string
-	validFormats    = []string{"side-by-side", "unified", "json", "actions"}
+	validFormats    = []string{"side-by-side", "unified", "json"}
 	validColorModes = []string{"always", "never", "auto"}
 	termFdWidthFn   = defaultTerminalFdWidth
 	isTerminalFn    = func() bool { return isTerminal(os.Stdout) }
@@ -313,7 +310,7 @@ var (
 
 func normalizeFormat(f string) string {
 	switch strings.ToLower(strings.TrimSpace(f)) {
-	case "sbs", "sidebyside", "side-by-side", "tui":
+	case "sbs", "sidebyside", "side-by-side":
 		return "side-by-side"
 	case "unified", "uni":
 		return "unified"
@@ -321,8 +318,6 @@ func normalizeFormat(f string) string {
 		return "auto"
 	case "json":
 		return "json"
-	case "actions":
-		return "actions"
 	default:
 		return f
 	}
@@ -463,16 +458,6 @@ func renderDiffResult(srcFile, dstFile string, srcBytes, dstBytes []byte, dr *pi
 		if _, err := rc.writer.Write([]byte("\n")); err != nil {
 			return err
 		}
-	case "actions":
-		if _, err := fmt.Fprintf(rc.writer, "Diffing  %s  →  %s\n\n", srcFile, dstFile); err != nil {
-			return err
-		}
-		if err := engine.FprintMappings(rc.writer, dr.MatchResult); err != nil {
-			return err
-		}
-		if err := actions.FprintActions(rc.writer, dr.EditScript); err != nil {
-			return err
-		}
 	}
 
 	return nil
@@ -543,9 +528,6 @@ func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) error {
 		}
 		_, err = rc.writer.Write([]byte("\n"))
 		return err
-	case "actions":
-		_, err := fmt.Fprintf(rc.writer, "Binary files %s and %s differ\n", srcFile, dstFile)
-		return err
 	}
 	return nil
 }
@@ -592,7 +574,7 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 	var p *pager.Pager
 	var writer io.Writer = os.Stdout
 
-	if format == "unified" || format == "side-by-side" || format == "actions" {
+	if format == "unified" || format == "side-by-side" {
 		p, writer = pager.Start(noPager)
 		// Pager.Close is idempotent; this catches early error exits before we reach runConcurrentDiffJobs.
 		defer p.Close()
@@ -1189,40 +1171,6 @@ func runFileDiff(cmd *cobra.Command, fileA, fileB, displayPathA, displayPathB st
 			fmt.Fprintf(os.Stderr, "Error: writing newline: %v\n", err)
 			return true
 		}
-	case "actions":
-		p, writer := pager.Start(noPager)
-		defer p.Close()
-		if dr.IsBinary {
-			if _, err := fmt.Fprintf(writer, "Binary files %s and %s differ\n", displayA, displayB); err != nil {
-				if pager.IsBrokenPipe(err) {
-					return false
-				}
-				fmt.Fprintf(os.Stderr, "Error: writing output: %v\n", err)
-				return true
-			}
-			return false
-		}
-		if _, err := fmt.Fprintf(writer, "Diffing  %s  →  %s\n\n", displayA, displayB); err != nil {
-			if pager.IsBrokenPipe(err) {
-				return false
-			}
-			fmt.Fprintf(os.Stderr, "Error: writing output: %v\n", err)
-			return true
-		}
-		if err := engine.FprintMappings(writer, dr.MatchResult); err != nil {
-			if pager.IsBrokenPipe(err) {
-				return false
-			}
-			fmt.Fprintf(os.Stderr, "Error: writing mappings: %v\n", err)
-			return true
-		}
-		if err := actions.FprintActions(writer, dr.EditScript); err != nil {
-			if pager.IsBrokenPipe(err) {
-				return false
-			}
-			fmt.Fprintf(os.Stderr, "Error: writing actions: %v\n", err)
-			return true
-		}
 	}
 	return false
 }
@@ -1377,7 +1325,7 @@ func init() {
 	if buildVersion != "" {
 		rootCmd.Version = strings.TrimPrefix(buildVersion, "v")
 	}
-	rootCmd.Flags().StringP("format", "f", "", "Output format: side-by-side, unified (or -u), json, actions, auto (default: auto, side-by-side if width >= 120)")
+	rootCmd.Flags().StringP("format", "f", "", "Output format: side-by-side, unified (or -u), json, auto (default: auto, side-by-side if width >= 120)")
 	rootCmd.Flags().BoolP("unified", "u", false, "Generate unified diff output (equivalent to -f unified)")
 	rootCmd.Flags().BoolP("ignore-comments", "C", false, "Ignore all comments when diffing")
 	rootCmd.Flags().IntP("parse-error-limit", "e", 0, "Maximum parse errors allowed before falling back to line diffing")
@@ -1406,7 +1354,7 @@ func init() {
 	rootCmd.Flags().BoolP("version", "v", false, "Print version")
 
 	_ = rootCmd.RegisterFlagCompletionFunc("format", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		return []string{"side-by-side", "unified", "json", "actions", "auto"}, cobra.ShellCompDirectiveNoFileComp
+		return []string{"side-by-side", "unified", "json", "auto"}, cobra.ShellCompDirectiveNoFileComp
 	})
 	_ = rootCmd.RegisterFlagCompletionFunc("color", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return []string{"always", "never", "auto"}, cobra.ShellCompDirectiveNoFileComp

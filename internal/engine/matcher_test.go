@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/HarshK97/diffmantic/internal/testutil"
@@ -106,23 +105,6 @@ func TestMatchPairsPreOrder(t *testing.T) {
 	}
 	if r.Mappings.Pairs[0].Src != src {
 		t.Error("first pair should be the root (pre-order)")
-	}
-}
-
-func TestFprintMappingsNil(t *testing.T) {
-	var buf bytes.Buffer
-	_ = FprintMappings(&buf, nil)
-	if buf.String() != "(no mappings)\n" {
-		t.Errorf("unexpected output for nil: %q", buf.String())
-	}
-}
-
-func TestFprintMappingsEmpty(t *testing.T) {
-	var buf bytes.Buffer
-	r := &MatchResult{Mappings: NewMapping()}
-	_ = FprintMappings(&buf, r)
-	if buf.String() != "(no mappings found)\n" {
-		t.Errorf("unexpected output for empty: %q", buf.String())
 	}
 }
 

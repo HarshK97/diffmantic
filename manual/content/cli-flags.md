@@ -9,7 +9,7 @@ description: Complete reference for diffm command-line flags, environment variab
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-f`, `--format <format>` | `auto` | `auto`, `side-by-side` (`sbs`), `unified`, `json`, or `actions` |
+| `-f`, `--format <format>` | `auto` | `auto`, `side-by-side` (`sbs`), `unified`, or `json` |
 | `-u`, `--unified` | `false` | Shorthand for `-f unified` |
 | `--force-sbs` | `false` | Force strict 50/50 side-by-side without hybrid hunks |
 | `--color <when>` | `auto` | Color output: `always`, `never`, or `auto` |

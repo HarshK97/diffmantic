@@ -21,8 +21,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/HarshK97/diffmantic/internal/actions"
-	"github.com/HarshK97/diffmantic/internal/engine"
 	"github.com/HarshK97/diffmantic/internal/git"
 	"github.com/HarshK97/diffmantic/internal/pager"
 	"github.com/HarshK97/diffmantic/internal/pipeline"
@@ -800,14 +798,6 @@ func renderDiff(out io.Writer, dr *pipeline.DiffResult, h *fileHunk, cfg StreamC
 		}
 		_, err = out.Write([]byte("\n"))
 		return err
-	case "actions":
-		if _, err := fmt.Fprintf(out, "Diffing  %s  →  %s\n\n", h.oldPath, h.newPath); err != nil {
-			return err
-		}
-		if err := engine.FprintMappings(out, dr.MatchResult); err != nil {
-			return err
-		}
-		return actions.FprintActions(out, dr.EditScript)
 	default:
 		bannerOpts := streamBannerOptions{
 			showStyleChanges:   cfg.SideBySideOpts.ShowStyleChanges,
