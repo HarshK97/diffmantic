@@ -145,3 +145,19 @@ jobs:
 
           diffm --no-pager -u "$WORK_DIR/before.go" "$WORK_DIR/after.go"
           diffm --no-pager -f json --ui "$WORK_DIR/before.go" "$WORK_DIR/after.go" | grep -q '"version"'
+
+          for shell_name in bash zsh fish powershell; do
+            out=$(diffm completion "$shell_name")
+            [ -n "$out" ] || { echo "::error::Empty completion output for $shell_name"; exit 1; }
+          done
+
+          if [ "${RUNNER_OS:-}" != "Windows" ]; then
+            DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+            CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+            for comp_file in \
+              "$DATA_HOME/bash-completion/completions/diffm" \
+              "$DATA_HOME/zsh/site-functions/_diffm" \
+              "$CONFIG_HOME/fish/completions/diffm.fish"; do
+              [ -s "$comp_file" ] || { echo "::error::Missing completion file: $comp_file"; exit 1; }
+            done
+          fi

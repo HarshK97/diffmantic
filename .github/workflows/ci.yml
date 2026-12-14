@@ -111,6 +111,10 @@ jobs:
           make manual
           cd manual && go test ./...
 
+      - name: Verify install.sh & shell completions
+        shell: bash
+        run: sh ./.github/test_install.sh
+
       - name: Print & publish coverage summary
         run: |
           go tool cover -func=coverage.out | tail -1
@@ -176,6 +180,10 @@ jobs:
 
       - name: Run test suite
         run: gotestsum --format pkgname --junitfile unit-tests.xml -- ./...
+
+      - name: Verify install.sh & shell completions
+        shell: bash
+        run: sh ./.github/test_install.sh
 
       - name: Publish Test Report
         uses: mikepenz/action-junit-report@v6
