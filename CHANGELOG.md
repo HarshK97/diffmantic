@@ -5,6 +5,20 @@ All notable changes to Diffmantic will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-14
+
+### Diffing
+- Tightened scope and container isolation across functions, closures, `test`/`describe` blocks, sibling maps/dicts, and nested declarations to prevent cross-scope match and move theft.
+- Improved statement anchoring for empty leaf statements, C loop initializers, and unrelated imports.
+
+### Parsing
+- Expanded Tree-sitter grammar rules for Rust (`struct_expression`, `const_block`, `super`), Python (`type_parameter`, `return_type`), Lua (`goto_statement`), C/C++, and Zig operators.
+
+### Command Line Interface
+- Removed the `actions` output format, legacy `tui` alias, `--pager` flag (`DIFFM_NO_PAGER`), and `fallback_annotation` from JSON output.
+- Fixed file-mode `-f json` output, `DIFFM_COLOR` / `--color` validation, extra positional argument handling, and write error propagation.
+- Added shell completion installation to Homebrew and `install.sh`, and launched the static HTML manual site.
+
 ## [0.19.0] - 2026-12-07
 
 ### Diffing
@@ -546,7 +560,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Initial baseline release security check.
 
-[Unreleased]: https://github.com/HarshK97/diffmantic/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/HarshK97/diffmantic/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/HarshK97/diffmantic/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/HarshK97/diffmantic/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/HarshK97/diffmantic/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/HarshK97/diffmantic/compare/v0.16.0...v0.17.0
