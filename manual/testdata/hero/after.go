@@ -5,14 +5,14 @@ import (
 	"net/http"
 )
 
-func handle(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+func handle(ctx context.Context, r *http.Request) {
 	if !hasAPIKey(r) {
-		writeErr(w, 401)
+		writeErr(401)
 		return
 	}
 	items, err := loadItems(ctx, r.Body)
 	if err != nil {
-		writeErr(w, 400)
+		writeErr(400)
 		return
 	}
 	timeout := 60

@@ -2,15 +2,15 @@ package server
 
 import "net/http"
 
-func handle(w http.ResponseWriter, r *http.Request) {
+func handle(r *http.Request) {
 	items, err := loadItems(r.Body)
 	if err != nil {
-		writeErr(w, 400)
+		writeErr(400)
 		return
 	}
 	if !hasAPIKey(r) {
 		logWarn("missing key")
-		writeErr(w, 401)
+		writeErr(401)
 		return
 	}
 	timeout := 30
