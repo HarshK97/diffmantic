@@ -1530,7 +1530,9 @@ button:focus-visible {
 
 @media (max-width: 767px) {
   .example-item .hero-diff-unified .hero-diff-cmd,
-  .example-item .hero-diff-unified .hero-diff-pre {
+  .example-item .hero-diff-unified .hero-diff-pre,
+  .example-item .hero-diff-git .hero-diff-cmd,
+  .example-item .hero-diff-git .hero-diff-pre {
     font-size: 12px;
     line-height: 18px;
   }
