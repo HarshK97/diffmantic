@@ -5,7 +5,7 @@ description: Run your first structural diff on files, directories, and Git repos
 
 # Quick Start
 
-`diffm` parses source files into Abstract Syntax Trees (ASTs) using [Tree-sitter](https://tree-sitter.github.io/). Instead of showing a moved function as a full delete and re-add, it tracks structural movement separately from in-place edits.
+`diffm` parses source files into Abstract Syntax Trees (ASTs) using [Tree-sitter](https://tree-sitter.github.io/). Instead of showing a moved block as a full delete and re-add, it tracks structural movement separately from in-place edits.
 
 If you haven't installed `diffm` yet, start with [Installation](installation.html).
 
@@ -14,56 +14,48 @@ If you haven't installed `diffm` yet, start with [Installation](installation.htm
 Compare two files:
 
 ```diffm lang=go cmd="diffm before.go after.go"
-package mathutil
+package billing
 
-func clamp(v, lo, hi int) int {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
-}
-
-func sum(nums []int) int {
+func calcTotal(acct Account, items []Item) int {
 	total := 0
-	for _, n := range nums {
-		total += n
+	for _, item := range items {
+		total += item.Price
 	}
-	return total
+	sub := applyCoupon(acct, total)
+	tax := calcTax(sub)
+	shipping := calcShipping(acct, sub)
+	if acct.Frozen {
+		logSkip(acct.ID)
+		return 0
+	}
+	return sub + tax + shipping
 }
 ===
-package mathutil
+package billing
 
-func sum(values []int) int {
+func calcTotal(acct Account, items []Item) int {
+	if acct.IsLocked {
+		logSkip(acct.ID)
+		return 0
+	}
 	total := 0
-	for _, n := range values {
-		total += n
+	for _, item := range items {
+		total += item.Price
 	}
-	return total
-}
-
-func clamp(v, lo, hi int) int {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
+	sub := applyCoupon(acct, total)
+	tax := calcTax(sub)
+	shipping := calcShipping(acct, sub)
+	return sub + tax + shipping
 }
 ```
 
 In the output above, `diffm` separates movement from edits using color:
 
-- **Cyan**: moved code (`sum` moved from line 13 to line 3, with `→ L3` and `↳ L13` badges).
-- **Yellow**: in-place updates (`nums` was renamed to `values` inside the moved function).
-- **Green / Red**: added and deleted code.
-- **Magenta**: a second move color used when nearby or swapped blocks move independently.
-- **Red / Green line numbers**: a line with no counterpart at that spot on the other side gets a **red** number in the old file (removed from there) or a **green** number in the new file (added there). That's why `sum` has red line numbers `13–19` on the left and green `3–9` on the right, while aligned lines stay gray.
+- **Cyan**: moved code (`if acct.Frozen` moved from line 11 to line 4, with `→ L4` and `↳ L11` badges).
+- **Yellow**: in-place updates (`Frozen` was renamed to `IsLocked` inside the moved `if` block).
+- **Red / Green line numbers**: a line with no counterpart at that spot on the other side gets a **red** number in the old file (removed from there) or a **green** number in the new file (added there). That's why the moved `if` block has red line numbers `11–14` on the left and green `4–7` on the right, while aligned lines stay gray.
 
-In multi-file and Git diffs, the `[+N -N ~N]` banner at the top of each file counts added, removed, and updated lines (see [File banner](output-formats.html#file-banner)).
+For added/deleted code (**green** / **red**), the 2-color move system (**magenta**), and move badges in detail, see [Colors & Moves](colors-and-moves.html). In multi-file and Git diffs, the `[+N -N ~N]` banner at the top of each file counts added, removed, and updated lines (see [File banner](output-formats.html#file-banner)).
 
 ## Diffing files
 
