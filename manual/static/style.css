@@ -11,7 +11,7 @@
   --outline-strong: #333333;
   --diff-insert: #89d287;
   --diff-delete: #e74669;
-  --diff-move: #65aaaf;
+  --diff-move: #6fb8bd;
   --diff-update: #dab853;
   --radius: 2px;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -537,7 +537,7 @@ button:focus-visible {
 }
 
 .hero-diff-legend-sep {
-  color: var(--outline-strong);
+  color: var(--on-surface-muted);
   user-select: none;
 }
 
@@ -614,7 +614,7 @@ button:focus-visible {
 }
 
 .diff-move-alt {
-  color: #da62dc;
+  color: #e57ee7;
 }
 
 .diff-update {
@@ -626,7 +626,7 @@ button:focus-visible {
 }
 
 .diff-muted {
-  color: #535353;
+  color: #767676;
 }
 
 .diff-bold {
@@ -766,6 +766,16 @@ button:focus-visible {
 .prose {
   font-size: 16px;
   line-height: 26px;
+}
+
+.prose a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.prose a:hover {
+  color: var(--primary-hover);
 }
 
 .prose h1 {
