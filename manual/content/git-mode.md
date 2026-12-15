@@ -10,7 +10,7 @@ You don't need to change your Git config to use `diffm` in a repository. Run `di
 ## Unstaged and staged changes
 
 ```shell
-# Unstaged working tree changes
+# All working tree changes (both staged and unstaged)
 diffm
 
 # Staged changes only

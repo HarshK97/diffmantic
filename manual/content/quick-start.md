@@ -84,10 +84,10 @@ diffm dir-a/ dir-b/
 
 ## Diffing in a Git repository
 
-Run `diffm` inside any Git repository with no arguments to inspect unstaged changes, or pass `--cached` and Git revisions:
+Run `diffm` inside any Git repository with no arguments to inspect working tree changes (both staged and unstaged), or pass `--cached` and Git revisions:
 
 ```shell
-# Unstaged changes
+# All working tree changes (staged and unstaged)
 diffm
 
 # Staged changes
