@@ -2,6 +2,14 @@
 
 Thanks for wanting to contribute! Here's a quick map of where things live, how to debug and test changes, and how to add support for a new language.
 
+## AI policy
+
+Use whatever tools help you write code, including LLMs, as long as you follow a few rules:
+
+- **Understand your code:** Read everything you submit and make sure you understand how it works before opening a PR. You should be able to discuss any part of your changes.
+- **Disclose AI use:** Mention in the PR description if you used AI tools to write the code.
+- **Keep discussions human:** Don't use LLMs to write issue or PR comments. Talk to other contributors yourself.
+
 ## Where the code lives
 
 The diff pipeline is split across packages under `internal/`:
@@ -224,3 +232,7 @@ Build and run the unit tests to verify:
 make build
 make test-unit
 ```
+
+## One small rule
+
+Please don't fix `// canditdate mappings` in `internal/engine/top-down.go`. It's a typo I (Harsh) made when I was writing the foundation of the engine by hand, and I keep it there as a trophy.
