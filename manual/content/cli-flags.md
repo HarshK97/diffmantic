@@ -15,10 +15,10 @@ description: Complete reference for diffm command-line flags, environment variab
 | `--color <when>` | `auto` | Color output: `always`, `never`, or `auto` |
 | `-U`, `--context <lines>` | `3` | Context lines around changes |
 | `-n`, `--line-numbers` | `true` | Show line numbers |
-| `--annotations` | `true` | Show directional move badges (`→ L...`, `↳ L...`) |
+| `--annotations` | `true` | Show directional move badges (`→ L...`, `↳ L...`) and fallback annotations (set `--annotations=false` to suppress both) |
 | `--tab-width <n>` | `4` | Spaces per tab stop |
 | `--wrap` | `false` | Wrap long lines in unified diff |
-| `--wrap-width <cols>` | `0` | Explicit wrap width (`0` auto-detects terminal width) |
+| `--wrap-width <cols>` | `0` | Explicit wrap width; implies `--wrap` when `> 0` (`0` auto-detects terminal width) |
 | `--no-pager` | `false` | Print directly to stdout without a pager |
 
 ## Filtering and limits
@@ -64,6 +64,17 @@ Command-line flags always override environment variables.
 | `DIFFM_SIZE_LIMIT` | Default `--size-limit` (KB) |
 | `DIFFM_NODE_LIMIT` | Default `--node-limit` |
 | `DIFFM_PAGER` | Pager command to use (overrides `$GIT_PAGER` and `$PAGER`; set to `cat`, `none`, or `never` to disable) |
+| `NO_COLOR` | When non-empty, disables ANSI color output in `auto` color mode |
+| `TERM` | When set to `dumb`, disables ANSI color output in `auto` mode and disables the interactive pager |
+| `COLUMNS` | Fallback terminal width in columns when stdout width cannot be detected (affects `auto` format 120-col threshold and `--wrap`) |
+
+## Shell completion
+
+The install script and Homebrew set up shell completions automatically, but if you need to generate them manually:
+
+```sh
+diffm completion <bash|zsh|fish|powershell>
+```
 
 ## Exit status
 
