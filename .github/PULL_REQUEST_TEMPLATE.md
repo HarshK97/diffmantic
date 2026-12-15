@@ -1,5 +1,5 @@
 ## Summary
-<!-- What does this PR change and why? -->
+<!-- What does this PR change and why? If you used AI tools, mention it here. -->
 
 ## Verification
 - [ ] `make test` passes (includes formatting, `golangci-lint`, unit, and e2e tests)
