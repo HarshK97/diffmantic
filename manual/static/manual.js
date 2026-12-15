@@ -1,5 +1,11 @@
 (function () {
-  var relRoot = document.body.getAttribute('data-rel-root') || '';
+  var relRoot = '';
+  var rawRelRoot = document.body.getAttribute('data-rel-root') || '';
+  if (/^(?:\.\.?\/)*$/.test(rawRelRoot)) {
+    var depth = (rawRelRoot.match(/\.\.\//g) || []).length;
+    for (var d = 0; d < depth; d++) relRoot += '../';
+    if (depth === 0 && rawRelRoot === './') relRoot = './';
+  }
 
   // Wrap wide tables for mobile horizontal scrolling
   document.querySelectorAll('.prose table').forEach(function (table) {
@@ -87,17 +93,53 @@
   var searchBackdrop = document.getElementById('search-backdrop');
   var activeIdx = -1;
 
-  function escapeHTML(s) {
-    return s.replace(/[&<>"']/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-    });
+  function appendHighlighted(parent, text, q) {
+    if (!q) {
+      parent.textContent = text;
+      return;
+    }
+    var idx = text.toLowerCase().indexOf(q);
+    if (idx < 0) {
+      parent.textContent = text;
+      return;
+    }
+    if (idx > 0) {
+      parent.appendChild(document.createTextNode(text.slice(0, idx)));
+    }
+    var mark = document.createElement('mark');
+    mark.textContent = text.slice(idx, idx + q.length);
+    parent.appendChild(mark);
+    if (idx + q.length < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(idx + q.length)));
+    }
   }
 
-  function highlight(text, q) {
-    if (!q) return escapeHTML(text);
-    var idx = text.toLowerCase().indexOf(q);
-    if (idx < 0) return escapeHTML(text);
-    return escapeHTML(text.slice(0, idx)) + '<mark>' + escapeHTML(text.slice(idx, idx + q.length)) + '</mark>' + escapeHTML(text.slice(idx + q.length));
+  function buildSearchItem(item, i, q) {
+    var a = document.createElement('a');
+    a.id = 'search-opt-' + i;
+    a.setAttribute('role', 'option');
+    a.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+    a.className = 'search-item' + (i === 0 ? ' is-selected' : '');
+    a.setAttribute('href', relRoot + item.href);
+
+    var secSpan = document.createElement('span');
+    secSpan.className = 'search-item-section';
+    secSpan.textContent = item.section;
+    a.appendChild(secSpan);
+
+    var titleSpan = document.createElement('span');
+    titleSpan.className = 'search-item-title';
+    appendHighlighted(titleSpan, item.title, q);
+    a.appendChild(titleSpan);
+
+    var snipText = item.snippet !== undefined ? item.snippet : item.description;
+    if (snipText) {
+      var snipSpan = document.createElement('span');
+      snipSpan.className = 'search-item-snippet';
+      appendHighlighted(snipSpan, snipText, q);
+      a.appendChild(snipSpan);
+    }
+    return a;
   }
 
   function runSearch(raw) {
@@ -105,13 +147,11 @@
     var index = window.__DIFFM_SEARCH_INDEX__ || [];
     if (!q) {
       var defaults = index.slice(0, 8);
-      resultsEl.innerHTML = defaults.map(function (entry, i) {
-        return '<a id="search-opt-' + i + '" role="option" aria-selected="' + (i === 0 ? 'true' : 'false') + '" class="search-item' + (i === 0 ? ' is-selected' : '') + '" href="' + relRoot + entry.href + '">' +
-          '<span class="search-item-section">' + escapeHTML(entry.section) + '</span>' +
-          '<span class="search-item-title">' + escapeHTML(entry.title) + '</span>' +
-          (entry.description ? '<span class="search-item-snippet">' + escapeHTML(entry.description) + '</span>' : '') +
-          '</a>';
-      }).join('');
+      var defFrag = document.createDocumentFragment();
+      defaults.forEach(function (entry, i) {
+        defFrag.appendChild(buildSearchItem(entry, i, ''));
+      });
+      resultsEl.replaceChildren(defFrag);
       activeIdx = defaults.length ? 0 : -1;
       if (defaults.length) {
         searchInput.setAttribute('aria-activedescendant', 'search-opt-0');
@@ -146,18 +186,19 @@
     hits.sort(function (a, b) { return b.score - a.score; });
     var top = hits.slice(0, 12);
     if (!top.length) {
-      resultsEl.innerHTML = '<div class="search-empty">No matching sections for "' + escapeHTML(raw.trim()) + '".</div>';
+      var emptyEl = document.createElement('div');
+      emptyEl.className = 'search-empty';
+      emptyEl.textContent = 'No matching sections for "' + raw.trim() + '".';
+      resultsEl.replaceChildren(emptyEl);
       activeIdx = -1;
       searchInput.removeAttribute('aria-activedescendant');
       return;
     }
-    resultsEl.innerHTML = top.map(function (h, i) {
-      return '<a id="search-opt-' + i + '" role="option" aria-selected="' + (i === 0 ? 'true' : 'false') + '" class="search-item' + (i === 0 ? ' is-selected' : '') + '" href="' + relRoot + h.href + '">' +
-        '<span class="search-item-section">' + escapeHTML(h.section) + '</span>' +
-        '<span class="search-item-title">' + highlight(h.title, q) + '</span>' +
-        (h.snippet ? '<span class="search-item-snippet">' + highlight(h.snippet, q) + '</span>' : '') +
-        '</a>';
-    }).join('');
+    var topFrag = document.createDocumentFragment();
+    top.forEach(function (h, i) {
+      topFrag.appendChild(buildSearchItem(h, i, q));
+    });
+    resultsEl.replaceChildren(topFrag);
     activeIdx = 0;
     searchInput.setAttribute('aria-activedescendant', 'search-opt-0');
   }
