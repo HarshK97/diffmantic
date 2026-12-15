@@ -122,6 +122,13 @@ source_file [1:1 - 6:1] (bytes 0-54)
         └── } [5:1 - 5:2] (bytes 52-53)
 ```
 
+### Check against Go (cross-language baseline)
+
+When diagnosing an unexpected move, match, or highlight in another language (Rust, Python, TypeScript, C/C++, etc.), try reproducing the same structure in Go and running `./diffm` on both:
+
+- If **both Go and the other language** hit the same issue, it's likely a core engine, post-processing, or serialization bug.
+- If **Go diffs cleanly** while the other language fails, run `./diffm --cst` on both snippets to compare how the grammars shape the tree (for example, `parenthesized_expression` wrappers or different block/statement nesting). Fix grammar differences declaratively in `internal/treesitter/rules/<lang>.go`; don't add language-specific hacks to the engine.
+
 ## Adding a language
 
 `diffm` doesn't hardcode language syntax in its matching engine. Each language is wired up in two layers: the native Tree-sitter grammar and a declarative rules file that tells the engine which nodes are functions, blocks, and statements.

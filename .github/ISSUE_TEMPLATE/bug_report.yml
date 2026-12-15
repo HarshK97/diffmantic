@@ -1,0 +1,70 @@
+name: Bug / Bad Diff
+description: Report a crash, CLI/pager issue, or an unexpected diff/move/highlight
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe what you saw vs. what you expected (e.g., false move, missing highlight, pager freeze, crash).
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal before & after snippet (or command)
+      description: If this is a diffing/highlighting issue, a small before & after snippet helps the most.
+      placeholder: |
+        Old:
+        ```go
+        ...
+        ```
+
+        New:
+        ```go
+        ...
+        ```
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language
+      options:
+        - Go
+        - Rust
+        - TypeScript / TSX
+        - JavaScript / JSX
+        - Python
+        - Java
+        - C / C++
+        - Zig
+        - Lua
+        - Other / N/A
+
+  - type: dropdown
+    id: other_languages
+    attributes:
+      label: Does this also happen in another language (e.g., Go)?
+      description: Optional - helps tell core engine bugs apart from language-specific grammar rules.
+      default: 0
+      options:
+        - Haven't checked
+        - Yes, happens in Go / other languages too
+        - No, works cleanly in Go / other languages
+        - N/A (not a language-specific diffing bug)
+
+  - type: input
+    id: version
+    attributes:
+      label: diffm version & OS
+      description: Run `diffm --version`
+      placeholder: "diffm 0.20.0, macOS arm64"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshot or extra context (optional)
+      description: Paste terminal output, a screenshot, or `diffm --parse-tree <file>` output if relevant.
