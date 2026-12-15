@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Manual & FAQ
+    url: https://diffmantic.pages.dev/manual/faq.html
+    about: Check common questions on fallbacks, parse errors, Git pager setup, and JSON output.
