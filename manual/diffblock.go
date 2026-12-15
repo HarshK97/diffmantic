@@ -341,6 +341,8 @@ func renderDiffmBlock(absIn string, opts buildOptions, info, body string) (strin
 			b.WriteByte(' ')
 			b.WriteString(extraClass)
 		}
+		b.WriteString(`" role="region" aria-label="Diff preview: `)
+		b.WriteString(html.EscapeString(cmd))
 		b.WriteString(`">`)
 		b.WriteString(`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> `)
 		b.WriteString(html.EscapeString(cmd))

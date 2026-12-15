@@ -1,6 +1,7 @@
 (function () {
   var cmdText = document.getElementById('install-cmd-text');
   var copyBtn = document.getElementById('install-copy-btn');
+  var copyStatus = document.getElementById('install-copy-status');
   var tabPanel = document.querySelector('.install-box[role="tabpanel"]');
   var installTabs = Array.prototype.slice.call(document.querySelectorAll('.install-tab'));
 
@@ -31,6 +32,12 @@
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         selectInstallTab(installTabs[(idx - 1 + installTabs.length) % installTabs.length], true);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        selectInstallTab(installTabs[0], true);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        selectInstallTab(installTabs[installTabs.length - 1], true);
       }
     });
   });
@@ -41,9 +48,14 @@
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).catch(function () {});
       }
+      clearTimeout(btn._copyTimer);
       btn.classList.add('is-copied');
-      setTimeout(function () {
+      if (copyStatus) {
+        copyStatus.textContent = 'Install command copied to clipboard';
+      }
+      btn._copyTimer = setTimeout(function () {
         btn.classList.remove('is-copied');
+        if (copyStatus) copyStatus.textContent = '';
       }, 1200);
     });
   });

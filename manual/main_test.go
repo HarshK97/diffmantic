@@ -629,13 +629,13 @@ func keepNew() {}
 	}
 	got := string(raw)
 	for _, want := range []string{
-		`<div class="diffm-block diffm-block-sbs">`,
+		`<div class="diffm-block diffm-block-sbs" role="region" aria-label="Diff preview: diffm old.go new.go">`,
 		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm old.go new.go</div>`,
 		`<pre class="diffm-pre"><code><span class="diff-move">MOVED side-by-side -&gt; old.go (new.go)</span></code></pre>`,
-		`<div class="diffm-block diffm-block-unified">`,
+		`<div class="diffm-block diffm-block-unified" role="region" aria-label="Diff preview: diffm -u old.go new.go">`,
 		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -u old.go new.go</div>`,
 		`<pre class="diffm-pre"><code><span class="diff-move">MOVED unified -&gt; old.go (new.go)</span></code></pre>`,
-		`<div class="diffm-block">`,
+		`<div class="diffm-block" role="region" aria-label="Diff preview: diffm -u ex.go">`,
 		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -u ex.go</div>`,
 		`<pre class="diffm-pre"><code><span class="diff-move">MOVED unified -&gt; before.go (after.go)</span></code></pre>`,
 		`<div class="diffm-cmd"><span class="diffm-prompt" aria-hidden="true">$</span> diffm -f sbs keep.go</div>`,

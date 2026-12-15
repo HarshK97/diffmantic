@@ -164,6 +164,6 @@ jobs:
 
   deploy-docs:
     name: Deploy Manual
-    needs: [release, verify-release]
+    needs: [release, verify-install]
     uses: ./.github/workflows/docs.yml
     secrets: inherit
