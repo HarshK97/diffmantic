@@ -161,3 +161,9 @@ jobs:
               [ -s "$comp_file" ] || { echo "::error::Missing completion file: $comp_file"; exit 1; }
             done
           fi
+
+  deploy-docs:
+    name: Deploy Manual
+    needs: [release, verify-release]
+    uses: ./.github/workflows/docs.yml
+    secrets: inherit
