@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>diffm: Structural AST diff engine</title>
+  <title>diffmantic: Structural AST diff engine</title>
   <meta name="description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
   {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
   <meta property="og:site_name" content="diffmantic">
@@ -39,10 +39,10 @@
             <div class="hero-actions">
               <div class="install-wrap">
                 <div class="install-tabs" role="tablist" aria-label="Install method">
-                  <button type="button" id="tab-curl" class="install-tab is-active" role="tab" aria-selected="true" tabindex="0" data-install-cmd="{{.InstallCmd}}">curl</button>
-                  <button type="button" id="tab-brew" class="install-tab" role="tab" aria-selected="false" tabindex="-1" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
+                  <button type="button" id="tab-curl" class="install-tab is-active" role="tab" aria-selected="true" aria-controls="install-panel" tabindex="0" data-install-cmd="{{.InstallCmd}}">curl</button>
+                  <button type="button" id="tab-brew" class="install-tab" role="tab" aria-selected="false" aria-controls="install-panel" tabindex="-1" data-install-cmd="{{.BrewCmd}}">Homebrew</button>
                 </div>
-                <div class="install-box" role="tabpanel" aria-labelledby="tab-curl">
+                <div class="install-box" id="install-panel" role="tabpanel" aria-labelledby="tab-curl">
                   <div class="install-cmd">
                     <span class="install-prompt" aria-hidden="true">$</span>
                     <code id="install-cmd-text">{{.InstallCmd}}</code>
@@ -51,6 +51,7 @@
                     <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><rect x="9" y="9" width="13" height="13"></rect><path d="M5 15H4V4h11v1"></path></svg>
                     <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
                   </button>
+                  <span class="sr-only" id="install-copy-status" role="status" aria-live="polite"></span>
                 </div>
               </div>
 
@@ -63,14 +64,14 @@
             </div>
           </div>
 
-          <div class="hero-diff hero-diff-sbs" aria-label="Terminal diff preview">
+          <div class="hero-diff hero-diff-sbs" role="region" aria-label="Terminal diff preview">
             <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> diffm before.go after.go</div>
-            <pre class="hero-diff-pre"><code>{{.HeroDiff}}</code></pre>
+            <pre class="hero-diff-pre" tabindex="0"><code>{{.HeroDiff}}</code></pre>
           </div>
           {{if .HeroDiffUnified}}
-          <div class="hero-diff hero-diff-unified" aria-label="Unified terminal diff preview">
+          <div class="hero-diff hero-diff-unified" role="region" aria-label="Unified terminal diff preview">
             <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> diffm -u before.go after.go</div>
-            <pre class="hero-diff-pre"><code>{{.HeroDiffUnified}}</code></pre>
+            <pre class="hero-diff-pre" tabindex="0"><code>{{.HeroDiffUnified}}</code></pre>
           </div>
           {{end}}
           <p class="hero-diff-legend" aria-label="Diff color legend">
@@ -97,18 +98,18 @@
                 <p>{{.Description}}</p>
               </div>
               {{if .GitDiffHTML}}
-              <div class="hero-diff hero-diff-git" aria-label="{{.Title}} git diff output">
+              <div class="hero-diff hero-diff-git" role="region" aria-label="{{.Title}} git diff output">
                 <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.GitDiffCommand}}</div>
-                <pre class="hero-diff-pre"><code>{{.GitDiffHTML}}</code></pre>
+                <pre class="hero-diff-pre" tabindex="0"><code>{{.GitDiffHTML}}</code></pre>
               </div>
               {{end}}
-              <div class="hero-diff hero-diff-sbs" aria-label="{{.Title}} diff preview">
+              <div class="hero-diff hero-diff-sbs" role="region" aria-label="{{.Title}} diff preview">
                 <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.Command}}</div>
-                <pre class="hero-diff-pre"><code>{{.DiffHTML}}</code></pre>
+                <pre class="hero-diff-pre" tabindex="0"><code>{{.DiffHTML}}</code></pre>
               </div>
-              <div class="hero-diff hero-diff-unified" aria-label="{{.Title}} unified diff preview">
+              <div class="hero-diff hero-diff-unified" role="region" aria-label="{{.Title}} unified diff preview">
                 <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.UnifiedCommand}}</div>
-                <pre class="hero-diff-pre"><code>{{.DiffUnifiedHTML}}</code></pre>
+                <pre class="hero-diff-pre" tabindex="0"><code>{{.DiffUnifiedHTML}}</code></pre>
               </div>
             </div>
             {{end}}
@@ -128,13 +129,13 @@
             <div class="example-head">
               <p>{{.GitPagerExample.Description}}</p>
             </div>
-            <div class="hero-diff hero-diff-sbs" aria-label="git log -p diff preview">
+            <div class="hero-diff hero-diff-sbs" role="region" aria-label="git log -p diff preview">
               <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.GitPagerExample.Command}}</div>
-              <pre class="hero-diff-pre"><code>{{.GitPagerExample.DiffHTML}}</code></pre>
+              <pre class="hero-diff-pre" tabindex="0"><code>{{.GitPagerExample.DiffHTML}}</code></pre>
             </div>
-            <div class="hero-diff hero-diff-unified" aria-label="git log -p unified diff preview">
+            <div class="hero-diff hero-diff-unified" role="region" aria-label="git log -p unified diff preview">
               <div class="hero-diff-cmd"><span class="hero-diff-prompt" aria-hidden="true">$</span> {{.GitPagerExample.UnifiedCommand}}</div>
-              <pre class="hero-diff-pre"><code>{{.GitPagerExample.DiffUnifiedHTML}}</code></pre>
+              <pre class="hero-diff-pre" tabindex="0"><code>{{.GitPagerExample.DiffUnifiedHTML}}</code></pre>
             </div>
           </div>
         </div>

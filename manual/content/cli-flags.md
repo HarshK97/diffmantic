@@ -9,7 +9,7 @@ description: Complete reference for diffm command-line flags, environment variab
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `-f`, `--format <format>` | `auto` | `auto`, `side-by-side` (`sbs`), `unified`, or `json` |
+| `-f`, `--format <format>` | `auto` | `auto`, `side-by-side` (`sbs`, `sidebyside`), `unified` (`uni`), or `json` |
 | `-u`, `--unified` | `false` | Shorthand for `-f unified` |
 | `--force-sbs` | `false` | Force strict 50/50 side-by-side without hybrid hunks |
 | `--color <when>` | `auto` | Color output: `always`, `never`, or `auto` |
@@ -58,8 +58,8 @@ Command-line flags always override environment variables.
 | `DIFFM_FORMAT` | Default `-f` / `--format` |
 | `DIFFM_COLOR` | Default `--color` |
 | `DIFFM_TAB_WIDTH` | Default `--tab-width` |
-| `DIFFM_IGNORE_COMMENTS` | Boolean (`1`, `true`, `yes`) for `-C` |
-| `DIFFM_SHOW_STYLE_CHANGES` | Boolean (`1`, `true`, `yes`) for `--show-style-changes` |
+| `DIFFM_IGNORE_COMMENTS` | Boolean (`1`, `true`, `yes`, `t`, `y` / `0`, `false`, `no`, `f`, `n`) for `-C` |
+| `DIFFM_SHOW_STYLE_CHANGES` | Boolean (`1`, `true`, `yes`, `t`, `y` / `0`, `false`, `no`, `f`, `n`) for `--show-style-changes` |
 | `DIFFM_PARSE_ERROR_LIMIT` | Default `--parse-error-limit` |
 | `DIFFM_SIZE_LIMIT` | Default `--size-limit` (KB) |
 | `DIFFM_NODE_LIMIT` | Default `--node-limit` |

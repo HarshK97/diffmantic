@@ -8,7 +8,7 @@
   --surface-hover: #0A0A0A;
   --on-surface-muted: #8A8A8A;
   --outline: #1F1F1F;
-  --outline-strong: #333333;
+  --outline-strong: #595959;
   --diff-insert: #89d287;
   --diff-delete: #e74669;
   --diff-move: #6fb8bd;
@@ -74,9 +74,25 @@ a:hover {
 }
 
 a:focus-visible,
-button:focus-visible {
-  outline: 1px solid var(--primary);
+button:focus-visible,
+.diffm-pre:focus-visible,
+.hero-diff-pre:focus-visible,
+.prose pre:focus-visible,
+.table-wrap:focus-visible {
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 main:focus {
@@ -144,7 +160,7 @@ main:focus {
   padding: 6px 10px;
   background: var(--surface);
   color: var(--on-surface);
-  border: 1px solid var(--outline);
+  border: 1px solid var(--outline-strong);
   border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -154,7 +170,7 @@ main:focus {
 
 .nav-toggle:hover {
   background: var(--surface-hover);
-  border-color: var(--outline-strong);
+  border-color: var(--on-surface-muted);
 }
 
 .brand {
@@ -208,7 +224,7 @@ main:focus {
   padding: 7px 11px;
   background: var(--surface);
   color: var(--on-surface-muted);
-  border: 1px solid var(--outline);
+  border: 1px solid var(--outline-strong);
   border-radius: var(--radius);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -220,7 +236,7 @@ main:focus {
 .search-trigger:hover {
   color: var(--on-surface);
   background: var(--surface-hover);
-  border-color: var(--outline-strong);
+  border-color: var(--on-surface-muted);
 }
 
 .search-kbd {
@@ -371,7 +387,7 @@ main:focus {
   max-width: 100%;
   padding: 10px 16px;
   background: var(--surface);
-  border: 1px solid var(--outline);
+  border: 1px solid var(--outline-strong);
   border-radius: var(--radius);
   text-align: left;
 }
@@ -621,8 +637,8 @@ main:focus {
 
   .hero .hero-diff-pre {
     padding: 0 22px clamp(8px, 1.4svh, 16px);
-    font-size: clamp(10.5px, 1.4svh, 13px);
-    line-height: clamp(14px, 1.85svh, 19px);
+    font-size: clamp(11px, 1.4svh, 13px);
+    line-height: clamp(15px, 1.85svh, 19px);
   }
 
   .hero .hero-diff-legend {
@@ -655,7 +671,7 @@ main:focus {
 }
 
 .diff-muted {
-  color: #767676;
+  color: #8A8A8A;
 }
 
 .diff-bold {
@@ -663,7 +679,7 @@ main:focus {
 }
 
 .diff-dim {
-  opacity: 0.72;
+  opacity: 0.88;
 }
 
 .diff-italic {
@@ -1271,14 +1287,14 @@ main:focus {
   .diffm-cmd,
   .hero-diff-cmd {
     padding: 12px 12px 4px;
-    font-size: clamp(10px, 1.3vw, 13px);
+    font-size: clamp(11px, 1.3vw, 13px);
     line-height: 1.45;
   }
 
   .prose .diffm-pre,
   .hero-diff-pre {
     padding: 0 12px 14px;
-    font-size: clamp(9.5px, 1.25vw, 13px);
+    font-size: clamp(11px, 1.25vw, 13px);
     line-height: 1.45;
   }
 }
@@ -1398,6 +1414,11 @@ main:focus {
   padding: 12px 14px;
   border-bottom: 1px solid var(--outline);
   color: var(--on-surface-muted);
+}
+
+.search-input-wrap:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .search-input {
@@ -1557,13 +1578,13 @@ main:focus {
 @media (max-width: 1023px) {
   .example-item .hero-diff-cmd {
     padding: 12px 12px 4px;
-    font-size: clamp(10px, 1.3vw, 13px);
+    font-size: clamp(11px, 1.3vw, 13px);
     line-height: 1.45;
   }
 
   .example-item .hero-diff-pre {
     padding: 0 12px 14px;
-    font-size: clamp(9.5px, 1.25vw, 13px);
+    font-size: clamp(11px, 1.25vw, 13px);
     line-height: 1.45;
   }
 }

@@ -112,7 +112,7 @@
         </div>
       </main>
 
-      <aside class="toc" aria-label="On this page">
+      <aside class="toc">
         {{if .TOC}}
         <div class="toc-sticky">
           <div class="nav-label">On this page</div>
@@ -152,8 +152,11 @@
         <button type="button" class="search-esc" id="search-close" aria-label="Close search">ESC</button>
       </div>
       <div class="search-results" id="search-results" role="listbox"></div>
+      <div class="search-empty" id="search-empty" role="status" aria-live="polite" hidden></div>
     </div>
   </div>
+
+  <div id="sr-announcer" class="sr-only" role="status" aria-live="polite"></div>
 
   <script src="{{.RelRoot}}search-index.js" defer></script>
   <script src="{{.RelRoot}}static/manual.js" defer></script>
