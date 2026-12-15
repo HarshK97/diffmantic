@@ -27,7 +27,7 @@ Pass two directories to diff their trees recursively in a single pager session:
 diffm dir_a/ dir_b/
 ```
 
-Only changed, added, or deleted files are shown. Unsupported extensions and binary files automatically fall back to line diffing.
+Only changed, added, or deleted files are shown. Unsupported extensions automatically fall back to line diffing, while binary files are reported as differing without printing a diff.
 
 Directory mode skips `.git` subdirectories. For Git-tracked diffs, use [Standalone Git Mode](git-mode.html) or [Git integration](git-integration.html).
 

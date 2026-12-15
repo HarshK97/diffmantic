@@ -37,7 +37,7 @@ Each entry in `actions` represents an AST edit operation:
 | :--- | :--- | :--- |
 | `action` | `string` | `"insert"`, `"delete"`, `"update"`, or `"move"` |
 | `node` | `NodeRef` | Target node (`tree`: `"before"` or `"after"`, `type`, `label`, `start_byte`, `end_byte`) |
-| `parent` | `NodeRef` | Destination parent node |
+| `parent` | `NodeRef` | Parent node (source parent for `delete`, destination parent for `insert`/`move`) |
 | `position` | `int` | 0-indexed child position in `parent` |
 | `old_parent` | `NodeRef` | Source parent node (moves) |
 | `old_position` | `int` | Source child position (moves) |

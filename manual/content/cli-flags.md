@@ -63,7 +63,7 @@ Command-line flags always override environment variables.
 | `DIFFM_PARSE_ERROR_LIMIT` | Default `--parse-error-limit` |
 | `DIFFM_SIZE_LIMIT` | Default `--size-limit` (KB) |
 | `DIFFM_NODE_LIMIT` | Default `--node-limit` |
-| `DIFFM_PAGER` | Pager command to use (overrides `$GIT_PAGER` and `$PAGER`; set to `cat`, `none`, or `never` to disable) |
+| `DIFFM_PAGER` | Pager command for `diffm` to use (checked before `$GIT_PAGER`, `core.pager`, and `$PAGER`; set to `cat`, `none`, or `never` to disable) |
 | `NO_COLOR` | When non-empty, disables ANSI color output in `auto` color mode |
 | `TERM` | When set to `dumb`, disables ANSI color output in `auto` mode and disables the interactive pager |
 | `COLUMNS` | Fallback terminal width in columns when stdout width cannot be detected (affects `auto` format 120-col threshold and `--wrap`) |

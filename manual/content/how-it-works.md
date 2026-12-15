@@ -21,7 +21,7 @@ flowchart TD
 
 ## 1. Pre-flight checks
 
-Before parsing anything, `diffm` checks if AST diffing makes sense for the pair:
+Before running AST matching, `diffm` checks if structural diffing makes sense for the pair (file-level checks run before parsing; node count and syntax error limits are checked during/after parsing):
 
 | Check | Default limit | What happens |
 | :--- | :--- | :--- |
@@ -116,7 +116,7 @@ func checkB(n int) bool {
 
 - **Unwrap stationary code**: If an expression stayed in place while a wrapper around it changed, `diffm` drops the fake move on the inner code.
 
-  Look at what `--parse-tree` sees when `compute(x)` gets wrapped in `check(...)`:
+  Here is the simplified AST hierarchy when `compute(x)` gets wrapped in `check(...)`:
 
   ```text
   Before:
