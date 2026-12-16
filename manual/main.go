@@ -277,6 +277,13 @@ func build(inDir, outDir string, opts buildOptions) error {
 		}
 	}
 
+	const siteVerificationFile = "google7c9af4a4dec988cf.html"
+	if info, err := os.Stat(filepath.Join(absIn, siteVerificationFile)); err == nil && !info.IsDir() {
+		if err := copyFile(filepath.Join(absIn, siteVerificationFile), filepath.Join(absOut, siteVerificationFile)); err != nil {
+			return fmt.Errorf("copy site verification file: %w", err)
+		}
+	}
+
 	pagePrefix := ""
 	if landingTmpl != nil {
 		pagePrefix = "manual/"
