@@ -90,7 +90,7 @@ Run `diffm` directly inside any repository or wire it into `pager.diff`, `pager.
 
 `diffmantic` bundles native Tree-sitter grammars for **10 core languages** across **11 grammars**: Go, Java, JavaScript/JSX, TypeScript, TSX, Python, Rust, Zig, C, C++, and Lua.
 
-Go, Rust, and TypeScript/TSX have seen the most real-world testing so far. The rest have full rule sets and test coverage, just fewer real repos thrown at them yet. If you hit an odd move or highlight, please open an issue.
+Go and Rust have the most real-world mileage so far; the other languages have full rule sets and test coverage, and edge-case reports are always welcome.
 
 Unsupported files and mismatched extensions automatically fall back to a weighted line diff. See [Supported Languages](https://diffmantic.pages.dev/manual/supported-languages.html) for the full extension list.
 
