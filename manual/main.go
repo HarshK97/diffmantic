@@ -47,6 +47,7 @@ type pageMeta struct {
 	Slug        string
 	Title       string
 	Description string
+	OGFile      string
 	Body        template.HTML
 	TOC         []tocItem
 	SearchText  string
@@ -326,6 +327,16 @@ func build(inDir, outDir string, opts buildOptions) error {
 	}
 
 	for idx, slug := range orderedSlugs {
+		ogPath := filepath.Join(staticSrc, "og", filepath.FromSlash(slug)+".png")
+		ogFile := "og-manual.png"
+		if info, err := os.Stat(ogPath); err == nil {
+			if !info.IsDir() {
+				ogFile = "og/" + slug + ".png"
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("stat %s: %w", ogPath, err)
+		}
+		pages[slug].OGFile = ogFile
 		if err := writePage(tmpl, manifest, orderedSlugs, pages, idx, slug, pagePrefix, absOut); err != nil {
 			return err
 		}
@@ -691,7 +702,7 @@ func writePage(
 		Version:      manifest.Version,
 		RepoURL:      manifest.RepoURL,
 		CanonicalURL: canonicalPageURL(manifest.SiteURL, fullSlug+".html"),
-		OGImageURL:   ogImageURL(manifest.SiteURL, relRoot, "og-manual.png"),
+		OGImageURL:   ogImageURL(manifest.SiteURL, relRoot, page.OGFile),
 		PageTitle:    page.Title,
 		Description:  page.Description,
 		RelRoot:      relRoot,
