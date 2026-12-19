@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>diffmantic: Structural AST diff engine</title>
   <meta name="description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">
+  <meta name="application-name" content="{{.SiteName}}">
   {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
-  <meta property="og:site_name" content="diffmantic">
+  <meta property="og:site_name" content="{{.SiteName}}">
   <meta property="og:type" content="website">
+  {{if .WebSiteSchema}}<script type="application/ld+json">{{.WebSiteSchema}}</script>{{end}}
   {{if .CanonicalURL}}<meta property="og:url" content="{{.CanonicalURL}}">{{end}}
   <meta property="og:title" content="diffmantic: Structural AST diff engine">
   <meta property="og:description" content="A structural AST diff engine powered by Tree-sitter that tracks code movement separately from in-place edits.">

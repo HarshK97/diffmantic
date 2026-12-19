@@ -76,11 +76,15 @@ type pageLink struct {
 	Href  string
 }
 
+const siteName = "Diffmantic"
+
 type landingData struct {
+	SiteName        string
 	Version         string
 	RepoURL         string
 	CanonicalURL    string
 	OGImageURL      string
+	WebSiteSchema   template.JS
 	ManualHref      string
 	InstallCmd      string
 	BrewCmd         string
@@ -90,11 +94,20 @@ type landingData struct {
 	GitPagerExample *landingExample
 }
 
+type webSiteStructuredData struct {
+	Context       string   `json:"@context"`
+	Type          string   `json:"@type"`
+	Name          string   `json:"name"`
+	AlternateName []string `json:"alternateName,omitempty"`
+	URL           string   `json:"url"`
+}
+
 type buildOptions struct {
 	DiffmBin string
 }
 
 type templateData struct {
+	SiteName     string
 	SiteTitle    string
 	Version      string
 	RepoURL      string
@@ -567,17 +580,41 @@ func canonicalPageURL(siteURL, relPath string) string {
 	return base + "/" + strings.TrimLeft(relPath, "/")
 }
 
+func buildWebSiteSchema(canonicalURL string) (template.JS, error) {
+	if canonicalURL == "" {
+		return "", nil
+	}
+	payload, err := json.Marshal(webSiteStructuredData{
+		Context:       "https://schema.org",
+		Type:          "WebSite",
+		Name:          siteName,
+		AlternateName: []string{"diffmantic", "diffm"},
+		URL:           canonicalURL,
+	})
+	if err != nil {
+		return "", fmt.Errorf("marshal website structured data: %w", err)
+	}
+	return template.JS(payload), nil
+}
+
 func writeLandingPage(tmpl *template.Template, manifest navManifest, firstSlug string, heroDiff, heroDiffUnified template.HTML, examples []landingExample, gitPagerEx *landingExample, outDir string) error {
 	outPath := filepath.Join(outDir, "index.html")
+	canonicalURL := canonicalPageURL(manifest.SiteURL, "")
+	schema, err := buildWebSiteSchema(canonicalURL)
+	if err != nil {
+		return err
+	}
 	f, err := os.Create(outPath)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", outPath, err)
 	}
 	data := landingData{
+		SiteName:        siteName,
 		Version:         manifest.Version,
 		RepoURL:         manifest.RepoURL,
-		CanonicalURL:    canonicalPageURL(manifest.SiteURL, ""),
+		CanonicalURL:    canonicalURL,
 		OGImageURL:      ogImageURL(manifest.SiteURL, "", "og-image.png"),
+		WebSiteSchema:   schema,
 		ManualHref:      "manual/" + firstSlug + ".html",
 		InstallCmd:      "curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh",
 		BrewCmd:         "brew install HarshK97/tap/diffmantic",
@@ -649,6 +686,7 @@ func writePage(
 	}
 
 	data := templateData{
+		SiteName:     siteName,
 		SiteTitle:    manifest.Title,
 		Version:      manifest.Version,
 		RepoURL:      manifest.RepoURL,
