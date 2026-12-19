@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}} - {{.SiteTitle}}</title>
   {{if .Description}}<meta name="description" content="{{.Description}}">{{end}}
+  <meta name="application-name" content="{{.SiteName}}">
   {{if .CanonicalURL}}<link rel="canonical" href="{{.CanonicalURL}}">{{end}}
-  <meta property="og:site_name" content="{{.SiteTitle}}">
+  <meta property="og:site_name" content="{{.SiteName}}">
   <meta property="og:type" content="article">
   {{if .CanonicalURL}}<meta property="og:url" content="{{.CanonicalURL}}">{{end}}
   <meta property="og:title" content="{{.PageTitle}} - {{.SiteTitle}}">

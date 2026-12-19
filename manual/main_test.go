@@ -340,8 +340,8 @@ var rootCmd = &cobra.Command{
 		"siteUrl": "https://diffmantic.pages.dev/",
 		"sections": [{"title": "Manual", "pages": ["index", "guides/git"]}]
 	}`)
-	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta property="og:image" content="{{.OGImageURL}}"><title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
-	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta property="og:image" content="{{.OGImageURL}}"><link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
+	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta name="application-name" content="{{.SiteName}}"><meta property="og:site_name" content="{{.SiteName}}">{{if .WebSiteSchema}}<script type="application/ld+json">{{.WebSiteSchema}}</script>{{end}}<meta property="og:image" content="{{.OGImageURL}}"><title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
+	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta name="application-name" content="{{.SiteName}}"><meta property="og:site_name" content="{{.SiteName}}"><meta property="og:image" content="{{.OGImageURL}}"><link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
 	mustWrite(filepath.Join(inDir, "templates", "404.html"), `<title>404</title><a href="{{.ManualHref}}">Manual</a>`)
 	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
 	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n\nInstall {{.Version}}.\n")
@@ -358,6 +358,9 @@ var rootCmd = &cobra.Command{
 	landing := string(landingRaw)
 	for _, want := range []string{
 		`<link rel="canonical" href="https://diffmantic.pages.dev/">`,
+		`<meta name="application-name" content="Diffmantic">`,
+		`<meta property="og:site_name" content="Diffmantic">`,
+		`<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Diffmantic","alternateName":["diffmantic","diffm"],"url":"https://diffmantic.pages.dev/"}</script>`,
 		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-image.png">`,
 		`<span class="v">v0.18.0</span>`,
 		`<code>curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh</code>`,
@@ -375,6 +378,8 @@ var rootCmd = &cobra.Command{
 	manualHTML := string(manualRaw)
 	for _, want := range []string{
 		`<link rel="canonical" href="https://diffmantic.pages.dev/manual/index.html">`,
+		`<meta name="application-name" content="Diffmantic">`,
+		`<meta property="og:site_name" content="Diffmantic">`,
 		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
 		`href="../static/style.css"`,
 		`href="../index.html"`,
