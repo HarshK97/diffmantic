@@ -315,6 +315,7 @@ func TestBuildLandingAndVersion(t *testing.T) {
 		filepath.Join(inDir, "content", "guides"),
 		filepath.Join(inDir, "templates"),
 		filepath.Join(inDir, "static"),
+		filepath.Join(inDir, "static", "og", "guides"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -344,6 +345,7 @@ var rootCmd = &cobra.Command{
 	mustWrite(filepath.Join(inDir, "templates", "layout.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta name="application-name" content="{{.SiteName}}"><meta property="og:site_name" content="{{.SiteName}}"><meta property="og:image" content="{{.OGImageURL}}"><link href="{{.RelRoot}}static/style.css"><a href="{{.RelRoot}}index.html">Home</a><span class="v">{{.Version}}</span><nav>{{range .Sidebar}}{{range .Items}}<a href="{{.Href}}">{{.Title}}</a>{{end}}{{end}}</nav><main>{{.Content}}</main>`)
 	mustWrite(filepath.Join(inDir, "templates", "404.html"), `<title>404</title><a href="{{.ManualHref}}">Manual</a>`)
 	mustWrite(filepath.Join(inDir, "static", "style.css"), "body{background:#000}")
+	mustWrite(filepath.Join(inDir, "static", "og", "guides", "git.png"), "png")
 	mustWrite(filepath.Join(inDir, "content", "index.md"), "# Getting started\n\nInstall {{.Version}}.\n")
 	mustWrite(filepath.Join(inDir, "content", "guides", "git.md"), "# Git\n")
 
@@ -399,7 +401,7 @@ var rootCmd = &cobra.Command{
 	gitHTML := string(gitRaw)
 	for _, want := range []string{
 		`<link rel="canonical" href="https://diffmantic.pages.dev/manual/guides/git.html">`,
-		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
+		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og/guides/git.png">`,
 		`href="../../static/style.css"`,
 		`href="../../index.html"`,
 		`href="../index.html"`,
