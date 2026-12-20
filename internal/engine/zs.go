@@ -45,6 +45,7 @@ func RunZSRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 			dstg := nodes2[pair[1]-1]
 			if TypesMatch(srcg.Type, dstg.Type, r) && CompatiblePairRoles(srcg, dstg) &&
 				!isContentlessLeafStatement(srcg, r) && !isContentlessLeafStatement(dstg, r) &&
+				((!srcg.IsOpaque && !dstg.IsOpaque) || (srcg.IsOpaque && dstg.IsOpaque && srcg.Label == dstg.Label)) &&
 				!m.Has(srcg) && !m.HasDst(dstg) {
 				m.Add(srcg, dstg)
 			}
@@ -86,6 +87,12 @@ func computeKeyRoots(nodes []*treesitter.ASTNode, lld []int) []int {
 func zsMatchCost(n1, n2 *treesitter.ASTNode) float64 {
 	r := rulesFor(n1)
 	if !TypesMatch(n1.Type, n2.Type, r) || !CompatiblePairRoles(n1, n2) {
+		return 1000.0
+	}
+	if n1.IsOpaque || n2.IsOpaque {
+		if n1.IsOpaque && n2.IsOpaque && n1.Label == n2.Label {
+			return 0.0
+		}
 		return 1000.0
 	}
 	if n1.Label == n2.Label || Unquote(n1.Label) == Unquote(n2.Label) {

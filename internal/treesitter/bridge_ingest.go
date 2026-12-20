@@ -18,14 +18,6 @@ func IngestFlatAST(nodes []FlatNode, symbols, fields []string, src []byte, langN
 	r := rules.Get(langName)
 	srcLen := uint32(len(src))
 
-	var errCount int
-	for i := range nodes {
-		fn := &nodes[i]
-		if fn.Flags&FlatNodeError != 0 {
-			errCount++
-		}
-	}
-
 	slab := make([]ASTNode, len(nodes))
 	flatToAST := make([]*ASTNode, len(nodes))
 	flatTrivia := make([]SyntaxTriviaBlock, len(nodes))
@@ -33,6 +25,7 @@ func IngestFlatAST(nodes []FlatNode, symbols, fields []string, src []byte, langN
 		nodes:      nodes,
 		symbols:    symbols,
 		src:        src,
+		langName:   langName,
 		rules:      r,
 		srcLen:     srcLen,
 		flatToAST:  flatToAST,
@@ -42,8 +35,8 @@ func IngestFlatAST(nodes []FlatNode, symbols, fields []string, src []byte, langN
 	root := buildFromIndex(0, nil, &ctx)
 	if root != nil {
 		root.Language = langName
-		root.ParseErrorCount = errCount
-		root.HasError = errCount > 0
+		root.ParseErrorCount = ctx.errCount
+		root.HasError = ctx.errCount > 0
 		root.ComputeHashes()
 		index := ensureIndex(root, ctx.slabIdx)
 		index.Fields = fields
@@ -67,12 +60,14 @@ type ingestContext struct {
 	nodes      []FlatNode
 	symbols    []string
 	src        []byte
+	langName   string
 	rules      *rules.Rules
 	srcLen     uint32
 	flatToAST  []*ASTNode
 	flatTrivia []SyntaxTriviaBlock
 	slab       []ASTNode
 	slabIdx    int
+	errCount   int
 }
 
 func (c *ingestContext) allocNode() *ASTNode {
@@ -97,17 +92,21 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 	flatTrivia := ctx.flatTrivia
 
 	fn := &nodes[idx]
+	isError := (fn.Flags & FlatNodeError) != 0
+	isMissing := (fn.Flags & FlatNodeMissing) != 0
+	isOpaque := isError && !isMissing && qualifiesOpaqueError(idx, ctx)
+
 	var rawType string
-	if (fn.Flags & FlatNodeError) != 0 {
+	if isError {
 		rawType = "ERROR"
 	} else if int(fn.TypeID) < len(symbols) {
 		rawType = symbols[fn.TypeID]
 	}
-	if (fn.Flags & FlatNodeMissing) != 0 {
+	if isMissing {
 		rawType = "MISSING " + rawType
 	}
 
-	isLeaf := fn.ChildCount == 0 || (r != nil && r.IsFlattened(rawType))
+	isLeaf := isOpaque || fn.ChildCount == 0 || (r != nil && r.IsFlattened(rawType))
 	var label string
 	if isLeaf {
 		start, end := min(fn.StartByte, srcLen), min(fn.EndByte, srcLen)
@@ -115,7 +114,11 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 		label = strings.TrimSpace(string(src[start:end]))
 	}
 
-	if r != nil && r.IsIgnored(rawType, label) {
+	if isError && !isOpaque {
+		ctx.errCount++
+	}
+
+	if !isOpaque && r != nil && r.IsIgnored(rawType, label) {
 		return nil
 	}
 
@@ -128,10 +131,16 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 	node.StartCol = fn.StartCol
 	node.EndRow = fn.EndRow
 	node.EndCol = fn.EndCol
+	node.IsOpaque = isOpaque
 	flatToAST[idx] = node
 
 	if isLeaf {
 		node.Label = label
+	}
+
+	if isOpaque {
+		// Leave descendants out of flatToAST so comments inside roll up to this node.
+		return node
 	}
 
 	if r != nil {
@@ -147,41 +156,17 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 	}
 
 	isContainer := (r != nil && (r.IsContainer(node.Type) || r.IsContainer(rawType))) || (r == nil && (rules.IsContainer(node.Type) || rules.IsContainer(rawType)))
-	foundOpening := false
+	if isContainer {
+		oStart, oEnd, cStart, cEnd := scanContainerDelims(fn, ctx)
+		flatTrivia[idx].OpeningStart = oStart
+		flatTrivia[idx].OpeningEnd = oEnd
+		flatTrivia[idx].ClosingStart = cStart
+		flatTrivia[idx].ClosingEnd = cEnd
+	}
 
 	childIdx := fn.FirstChildIdx
 	for childIdx != FlatNodeNone && int(childIdx) < len(nodes) {
 		cfn := &nodes[childIdx]
-		cTerminal := cfn.ChildCount == 0
-		cAnonymous := (cfn.Flags & FlatNodeNamed) == 0
-		var cType string
-		if int(cfn.TypeID) < len(symbols) {
-			cType = symbols[cfn.TypeID]
-		}
-		var cText string
-		if cTerminal && cfn.StartByte < srcLen {
-			start, end := min(cfn.StartByte, srcLen), min(cfn.EndByte, srcLen)
-			if start <= end {
-				cText = string(src[start:end])
-			}
-		}
-
-		if isContainer && cTerminal && (cAnonymous || (r != nil && r.IsIgnored(cType, cText))) {
-			tok := cmp.Or(cText, cType)
-			isOpening := r.IsOpeningDelimiter(tok)
-			isClosing := r.IsClosingDelimiter(tok)
-
-			if !foundOpening && isOpening && cfn.EndByte > cfn.StartByte {
-				flatTrivia[idx].OpeningStart = cfn.StartByte
-				flatTrivia[idx].OpeningEnd = cfn.EndByte
-				foundOpening = true
-			} else if isClosing && cfn.EndByte > cfn.StartByte {
-				if tok != "|" || (foundOpening && cfn.StartByte >= flatTrivia[idx].OpeningEnd) {
-					flatTrivia[idx].ClosingStart = cfn.StartByte
-					flatTrivia[idx].ClosingEnd = cfn.EndByte
-				}
-			}
-		}
 
 		if child := buildFromIndex(childIdx, node, ctx); child != nil {
 			node.Children = append(node.Children, child)
@@ -236,6 +221,131 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 	}
 
 	return node
+}
+
+func qualifiesOpaqueError(idx uint32, ctx *ingestContext) bool {
+	nodes := ctx.nodes
+	symbols := ctx.symbols
+	r := ctx.rules
+	fn := &nodes[idx]
+
+	// Reject root and top-level ERROR nodes so file-level syntax errors still fall back.
+	if fn.ParentIdx == FlatNodeNone || int(fn.ParentIdx) >= len(nodes) {
+		return false
+	}
+	pfn := &nodes[fn.ParentIdx]
+	if pfn.ParentIdx == FlatNodeNone {
+		return false
+	}
+
+	// Cap at two rows before scanning descendants so large multi-line errors bail in O(1).
+	if fn.EndRow < fn.StartRow || fn.EndRow-fn.StartRow > 1 {
+		return false
+	}
+
+	// Skip ERROR nodes wrapping statements, declarations, blocks, or nested errors.
+	for k := idx + 1; k < uint32(len(nodes)) && nodes[k].ParentIdx != FlatNodeNone && nodes[k].ParentIdx >= idx; k++ {
+		dn := &nodes[k]
+		if (dn.Flags & (FlatNodeError | FlatNodeMissing)) != 0 {
+			return false
+		}
+		var dType string
+		if int(dn.TypeID) < len(symbols) {
+			dType = symbols[dn.TypeID]
+		}
+		if r != nil {
+			if r.IsStatement(dType) || r.IsDeclaration(dType) || r.IsBlock(dType) {
+				return false
+			}
+		} else if rules.IsStatement(dType) || rules.IsDeclaration(dType) || rules.IsBlock(dType) {
+			return false
+		}
+	}
+
+	start, end := min(fn.StartByte, ctx.srcLen), min(fn.EndByte, ctx.srcLen)
+	start = min(start, end)
+	if !scanOpaqueDelimiters(ctx.src[start:end]) {
+		return false
+	}
+
+	// Allow indentation blocks (no opening delimiter), but reject when any enclosing
+	// bracketed container is unclosed or lost its closing delimiter to the error.
+	cur := fn.ParentIdx
+	for cur != FlatNodeNone && int(cur) < len(nodes) {
+		anc := &nodes[cur]
+		var aType string
+		if int(anc.TypeID) < len(symbols) {
+			aType = symbols[anc.TypeID]
+		}
+		isContainer := (r != nil && r.IsContainer(aType)) || (r == nil && rules.IsContainer(aType))
+		if isContainer {
+			_, openingEnd, closingStart, _ := scanContainerDelims(anc, ctx)
+			if (openingEnd > 0 && closingStart == 0) || (closingStart > 0 && fn.EndByte > closingStart) {
+				return false
+			}
+		}
+		cur = anc.ParentIdx
+	}
+
+	return true
+}
+
+func scanContainerDelims(pfn *FlatNode, ctx *ingestContext) (openingStart, openingEnd, closingStart, closingEnd uint32) {
+	nodes := ctx.nodes
+	symbols := ctx.symbols
+	r := ctx.rules
+	src := ctx.src
+	srcLen := ctx.srcLen
+
+	foundOpening := false
+	childIdx := pfn.FirstChildIdx
+	for childIdx != FlatNodeNone && int(childIdx) < len(nodes) {
+		cfn := &nodes[childIdx]
+		cTerminal := cfn.ChildCount == 0
+		cAnonymous := (cfn.Flags & FlatNodeNamed) == 0
+		var cType string
+		if int(cfn.TypeID) < len(symbols) {
+			cType = symbols[cfn.TypeID]
+		}
+		var cText string
+		if cTerminal && cfn.StartByte < srcLen {
+			start, end := min(cfn.StartByte, srcLen), min(cfn.EndByte, srcLen)
+			if start <= end {
+				cText = string(src[start:end])
+			}
+		}
+		if cTerminal && (cAnonymous || (r != nil && r.IsIgnored(cType, cText))) {
+			tok := cmp.Or(cText, cType)
+			if !foundOpening && r.IsOpeningDelimiter(tok) && cfn.EndByte > cfn.StartByte {
+				openingStart = cfn.StartByte
+				openingEnd = cfn.EndByte
+				foundOpening = true
+			} else if r.IsClosingDelimiter(tok) && cfn.EndByte > cfn.StartByte {
+				if tok != "|" || (foundOpening && cfn.StartByte >= openingEnd) {
+					closingStart = cfn.StartByte
+					closingEnd = cfn.EndByte
+				}
+			}
+		}
+		childIdx = cfn.NextSiblingIdx
+	}
+	return openingStart, openingEnd, closingStart, closingEnd
+}
+
+func scanOpaqueDelimiters(src []byte) bool {
+	semis := 0
+	for _, b := range src {
+		switch b {
+		case '{', '}':
+			return false
+		case ';':
+			semis++
+			if semis > 1 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte, langName string, r *rules.Rules, flatToAST []*ASTNode) {

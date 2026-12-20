@@ -62,11 +62,14 @@ func Match(t1, t2 *treesitter.ASTNode, srcA, srcB []byte, part *LinePartition) *
 // parents are allowed if they share a matched ancestor.
 func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *LinePartition) {
 	r := rulesFor(t1Root)
-	type leafKey struct{ Type, Label string }
+	type leafKey struct {
+		Type, Label string
+		IsOpaque    bool
+	}
 	t2Leaves := make(map[leafKey][]*treesitter.ASTNode)
 	for _, t2 := range t2Root.PostOrder() {
 		if len(t2.Children) == 0 && t2.Label != "" && !t2.IsKeyword {
-			t2Leaves[leafKey{t2.Type, t2.Label}] = append(t2Leaves[leafKey{t2.Type, t2.Label}], t2)
+			t2Leaves[leafKey{t2.Type, t2.Label, t2.IsOpaque}] = append(t2Leaves[leafKey{t2.Type, t2.Label, t2.IsOpaque}], t2)
 		}
 	}
 
@@ -91,7 +94,7 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 			continue
 		}
 
-		candidates := t2Leaves[leafKey{t1.Type, t1.Label}]
+		candidates := t2Leaves[leafKey{t1.Type, t1.Label, t1.IsOpaque}]
 		if len(candidates) == 0 {
 			continue
 		}
@@ -1536,7 +1539,7 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 	r := rl.r
 	if (r != nil && r.IsImport(n.Type)) || (r == nil && rules.IsImport(n.Type)) {
 		for _, child := range n.Children {
-			if child.IsKeyword || (r != nil && r.IsKeyword(child.Type, child.Label)) || (r == nil && rules.IsKeyword(child.Type, child.Label)) {
+			if !child.IsOpaque && (child.IsKeyword || (r != nil && r.IsKeyword(child.Type, child.Label)) || (r == nil && rules.IsKeyword(child.Type, child.Label))) {
 				continue
 			}
 			if rl.isWrapper(child.Type) && len(child.Children) >= 2 {
@@ -1777,7 +1780,7 @@ func importPathTokens(n *treesitter.ASTNode, r *rules.Rules) map[string]struct{}
 		return tokens
 	}
 	for _, child := range n.Children {
-		isKw := child.IsKeyword || (r != nil && r.IsKeyword(child.Type, child.Label)) || (r == nil && rules.IsKeyword(child.Type, child.Label))
+		isKw := !child.IsOpaque && (child.IsKeyword || (r != nil && r.IsKeyword(child.Type, child.Label)) || (r == nil && rules.IsKeyword(child.Type, child.Label)))
 		if isKw {
 			continue
 		}
@@ -1785,8 +1788,8 @@ func importPathTokens(n *treesitter.ASTNode, r *rules.Rules) map[string]struct{}
 			if leaf.Label == "" {
 				continue
 			}
-			isPunct := (r != nil && (r.IsPunctuation(leaf.Type) || r.IsPunctuation(leaf.Label))) ||
-				(r == nil && (rules.IsPunctuation(leaf.Type) || rules.IsPunctuation(leaf.Label)))
+			isPunct := !leaf.IsOpaque && ((r != nil && (r.IsPunctuation(leaf.Type) || r.IsPunctuation(leaf.Label))) ||
+				(r == nil && (rules.IsPunctuation(leaf.Type) || rules.IsPunctuation(leaf.Label))))
 			if isPunct || isOperatorGlue(leaf, r) {
 				continue
 			}

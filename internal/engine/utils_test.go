@@ -5,6 +5,7 @@ import (
 
 	"github.com/HarshK97/diffmantic/internal/testutil"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
+	"github.com/HarshK97/diffmantic/internal/treesitter/rules"
 )
 
 func TestHeight(t *testing.T) {
@@ -750,4 +751,101 @@ func findFirstNode(root *treesitter.ASTNode, predicate func(*treesitter.ASTNode)
 		}
 	}
 	return nil
+}
+
+func TestOpaqueFalsePairAndGlueGuards(t *testing.T) {
+	ingestOpaqueWrap := func(label string, nonOpaque bool) (wrap, errNode *treesitter.ASTNode) {
+		src := []byte("func f() { " + label + " }")
+		errStart := uint32(11)
+		errEnd := errStart + uint32(len(label))
+		endRow := uint32(0)
+		if nonOpaque {
+			endRow = 2
+		}
+		symbols := []string{"source_file", "function_declaration", "block", "call_expression", "identifier"}
+		nodes := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: uint32(len(src)), ParentIdx: 1, FirstChildIdx: 3, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 3, Flags: treesitter.FlatNodeNamed, StartByte: errStart, EndByte: errEnd, ParentIdx: 2, FirstChildIdx: 4, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 4, Flags: treesitter.FlatNodeError, StartByte: errStart, EndByte: errEnd, EndRow: endRow, ParentIdx: 3, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		root := treesitter.IngestFlatAST(nodes, symbols, nil, src, "go")
+		for _, n := range root.Descendants() {
+			switch n.Type {
+			case "call_expression":
+				wrap = n
+			case "ERROR":
+				errNode = n
+			}
+		}
+		if wrap == nil || errNode == nil {
+			t.Fatalf("failed to ingest opaque wrap for label %q (nonOpaque=%v)", label, nonOpaque)
+		}
+		return wrap, errNode
+	}
+
+	wrapA, errA := ingestOpaqueWrap("alpha", false)
+	wrapB, errB := ingestOpaqueWrap("beta", false)
+	_, errASame := ingestOpaqueWrap("alpha", false)
+	_, errQuoted := ingestOpaqueWrap(`"alpha"`, false)
+	_, errEmptyOpaque := ingestOpaqueWrap("", false)
+	_, errEmptyNonOpaque := ingestOpaqueWrap("", true)
+
+	if StructureIsomorphic(errA, errB) {
+		t.Error("expected StructureIsomorphic=false for differing opaque ERROR labels")
+	}
+	if !StructureIsomorphic(errA, errASame) {
+		t.Error("expected StructureIsomorphic=true for identical opaque ERROR labels")
+	}
+	if errA.StructureHash == errB.StructureHash {
+		t.Error("expected differing StructureHash for differing opaque ERROR labels")
+	}
+	if errEmptyOpaque.StructureHash == errEmptyNonOpaque.StructureHash {
+		t.Error("expected empty-label opaque ERROR and non-opaque ERROR to have differing StructureHash")
+	}
+	if wrapA.StructureHash == wrapB.StructureHash {
+		t.Error("expected parents wrapping differing opaque ERROR leaves to have differing StructureHash")
+	}
+	if StructureIsomorphic(wrapA, wrapB) {
+		t.Error("expected parents wrapping differing opaque ERROR leaves not to be StructureIsomorphic")
+	}
+
+	if pairs := uniqueTypePairs([]*treesitter.ASTNode{errA}, []*treesitter.ASTNode{errB}, NewMapping()); len(pairs) != 0 {
+		t.Errorf("expected uniqueTypePairs to reject differing opaque ERROR labels, got %d pairs", len(pairs))
+	}
+	if pairs := uniqueTypePairs([]*treesitter.ASTNode{errA}, []*treesitter.ASTNode{errASame}, NewMapping()); len(pairs) != 1 {
+		t.Errorf("expected uniqueTypePairs to pair identical opaque ERROR labels, got %d pairs", len(pairs))
+	}
+
+	// zsMatchCost must reject differing labels including Unquote-equivalent forms.
+	if cost := zsMatchCost(errA, errQuoted); cost != 1000.0 {
+		t.Errorf("expected zsMatchCost=1000.0 for Unquote-equivalent opaque labels, got %v", cost)
+	}
+	if cost := zsMatchCost(errA, errASame); cost != 0.0 {
+		t.Errorf("expected zsMatchCost=0.0 for identical opaque labels, got %v", cost)
+	}
+
+	mZS := NewMapping()
+	RunZSRecovery(wrapA, wrapB, mZS)
+	if mZS.Has(errA) {
+		t.Error("expected RunZSRecovery not to pair differing opaque ERROR leaves")
+	}
+
+	r := rules.Get("go")
+	for _, label := range []string{",", "return", "=>", ":="} {
+		w, op := ingestOpaqueWrap(label, false)
+		if isGlueToken(op, r) {
+			t.Errorf("expected isGlueToken=false for opaque ERROR label %q", label)
+		}
+		if isOperatorGlue(op, r) {
+			t.Errorf("expected isOperatorGlue=false for opaque ERROR label %q", label)
+		}
+		if findKeywordGlue(w, r) != nil {
+			t.Errorf("expected findKeywordGlue=nil for opaque ERROR label %q", label)
+		}
+		if !isSubstantiveChild(op, r) {
+			t.Errorf("expected isSubstantiveChild=true for opaque ERROR label %q", label)
+		}
+	}
 }

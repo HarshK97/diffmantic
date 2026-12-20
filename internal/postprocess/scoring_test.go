@@ -1459,3 +1459,36 @@ func f(isReady bool, err error) bool {
 		t.Fatal("expected sentinel-only `if true` to return false")
 	}
 }
+
+func TestOpaqueLeafHygiene(t *testing.T) {
+	r := rules.Get("go")
+	symbols := []string{"source_file", "function_declaration", "block", "identifier"}
+	for _, label := range []string{",", ";", "return", "=>", ":="} {
+		src := []byte("func f() { " + label + " }")
+		errStart := uint32(11)
+		errEnd := errStart + uint32(len(label))
+		nodes := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: uint32(len(src)), ParentIdx: 1, FirstChildIdx: 3, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 3, Flags: treesitter.FlatNodeError, StartByte: errStart, EndByte: errEnd, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		root := treesitter.IngestFlatAST(nodes, symbols, nil, src, "go")
+		var n *treesitter.ASTNode
+		for _, d := range root.Descendants() {
+			if d.IsOpaque {
+				n = d
+				break
+			}
+		}
+		if n == nil {
+			t.Fatalf("expected opaque ERROR leaf for label %q", label)
+		}
+		if !isPayloadLeaf(n, r) {
+			t.Errorf("expected isPayloadLeaf=true for opaque ERROR label %q", label)
+		}
+		if isTokenNode(n, r) {
+			t.Errorf("expected isTokenNode=false for opaque ERROR label %q", label)
+		}
+	}
+}

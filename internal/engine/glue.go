@@ -420,7 +420,7 @@ func revokeSubtreeMatchUnder(srcNode, dstNode *treesitter.ASTNode, m *Mapping) {
 }
 
 func isGlueToken(n *treesitter.ASTNode, r *rules.Rules) bool {
-	if n == nil || len(n.Children) > 0 {
+	if n == nil || len(n.Children) > 0 || n.IsOpaque {
 		return false
 	}
 	if (r != nil && r.IsType(n.Type)) || (r == nil && rules.IsType(n.Type)) {
@@ -479,7 +479,7 @@ func isOperatorSymbol(s string) bool {
 }
 
 func isOperatorGlue(n *treesitter.ASTNode, r *rules.Rules) bool {
-	if n == nil || len(n.Children) > 0 {
+	if n == nil || len(n.Children) > 0 || n.IsOpaque {
 		return false
 	}
 	if (r != nil && r.IsType(n.Type)) || (r == nil && rules.IsType(n.Type)) {
@@ -519,7 +519,7 @@ func findKeywordGlue(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode 
 		return nil
 	}
 	for _, c := range n.Children {
-		if len(c.Children) == 0 && (c.IsKeyword || (r != nil && r.IsKeyword(c.Type, c.Label)) || (r == nil && rules.IsKeyword(c.Type, c.Label))) {
+		if len(c.Children) == 0 && !c.IsOpaque && (c.IsKeyword || (r != nil && r.IsKeyword(c.Type, c.Label)) || (r == nil && rules.IsKeyword(c.Type, c.Label))) {
 			return c
 		}
 	}

@@ -249,6 +249,9 @@ func StructureIsomorphic(a, b *treesitter.ASTNode) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+	if a.IsOpaque || b.IsOpaque {
+		return a.IsOpaque && b.IsOpaque && a.Type == b.Type && a.Label == b.Label
+	}
 	ra := rulesFor(a)
 	rb := rulesFor(b)
 	aComment := (ra != nil && ra.IsComment(a.Type)) || (ra == nil && rules.IsComment(a.Type))
@@ -802,9 +805,9 @@ func isCaseClauseBody(n *treesitter.ASTNode, r *rules.Rules) bool {
 	if n == nil || n.Parent == nil {
 		return false
 	}
-	isPunct := n.IsKeyword ||
+	isPunct := !n.IsOpaque && (n.IsKeyword ||
 		(r != nil && (r.IsPunctuation(n.Type) || r.IsOperatorLiteral(n.Type) || r.IsKeyword(n.Type, n.Label))) ||
-		(r == nil && (rules.IsPunctuation(n.Type) || rules.IsOperatorLiteral(n.Type) || rules.IsKeyword(n.Type, n.Label)))
+		(r == nil && (rules.IsPunctuation(n.Type) || rules.IsOperatorLiteral(n.Type) || rules.IsKeyword(n.Type, n.Label))))
 	if isPunct {
 		return false
 	}

@@ -654,3 +654,103 @@ func main() {
 `)
 	})
 }
+
+func TestOpaqueMicroError_FullEngineAndTagged(t *testing.T) {
+	t.Run("GoGenericAliasPreservesStructuralDiff", func(t *testing.T) {
+		oldSrc := `package p
+
+type Alias[T any] = []T
+
+func helper(x int) int {
+	return x + 1
+}
+
+func caller(v int) int {
+	return helper(v)
+}
+`
+		newSrc := `package p
+
+type Alias[T any] = []T
+
+func caller(v int) int {
+	return helper(v)
+}
+
+func helper(x int) int {
+	return x + 2
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected structural diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		testutil.AssertMappedText(t, res.SrcAST, res.DstAST, []byte(oldSrc), []byte(newSrc), res.MatchResult.Mappings.Src(),
+			"func caller(v int) int {\n\treturn helper(v)\n}",
+			"func caller(v int) int {\n\treturn helper(v)\n}",
+		)
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package p
+
+type Alias[T any] = []T
+
+func helper(x int) int {
+	return x + <upd>1</upd>
+}
+
+<mov>func caller(v int) int {</mov>
+<mov>	return helper(v)</mov>
+<mov>}</mov>
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package p
+
+type Alias[T any] = []T
+
+<mov>func caller(v int) int {</mov>
+<mov>	return helper(v)</mov>
+<mov>}</mov>
+
+func helper(x int) int {
+	return x + <upd>2</upd>
+}
+`)
+	})
+
+	t.Run("CppDeducingThisPreservesStructuralDiff", func(t *testing.T) {
+		oldSrc := `struct S {
+    int foo(this S& self) { return 1; }
+    int bar() { return 2; }
+};
+`
+		newSrc := `struct S {
+    int bar() { return 3; }
+    int foo(this S& self) { return 1; }
+};
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.cpp", "new.cpp", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected structural diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		testutil.AssertMappedText(t, res.SrcAST, res.DstAST, []byte(oldSrc), []byte(newSrc), res.MatchResult.Mappings.Src(),
+			"int bar() { return 2; }",
+			"int bar() { return 3; }",
+		)
+	})
+}

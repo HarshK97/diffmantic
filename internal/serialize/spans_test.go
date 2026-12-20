@@ -3017,3 +3017,14 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "package main\n\nvar doc = `line one\nline <upd>TWO</upd>\nline three`\n")
 	})
 }
+
+func TestAbsorbSyntacticDelimiters_ZeroWidthGuard(t *testing.T) {
+	src := []byte("foo.bar, baz->qux::end")
+	parent := &NodeRef{StartByte: 0, EndByte: uint32(len(src))}
+	for _, pos := range []uint32{3, 7, 12, 17} {
+		sb, eb := absorbSyntacticDelimiters(src, pos, pos, parent, nil)
+		if sb != pos || eb != pos {
+			t.Errorf("zero-width span at byte %d expanded to [%d, %d] (%q)", pos, sb, eb, string(src[sb:eb]))
+		}
+	}
+}
