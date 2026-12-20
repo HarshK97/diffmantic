@@ -129,6 +129,16 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 		return fallbackResult(serialize.FallbackReasonMismatchedLanguages, "")
 	}
 
+	// Parse .h pairs as C++ first (its grammar is a near-superset of C) and
+	// retry as C below if either side hits parse errors.
+	isHeaderPair := langA.Name == "c" &&
+		(treesitter.IsHeaderFile(srcFile) || len(srcBytes) == 0) &&
+		(treesitter.IsHeaderFile(dstFile) || len(dstBytes) == 0)
+	parseLang := langA.Name
+	if isHeaderPair {
+		parseLang = "cpp"
+	}
+
 	if opts.IsConflict || (HasConflictMarkers(srcBytes) || HasConflictMarkers(dstBytes)) {
 		return fallbackResult(serialize.FallbackReasonConflict, serialize.FallbackAnnotationConflict)
 	}
@@ -159,13 +169,13 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 	)
 
 	wg.Go(func() {
-		srcAST, srcErr = treesitter.ParseWithNodeLimit(srcBytes, langA.Name, maxNodes)
+		srcAST, srcErr = treesitter.ParseWithNodeLimit(srcBytes, parseLang, maxNodes)
 		if !opts.IgnoreComments && srcAST != nil {
 			srcComments = comments.ExtractComments(srcAST)
 		}
 	})
 	wg.Go(func() {
-		dstAST, dstErr = treesitter.ParseWithNodeLimit(dstBytes, langB.Name, maxNodes)
+		dstAST, dstErr = treesitter.ParseWithNodeLimit(dstBytes, parseLang, maxNodes)
 		if !opts.IgnoreComments && dstAST != nil {
 			dstComments = comments.ExtractComments(dstAST)
 		}
@@ -187,6 +197,31 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 			serialize.FallbackReasonNodeLimit,
 			serialize.FormatFallbackAnnotationNodeLimit(maxCount),
 		)
+	}
+
+	if isHeaderPair && srcAST != nil && dstAST != nil {
+		if cppErrs := treesitter.ErrorNodeCount(srcAST) + treesitter.ErrorNodeCount(dstAST); cppErrs > 0 {
+			var (
+				cSrc, cDst       *treesitter.ASTNode
+				cSrcErr, cDstErr error
+				cWg              sync.WaitGroup
+			)
+			cWg.Go(func() {
+				cSrc, cSrcErr = treesitter.ParseWithNodeLimit(srcBytes, "c", maxNodes)
+			})
+			cWg.Go(func() {
+				cDst, cDstErr = treesitter.ParseWithNodeLimit(dstBytes, "c", maxNodes)
+			})
+			cWg.Wait()
+			if cSrcErr == nil && cDstErr == nil && cSrc != nil && cDst != nil &&
+				treesitter.ErrorNodeCount(cSrc)+treesitter.ErrorNodeCount(cDst) < cppErrs {
+				srcAST, dstAST = cSrc, cDst
+				if !opts.IgnoreComments {
+					srcComments = comments.ExtractComments(srcAST)
+					dstComments = comments.ExtractComments(dstAST)
+				}
+			}
+		}
 	}
 
 	hasParseError := !opts.DisableErrorFallback && ((srcAST != nil && srcAST.ParseErrorCount > opts.ParseErrorLimit) ||

@@ -753,4 +753,118 @@ func helper(x int) int {
 			"int bar() { return 3; }",
 		)
 	})
+
+	t.Run("CppHeaderUsesCppGrammar", func(t *testing.T) {
+		oldSrc := `#pragma once
+#include <string>
+
+namespace demo {
+class Greeter {
+public:
+    std::string greet(int n) { return n > 0 ? "hi" : "bye"; }
+};
+}
+`
+		newSrc := `#pragma once
+#include <string>
+
+namespace demo {
+class Greeter {
+public:
+    std::string greet(int n) { return n > 1 ? "hi" : "bye"; }
+};
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "greeter.h", "greeter.h", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff for C++ .h header, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		if res.SrcAST.Language != "cpp" || res.DstAST.Language != "cpp" {
+			t.Fatalf("expected cpp language for C++ .h header, got src=%q dst=%q", res.SrcAST.Language, res.DstAST.Language)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `#pragma once
+#include <string>
+
+namespace demo {
+class Greeter {
+public:
+    std::string greet(int n) { return n > <upd>0</upd> ? "hi" : "bye"; }
+};
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `#pragma once
+#include <string>
+
+namespace demo {
+class Greeter {
+public:
+    std::string greet(int n) { return n > <upd>1</upd> ? "hi" : "bye"; }
+};
+}
+`)
+	})
+
+	t.Run("CHeaderWithCppKeywordsFallsBackToC", func(t *testing.T) {
+		oldSrc := `static inline int compute(int new, int delete) {
+    int template = new + delete;
+    return template + 1;
+}
+`
+		newSrc := `static inline int compute(int new, int delete) {
+    int template = new + delete;
+    return template + 2;
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "math.h", "math.h", DiffOptions{ParseErrorLimit: 0})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff for C header with C++ keywords, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		if res.SrcAST == nil || res.SrcAST.Language != "c" || res.DstAST == nil || res.DstAST.Language != "c" {
+			t.Fatalf("expected fallback to language \"c\", got src=%v dst=%v", res.SrcAST, res.DstAST)
+		}
+	})
+
+	t.Run("CppHeaderAddFromEmptyUsesCppGrammar", func(t *testing.T) {
+		newSrc := `#pragma once
+#include <string>
+
+namespace demo {
+class Greeter {
+public:
+    std::string greet(int n) { return n > 0 ? "hi" : "bye"; }
+};
+}
+`
+		res, err := Run(nil, []byte(newSrc), "/dev/null", "greeter.h", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff for newly added C++ .h header, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		if res.DstAST == nil || res.DstAST.Language != "cpp" {
+			t.Fatalf("expected cpp language for added C++ .h header, got dst=%v", res.DstAST)
+		}
+		if res.Envelope.Language != "cpp" {
+			t.Fatalf("expected Envelope.Language == \"cpp\", got %q", res.Envelope.Language)
+		}
+	})
 }

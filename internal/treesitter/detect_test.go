@@ -73,3 +73,25 @@ func TestDetectSignificantWhitespace(t *testing.T) {
 		})
 	}
 }
+
+func TestIsHeaderFile(t *testing.T) {
+	tests := []struct {
+		filename string
+		want     bool
+	}{
+		{"widget.h", true},
+		{"WIDGET.H", true},
+		{"widget.h.gz", true},
+		{"widget.h.zst", true},
+		{"widget.c", false},
+		{"widget.hpp", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.filename, func(t *testing.T) {
+			if got := treesitter.IsHeaderFile(tt.filename); got != tt.want {
+				t.Errorf("IsHeaderFile(%q) = %v, want %v", tt.filename, got, tt.want)
+			}
+		})
+	}
+}

@@ -1282,19 +1282,38 @@ func dumpFiles(w io.Writer, paths []string, isCST bool) error {
 		if err != nil {
 			return fmt.Errorf("detecting language for %s: %w", path, err)
 		}
+		langName := lang.Name
+		isHeader := langName == "c" && treesitter.IsHeaderFile(path)
+		if isHeader {
+			langName = "cpp"
+		}
 
 		if isCST {
-			flatNodes, symbols, err := treesitter.ParseCST(srcBytes, lang.Name)
+			flatNodes, symbols, err := treesitter.ParseCST(srcBytes, langName)
 			if err != nil {
 				return fmt.Errorf("parsing CST for %s: %w", path, err)
+			}
+			if isHeader {
+				if cppErrs := countCSTErrors(flatNodes); cppErrs > 0 {
+					if cNodes, cSyms, cErr := treesitter.ParseCST(srcBytes, "c"); cErr == nil && countCSTErrors(cNodes) < cppErrs {
+						flatNodes, symbols = cNodes, cSyms
+					}
+				}
 			}
 			if err := treesitter.DumpCST(w, flatNodes, symbols, srcBytes); err != nil {
 				return err
 			}
 		} else {
-			ast, err := treesitter.ParseWithLanguage(srcBytes, lang.Name)
+			ast, err := treesitter.ParseWithLanguage(srcBytes, langName)
 			if err != nil {
 				return fmt.Errorf("parsing AST for %s: %w", path, err)
+			}
+			if isHeader {
+				if cppErrs := treesitter.ErrorNodeCount(ast); cppErrs > 0 {
+					if cAST, cErr := treesitter.ParseWithLanguage(srcBytes, "c"); cErr == nil && treesitter.ErrorNodeCount(cAST) < cppErrs {
+						ast = cAST
+					}
+				}
 			}
 			if err := treesitter.DumpAST(w, ast); err != nil {
 				return err
@@ -1303,6 +1322,16 @@ func dumpFiles(w io.Writer, paths []string, isCST bool) error {
 	}
 
 	return nil
+}
+
+func countCSTErrors(nodes []treesitter.FlatNode) int {
+	n := 0
+	for i := range nodes {
+		if (nodes[i].Flags & (treesitter.FlatNodeError | treesitter.FlatNodeMissing)) != 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // Execute runs the CLI and exits on error.

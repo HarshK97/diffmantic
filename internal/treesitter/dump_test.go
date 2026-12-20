@@ -220,3 +220,34 @@ func TestDumpCSTSnippetTruncation(t *testing.T) {
 		t.Errorf("expected sanitized space-separated snippet, got:\n%s", outMulti)
 	}
 }
+
+func TestDumpASTOpaqueTag(t *testing.T) {
+	opaqueSrc := []byte("package p\ntype Alias[T any] = []T\nfunc f() int { return 1 }\n")
+	opaqueAST, err := ParseWithLanguage(opaqueSrc, "go")
+	if err != nil {
+		t.Fatalf("ParseWithLanguage failed: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := DumpAST(&buf, opaqueAST); err != nil {
+		t.Fatalf("DumpAST failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "[ERROR] [OPAQUE]") {
+		t.Errorf("expected opaque ERROR node to include [ERROR] [OPAQUE], got:\n%s", buf.String())
+	}
+
+	unclosedSrc := []byte("package p\nfunc f() int {\n\tx := 1\n")
+	unclosedAST, err := ParseWithLanguage(unclosedSrc, "go")
+	if err != nil {
+		t.Fatalf("ParseWithLanguage failed: %v", err)
+	}
+	buf.Reset()
+	if err := DumpAST(&buf, unclosedAST); err != nil {
+		t.Fatalf("DumpAST failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "[ERROR]") {
+		t.Errorf("expected non-opaque ERROR node to include [ERROR], got:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "[OPAQUE]") {
+		t.Errorf("expected non-opaque ERROR node to omit [OPAQUE], got:\n%s", buf.String())
+	}
+}

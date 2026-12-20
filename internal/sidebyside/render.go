@@ -12,6 +12,7 @@ import (
 	"github.com/HarshK97/diffmantic/internal/renderutil"
 	"github.com/HarshK97/diffmantic/internal/serialize"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
+	"github.com/HarshK97/diffmantic/internal/treesitter/rules"
 	"github.com/HarshK97/diffmantic/internal/unified"
 	"golang.org/x/term"
 )
@@ -161,7 +162,12 @@ func Render(
 	var srcLineBadges, dstLineBadges map[int]string
 	var srcLineBadgeColors, dstLineBadgeColors map[int]int
 	if !opts.DisableAnnotations {
-		r := treesitter.DetectRules(srcFile, dstFile)
+		var r *rules.Rules
+		if env.Language != "" {
+			r = rules.Get(env.Language)
+		} else {
+			r = treesitter.DetectRules(srcFile, dstFile)
+		}
 		badges := renderutil.BuildMoveBadges(
 			env.Actions,
 			hunks,

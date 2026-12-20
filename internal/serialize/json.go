@@ -109,6 +109,7 @@ func formatLineCount(n int) string {
 // Envelope wraps the serialized actions list with a schema version.
 type Envelope struct {
 	Version         string              `json:"version"`
+	Language        string              `json:"-"`
 	IsBinary        bool                `json:"is_binary,omitempty"`
 	FallbackReason  FallbackReason      `json:"fallback_reason,omitempty"`
 	Actions         []Action            `json:"actions,omitempty"`
@@ -312,6 +313,12 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 
 	env := Envelope{
 		Version: SchemaVersion,
+	}
+	if srcRoot != nil {
+		env.Language = srcRoot.GetLanguage()
+	}
+	if env.Language == "" && dstRoot != nil {
+		env.Language = dstRoot.GetLanguage()
 	}
 
 	var alignment []LineAlignmentPair
