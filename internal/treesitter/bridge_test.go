@@ -554,3 +554,105 @@ func TestOpaqueMicroErrorIngestion(t *testing.T) {
 		}
 	})
 }
+
+func TestPythonV025Syntax(t *testing.T) {
+	type wantChild struct {
+		typ   string
+		label string
+	}
+	cases := []struct {
+		name      string
+		src       string
+		wantType  string
+		wantLabel string
+		forbid    string
+		children  []wantChild
+	}{
+		{
+			name:     "BareTry",
+			src:      "def run_step(action):\n    try:\n        action()\n",
+			wantType: "try_statement",
+			children: []wantChild{{label: "try"}, {typ: "block"}},
+		},
+		{
+			name:     "ExceptStarMultiUnparenthesized",
+			src:      "def handle_tasks(group):\n    try:\n        group.wait()\n    except* ValueError, TypeError:\n        log_error()\n",
+			wantType: "except_clause",
+			children: []wantChild{
+				{label: "*"},
+				{typ: "identifier", label: "ValueError"},
+				{typ: "identifier", label: "TypeError"},
+			},
+		},
+		{
+			name:     "ExceptStarBare",
+			src:      "def handle_tasks(group):\n    try:\n        group.wait()\n    except*:\n        log_error()\n",
+			wantType: "except_clause",
+			children: []wantChild{{label: "*"}},
+		},
+		{
+			name:     "ExceptStarSpaced",
+			src:      "def handle_tasks(group):\n    try:\n        group.wait()\n    except * ValueError as e:\n        log_error(e)\n",
+			wantType: "except_clause",
+			forbid:   "list_splat",
+			children: []wantChild{{label: "*"}, {typ: "as_pattern"}},
+		},
+		{
+			name:     "ExceptMultiUnparenthesizedPEP758",
+			src:      "def handle_err(fn):\n    try:\n        fn()\n    except ValueError, TypeError, KeyError:\n        log_error()\n",
+			wantType: "except_clause",
+			children: []wantChild{
+				{typ: "identifier", label: "ValueError"},
+				{typ: "identifier", label: "TypeError"},
+				{typ: "identifier", label: "KeyError"},
+			},
+		},
+		{
+			name:      "TemplateString",
+			src:       "def greet(name):\n    msg = t\"hello {name}\"\n    return msg\n",
+			wantType:  "string",
+			wantLabel: "t\"hello {name}\"",
+			children:  []wantChild{{typ: "identifier", label: "name"}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := treesitter.ParseWithLanguage([]byte(tc.src), "python")
+			if err != nil {
+				t.Fatalf("ParseWithLanguage failed: %v", err)
+			}
+			if root.HasError || root.ParseErrorCount != 0 {
+				t.Fatalf("unexpected parse error: HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+			}
+			var foundTarget bool
+			for _, n := range root.Descendants() {
+				if n.Type == "ERROR" || n.Type == "MISSING" || n.IsOpaque {
+					t.Errorf("unexpected error/opaque node: type=%q label=%q opaque=%v", n.Type, n.Label, n.IsOpaque)
+				}
+				if tc.forbid != "" && n.Type == tc.forbid {
+					t.Errorf("unexpected node type %q (label=%q)", n.Type, n.Label)
+				}
+				if n.Type != tc.wantType || (tc.wantLabel != "" && n.Label != tc.wantLabel) {
+					continue
+				}
+				foundTarget = true
+				for _, want := range tc.children {
+					var matched bool
+					for _, ch := range n.Children {
+						if (want.typ == "" || ch.Type == want.typ) && (want.label == "" || ch.Label == want.label) {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						t.Errorf("expected child {type=%q label=%q} under %q (%q) not found", want.typ, want.label, n.Type, n.Label)
+					}
+				}
+			}
+			if !foundTarget {
+				t.Errorf("expected node {type=%q label=%q} not found", tc.wantType, tc.wantLabel)
+			}
+		})
+	}
+}

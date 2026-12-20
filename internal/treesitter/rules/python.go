@@ -116,7 +116,6 @@ var pythonRules = &Rules{
 		"global_statement",
 		"nonlocal_statement",
 		"type_alias_statement",
-		"except_group_clause",
 		"return_statement",
 		"raise_statement",
 		"pass_statement",
@@ -278,7 +277,6 @@ var pythonRules = &Rules{
 		"except_clause",
 		"finally_clause",
 		"with_clause",
-		"except_group_clause",
 	},
 	CaseClauses: []string{
 		"case_clause",
