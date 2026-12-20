@@ -334,3 +334,223 @@ func TestIngestFlatAST_ErrorVsMissingSeparation(t *testing.T) {
 		}
 	})
 }
+
+func TestOpaqueMicroErrorIngestion(t *testing.T) {
+	t.Run("GoGenericAlias", func(t *testing.T) {
+		src := []byte("package p\ntype Alias[T any] = []T\nfunc f() int { return 1 }\n")
+		root, err := treesitter.ParseWithLanguage(src, "go")
+		if err != nil {
+			t.Fatalf("ParseWithLanguage failed: %v", err)
+		}
+		if root.HasError || root.ParseErrorCount != 0 {
+			t.Fatalf("expected opaque containment (HasError=false, ParseErrorCount=0), got HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+		}
+		var opaque []*treesitter.ASTNode
+		for _, n := range root.Descendants() {
+			if n.IsOpaque {
+				opaque = append(opaque, n)
+			}
+		}
+		if len(opaque) != 1 || opaque[0].Type != "ERROR" || len(opaque[0].Children) != 0 {
+			t.Fatalf("expected 1 childless opaque ERROR leaf, got %d nodes", len(opaque))
+		}
+	})
+
+	t.Run("CppDeducingThis", func(t *testing.T) {
+		src := []byte("struct S {\n    int foo(this S& self) { return 1; }\n};\n")
+		root, err := treesitter.ParseWithLanguage(src, "cpp")
+		if err != nil {
+			t.Fatalf("ParseWithLanguage failed: %v", err)
+		}
+		if root.HasError || root.ParseErrorCount != 0 {
+			t.Fatalf("expected opaque containment, got HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+		}
+		var found bool
+		for _, n := range root.Descendants() {
+			if n.IsOpaque && n.Type == "ERROR" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("expected at least one opaque ERROR leaf for C++23 deducing this")
+		}
+	})
+
+	t.Run("PythonIndentationBlockNotRejectedByGate3", func(t *testing.T) {
+		src := []byte("def f(x):\n    y = 1\n    z = @@@\n    return y\n")
+		root, err := treesitter.ParseWithLanguage(src, "python")
+		if err != nil {
+			t.Fatalf("ParseWithLanguage failed: %v", err)
+		}
+		if root.HasError || root.ParseErrorCount != 0 {
+			t.Fatalf("expected Python indentation block ERROR to pass Gate 3, got HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+		}
+		var found bool
+		for _, n := range root.Descendants() {
+			if n.IsOpaque && n.Type == "ERROR" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("expected opaque ERROR leaf inside Python indentation block")
+		}
+	})
+
+	t.Run("Gate3RejectsUnclosedOrSwallowedContainer", func(t *testing.T) {
+		symbols := []string{"source_file", "function_declaration", "block", "{", "}", "identifier"}
+		src := []byte("func f() { foo }")
+
+		// Opening '{' with a zero-width MISSING '}' child.
+		missingClose := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: uint32(len(src)), ParentIdx: 1, FirstChildIdx: 3, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 3},
+			{TypeID: 3, Flags: 0, StartByte: 9, EndByte: 10, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 4, ChildCount: 0},
+			{TypeID: 5, Flags: treesitter.FlatNodeError, StartByte: 11, EndByte: 14, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 5, ChildCount: 0},
+			{TypeID: 4, Flags: treesitter.FlatNodeMissing, StartByte: 15, EndByte: 15, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		rootMissing := treesitter.IngestFlatAST(missingClose, symbols, nil, src, "go")
+		if !rootMissing.HasError || rootMissing.ParseErrorCount != 1 {
+			t.Fatalf("expected zero-width MISSING '}' container ERROR to fail Gate 3, got HasError=%v count=%d", rootMissing.HasError, rootMissing.ParseErrorCount)
+		}
+
+		// Opening '{' with no closing '}'.
+		unclosed := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: uint32(len(src)), ParentIdx: 1, FirstChildIdx: 3, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 2},
+			{TypeID: 3, Flags: 0, StartByte: 9, EndByte: 10, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 4, ChildCount: 0},
+			{TypeID: 5, Flags: treesitter.FlatNodeError, StartByte: 11, EndByte: 14, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		rootUnclosed := treesitter.IngestFlatAST(unclosed, symbols, nil, src, "go")
+		if !rootUnclosed.HasError || rootUnclosed.ParseErrorCount != 1 {
+			t.Fatalf("expected unclosed container ERROR to fail Gate 3, got HasError=%v count=%d", rootUnclosed.HasError, rootUnclosed.ParseErrorCount)
+		}
+
+		// Ancestor container with MISSING '}' must reject nested micro-ERRORs.
+		ancestorCases := []struct {
+			name string
+			lang string
+			src  string
+		}{
+			{
+				name: "GoUnclosedOuterFunc",
+				lang: "go",
+				src:  "package p\n\nfunc f() int {\n\tx := 1\n\treturn x\n\nfunc g() int { return 2 }\n",
+			},
+			{
+				name: "GoStolenBrace",
+				lang: "go",
+				src:  "package p\n\nfunc f() int {\n\tx := a { b\n\treturn 1\n}\n",
+			},
+			{
+				name: "JSUnclosedOuterFunc",
+				lang: "javascript",
+				src:  "function f() {\n    const x = 1;\n    return x;\nfunction g() { const y = @@@; return 2; }\n",
+			},
+		}
+		for _, tc := range ancestorCases {
+			t.Run(tc.name, func(t *testing.T) {
+				root, err := treesitter.ParseWithLanguage([]byte(tc.src), tc.lang)
+				if err != nil {
+					t.Fatalf("ParseWithLanguage(%s) failed: %v", tc.lang, err)
+				}
+				if !root.HasError || root.ParseErrorCount == 0 {
+					t.Fatalf("expected unclosed outer container in %s to remain HasError=true, got HasError=%v count=%d", tc.name, root.HasError, root.ParseErrorCount)
+				}
+			})
+		}
+
+		// Closing '}' present, but ERROR extends past closingStart (swallowed delimiter).
+		swallowed := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: uint32(len(src)), ParentIdx: 1, FirstChildIdx: 3, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 3},
+			{TypeID: 3, Flags: 0, StartByte: 9, EndByte: 10, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 4, ChildCount: 0},
+			{TypeID: 5, Flags: treesitter.FlatNodeError, StartByte: 11, EndByte: 16, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 5, ChildCount: 0},
+			{TypeID: 4, Flags: 0, StartByte: 15, EndByte: 16, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		rootSwallowed := treesitter.IngestFlatAST(swallowed, symbols, nil, src, "go")
+		if !rootSwallowed.HasError || rootSwallowed.ParseErrorCount != 1 {
+			t.Fatalf("expected swallowed closing brace ERROR to fail Gate 3, got HasError=%v count=%d", rootSwallowed.HasError, rootSwallowed.ParseErrorCount)
+		}
+	})
+
+	t.Run("DelimiterBoundsAndPurity", func(t *testing.T) {
+		symbols := []string{"source_file", "function_declaration", "block", "identifier", "return_statement"}
+		build := func(errText string, childTypeID uint16, childFlags uint16, endRow uint32, lang string) *treesitter.ASTNode {
+			src := []byte("func f() { " + errText + " }")
+			errStart := uint32(11)
+			errEnd := errStart + uint32(len(errText))
+			nodes := []treesitter.FlatNode{
+				{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+				{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+				{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: uint32(len(src)), ParentIdx: 1, FirstChildIdx: 3, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+				{TypeID: 3, Flags: treesitter.FlatNodeError, StartByte: errStart, EndByte: errEnd, EndRow: endRow, ParentIdx: 2, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+			}
+			if childTypeID != 0 {
+				nodes[3].FirstChildIdx = 4
+				nodes[3].ChildCount = 1
+				nodes = append(nodes, treesitter.FlatNode{
+					TypeID: childTypeID, Flags: childFlags, StartByte: errStart, EndByte: errEnd, EndRow: endRow,
+					ParentIdx: 3, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0,
+				})
+			}
+			return treesitter.IngestFlatAST(nodes, symbols, nil, src, lang)
+		}
+
+		cases := []struct {
+			name        string
+			errText     string
+			childTypeID uint16
+			childFlags  uint16
+			endRow      uint32
+			lang        string
+			wantOpaque  bool
+		}{
+			{name: "BracesInStringRejected", errText: `fmt.Errorf("{%s}", x)`, lang: "go", wantOpaque: false},
+			{name: "RawBraceRejected", errText: "a { b", lang: "go", wantOpaque: false},
+			{name: "TwoSemicolonsRejected", errText: "a; b;", lang: "go", wantOpaque: false},
+			{name: "SingleSemicolonAllowed", errText: "a;", lang: "go", wantOpaque: true},
+			{name: "ThreeRowsRejected", errText: "a\nb\nc", endRow: 2, lang: "go", wantOpaque: false},
+			{name: "IgnoredBraceErrorStillCounted", errText: "}", lang: "go", wantOpaque: false},
+			{name: "IgnoredCommaMultiLineErrorStillCounted", errText: ",", endRow: 2, lang: "go", wantOpaque: false},
+			{name: "NestedStatementRejected", errText: "return x", childTypeID: 4, childFlags: treesitter.FlatNodeNamed, lang: "go", wantOpaque: false},
+			{name: "NestedMissingRejected", errText: "x", childTypeID: 3, childFlags: treesitter.FlatNodeMissing, lang: "go", wantOpaque: false},
+			{name: "NestedErrorRejected", errText: "x", childTypeID: 3, childFlags: treesitter.FlatNodeError, lang: "go", wantOpaque: false},
+			{name: "KeywordTextNotDroppedOrFlagged", errText: "return", lang: "go", wantOpaque: true},
+			{name: "CommaTextNotIgnored", errText: ",", lang: "go", wantOpaque: true},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				root := build(tc.errText, tc.childTypeID, tc.childFlags, tc.endRow, tc.lang)
+				if !tc.wantOpaque {
+					if root.ParseErrorCount == 0 || !root.HasError {
+						t.Errorf("rejected ERROR must increment ParseErrorCount: HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+					}
+					return
+				}
+				var errNode *treesitter.ASTNode
+				for _, n := range root.Descendants() {
+					if n.Type == "ERROR" {
+						errNode = n
+						break
+					}
+				}
+				if errNode == nil {
+					t.Fatal("opaque ERROR node was dropped during ingestion")
+				}
+				if !errNode.IsOpaque {
+					t.Errorf("IsOpaque = false, want true (ParseErrorCount=%d)", root.ParseErrorCount)
+				}
+				if root.ParseErrorCount != 0 || root.HasError {
+					t.Errorf("opaque ERROR must not count as parse error: HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+				}
+				if errNode.IsKeyword {
+					t.Errorf("opaque ERROR leaf must not set IsKeyword=true for label %q", errNode.Label)
+				}
+			})
+		}
+	})
+}

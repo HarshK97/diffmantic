@@ -28,6 +28,9 @@ func isPayloadLeaf(d *treesitter.ASTNode, r *rules.Rules) bool {
 	if d == nil || len(d.Children) > 0 {
 		return false
 	}
+	if d.IsOpaque {
+		return true
+	}
 	if d.Label == "" && (isDelimitedOrBlockContainer(d, r) ||
 		(r != nil && r.IsScaffolding(d.Type)) ||
 		(r == nil && rules.IsScaffolding(d.Type))) {
@@ -332,7 +335,7 @@ func subtreeLines(n *treesitter.ASTNode) uint32 {
 
 // isTokenNode reports whether n is a bare syntactic token (operator literal, keyword, punctuation, or trailing separator).
 func isTokenNode(n *treesitter.ASTNode, r *rules.Rules) bool {
-	if n == nil || r == nil {
+	if n == nil || r == nil || n.IsOpaque {
 		return false
 	}
 	return r.IsOperatorLiteral(n.Type) ||
@@ -890,7 +893,7 @@ func isLocalVariableExtraction(src, dst, srcStmt, dstStmt *treesitter.ASTNode, m
 	var declaredNames []string
 	for _, d := range dstStmt.Descendants() {
 		if d.EndByte <= dst.StartByte && (r.IsIdentifier(d.Type) || (len(d.Children) == 0 && d.Label != "")) {
-			if r.IsKeyword(d.Type, d.Label) || r.IsOperatorLiteral(d.Type) || r.IsPunctuation(d.Type) || r.IsType(d.Type) {
+			if !d.IsOpaque && (r.IsKeyword(d.Type, d.Label) || r.IsOperatorLiteral(d.Type) || r.IsPunctuation(d.Type) || r.IsType(d.Type)) {
 				continue
 			}
 			if d.Label != "" {

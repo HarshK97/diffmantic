@@ -765,7 +765,7 @@ func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, pare
 	if parent == nil || len(fileBytes) == 0 {
 		return startByte, endByte
 	}
-	if startByte > endByte {
+	if startByte >= endByte {
 		return startByte, endByte
 	}
 	if startByte < parent.StartByte || endByte > parent.EndByte {

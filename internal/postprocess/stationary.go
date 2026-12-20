@@ -253,7 +253,7 @@ func isStationaryMove(node, dstNode *treesitter.ASTNode, ms *engine.Mapping, r *
 					sStep.child.ChildIndex() == dStep.child.ChildIndex() ||
 					(sStep.child.ChildIndex() == len(sStep.base.Children)-1 && dStep.child.ChildIndex() == len(dStep.base.Children)-1) ||
 					isMonotonicContainerChild(sStep.base, dStep.base, sStep.child, dStep.child, ms)
-				if isStationaryPos || ((node.IsKeyword || (r != nil && r.IsKeyword(node.Type, node.Label))) && sameScopeDeclaration(sStep.base, dStep.base, ms, r)) {
+				if isStationaryPos || (!node.IsOpaque && (node.IsKeyword || (r != nil && r.IsKeyword(node.Type, node.Label))) && sameScopeDeclaration(sStep.base, dStep.base, ms, r)) {
 					return true
 				}
 			}
@@ -1054,7 +1054,7 @@ func isStationarySpineMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *
 		return true
 	}
 
-	if (src.IsKeyword || (r != nil && r.IsKeyword(src.Type, src.Label))) && sameScopeDeclaration(anchorSrc, anchorDst, ms, r) {
+	if !src.IsOpaque && (src.IsKeyword || (r != nil && r.IsKeyword(src.Type, src.Label))) && sameScopeDeclaration(anchorSrc, anchorDst, ms, r) {
 		return true
 	}
 

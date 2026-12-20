@@ -623,6 +623,9 @@ func isSubstantiveChild(c *treesitter.ASTNode, r *rules.Rules) bool {
 	if c == nil {
 		return false
 	}
+	if c.IsOpaque {
+		return true
+	}
 	isPunct := (r != nil && (r.IsPunctuation(c.Type) || r.IsPunctuation(c.Label) || r.IsOperatorLiteral(c.Type) || r.IsIgnored(c.Type, c.Label))) ||
 		(r == nil && (rules.IsPunctuation(c.Type) || rules.IsPunctuation(c.Label) || rules.IsOperatorLiteral(c.Type)))
 	isKw := c.IsKeyword || (r != nil && r.IsKeyword(c.Type, c.Label)) || (r == nil && rules.IsKeyword(c.Type, c.Label))
@@ -1009,7 +1012,10 @@ func unmatchedSubstantiveChildren(t *treesitter.ASTNode, hasFn func(*treesitter.
 		return (r != nil && r.IsPunctuation(s)) || (r == nil && rules.IsPunctuation(s))
 	}
 	for _, c := range t.Children {
-		if hasFn(c) || c.IsKeyword || isGlueToken(c, r) || isPunct(c.Type) || isPunct(c.Label) {
+		if hasFn(c) {
+			continue
+		}
+		if !c.IsOpaque && (c.IsKeyword || isGlueToken(c, r) || isPunct(c.Type) || isPunct(c.Label)) {
 			continue
 		}
 		out = append(out, c)
@@ -1325,6 +1331,9 @@ func uniqueTypePairs(
 				continue
 			}
 			n1, n2 := nodes1[0], nodes2[0]
+			if (n1.IsOpaque || n2.IsOpaque) && (!n1.IsOpaque || !n2.IsOpaque || n1.Label != n2.Label) {
+				continue
+			}
 			p1, p2 := n1.Parent, n2.Parent
 			r := rulesFor(n1)
 			if (r != nil && r.IsExpression(n1.Type)) || (r == nil && rules.IsExpression(n1.Type)) {

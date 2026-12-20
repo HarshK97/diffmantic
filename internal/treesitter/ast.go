@@ -49,10 +49,11 @@ type ASTNode struct {
 	EndRow          uint32
 	EndCol          uint32
 	Language        string // Set on root node only
-	HasError        bool   // True if parse tree contained any ERROR nodes
-	ParseErrorCount int    // Total count of ERROR nodes in parse tree
+	HasError        bool   // True if parse tree contained any non-opaque ERROR nodes
+	ParseErrorCount int    // Count of non-opaque ERROR nodes in parse tree
 	IsKeyword       bool   // True if node is a keyword token
 	IsUnordered     bool   // True if children of this container node are order-insensitive
+	IsOpaque        bool   // True for a small, contained ERROR node treated as an atomic leaf
 
 	LeadingTrivia  []*CommentBlock
 	TrailingTrivia []*CommentBlock
@@ -90,6 +91,11 @@ func (n *ASTNode) ComputeHashes() {
 
 	sh := uint64(fnvOffset)
 	sh = hashString(sh, n.Type)
+	if n.IsOpaque {
+		sh ^= 1
+		sh *= fnvPrime
+		sh = hashString(sh, n.Label)
+	}
 
 	for _, child := range n.Children {
 		child.ComputeHashes()
