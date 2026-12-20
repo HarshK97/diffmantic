@@ -13,6 +13,7 @@ import (
 	"github.com/HarshK97/diffmantic/internal/renderutil"
 	"github.com/HarshK97/diffmantic/internal/serialize"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
+	"github.com/HarshK97/diffmantic/internal/treesitter/rules"
 )
 
 type lineKind int
@@ -156,7 +157,12 @@ func Render(srcFile, dstFile string, srcBytes, dstBytes []byte, env *serialize.E
 	if !opts.DisableAnnotations {
 		srcOffsets := serialize.BuildLineIndex(srcBytes)
 		dstOffsets := serialize.BuildLineIndex(dstBytes)
-		r := treesitter.DetectRules(srcFile, dstFile)
+		var r *rules.Rules
+		if env.Language != "" {
+			r = rules.Get(env.Language)
+		} else {
+			r = treesitter.DetectRules(srcFile, dstFile)
+		}
 		meta = renderutil.BuildMoveBadges(env.Actions, hunks, filteredPairs, srcOffsets, dstOffsets, srcLines, dstLines, r)
 	}
 

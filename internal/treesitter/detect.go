@@ -54,37 +54,45 @@ func DetectLanguage(filename string) (*Language, error) {
 
 // DetectLanguageName returns the canonical language name string for a given filename or path.
 func DetectLanguageName(filename string) (string, error) {
-	base := filepath.Base(filename)
-	lowerBase := strings.ToLower(base)
+	lowerBase := strings.ToLower(filepath.Base(filename))
 
 	if lang, ok := basenameToLang[lowerBase]; ok {
 		return lang, nil
 	}
 
-	ext := strings.ToLower(filepath.Ext(base))
-	if ext == "" {
-		return "", fmt.Errorf("unsupported language for file: %s", filename)
-	}
-
+	ext := fileExtLower(lowerBase)
 	if lang, ok := extToLang[ext]; ok {
 		return lang, nil
 	}
 
-	// Support compression wrappers (e.g. .go.zst, .py.gz)
-	if ext == ".gz" || ext == ".zst" || ext == ".xz" || ext == ".bz2" {
-		trimmed := strings.TrimSuffix(lowerBase, ext)
+	// Support compression wrapper on basename-only files (e.g. Makefile.gz).
+	rawExt := filepath.Ext(lowerBase)
+	if isCompressionExt(rawExt) {
+		trimmed := strings.TrimSuffix(lowerBase, rawExt)
 		if innerLang, ok := basenameToLang[trimmed]; ok {
 			return innerLang, nil
-		}
-		innerExt := strings.ToLower(filepath.Ext(trimmed))
-		if innerExt != "" {
-			if lang, ok := extToLang[innerExt]; ok {
-				return lang, nil
-			}
 		}
 	}
 
 	return "", fmt.Errorf("unsupported language for file: %s", filename)
+}
+
+func isCompressionExt(ext string) bool {
+	return ext == ".gz" || ext == ".zst" || ext == ".xz" || ext == ".bz2"
+}
+
+func fileExtLower(lowerBase string) string {
+	ext := filepath.Ext(lowerBase)
+	if isCompressionExt(ext) {
+		return filepath.Ext(strings.TrimSuffix(lowerBase, ext))
+	}
+	return ext
+}
+
+// IsHeaderFile reports whether filename has a `.h` extension, including
+// compression wrappers like `.h.gz` or `.h.zst`.
+func IsHeaderFile(filename string) bool {
+	return fileExtLower(strings.ToLower(filepath.Base(filename))) == ".h"
 }
 
 // DetectRules returns the language rules for srcPath, falling back to dstPath.

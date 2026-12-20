@@ -431,3 +431,37 @@ func outer() {
 		t.Errorf("expected enclosing container declaration to be func_literal, got %q", enclosing.Type)
 	}
 }
+
+func TestErrorNodeCount(t *testing.T) {
+	if got := ErrorNodeCount(nil); got != 0 {
+		t.Errorf("ErrorNodeCount(nil) = %d, want 0", got)
+	}
+
+	cleanAST, err := ParseWithLanguage([]byte("package p\nfunc f() int { return 1 }\n"), "go")
+	if err != nil {
+		t.Fatalf("ParseWithLanguage(clean) failed: %v", err)
+	}
+	if got := ErrorNodeCount(cleanAST); got != 0 {
+		t.Errorf("ErrorNodeCount(clean) = %d, want 0", got)
+	}
+
+	// Opaque errors stay excluded from ParseErrorCount but still count in ErrorNodeCount.
+	opaqueAST, err := ParseWithLanguage([]byte("package p\ntype Alias[T any] = []T\nfunc f() int { return 1 }\n"), "go")
+	if err != nil {
+		t.Fatalf("ParseWithLanguage(opaque) failed: %v", err)
+	}
+	if opaqueAST.ParseErrorCount != 0 {
+		t.Fatalf("expected ParseErrorCount == 0 for opaque error, got %d", opaqueAST.ParseErrorCount)
+	}
+	if got := ErrorNodeCount(opaqueAST); got == 0 {
+		t.Errorf("ErrorNodeCount(opaque) = 0, want >= 1")
+	}
+
+	missingAST, err := ParseWithLanguage([]byte("package p\nfunc f() int {\n\tx := 1\n"), "go")
+	if err != nil {
+		t.Fatalf("ParseWithLanguage(missing) failed: %v", err)
+	}
+	if got := ErrorNodeCount(missingAST); got == 0 {
+		t.Errorf("ErrorNodeCount(missing) = 0, want >= 1")
+	}
+}

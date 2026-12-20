@@ -1,6 +1,7 @@
 package unified
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -1245,5 +1246,33 @@ func TestPython_MultilineStringWhitespace_FullEngine(t *testing.T) {
 	outDefault := Render("desc.py", "desc.py", src, dst, dr.Envelope, RenderOptions{ShowStyleChanges: false})
 	if outDefault == "" {
 		t.Errorf("expected multiline string diff output by default, got empty")
+	}
+}
+
+func TestRender_CppHeaderSingleLineMoveBadges(t *testing.T) {
+	var body strings.Builder
+	for i := 1; i <= 18; i++ {
+		fmt.Fprintf(&body, "    int anchor_%02d(int v) { return v + %d; }\n", i, i)
+	}
+	src := []byte("#pragma once\nnamespace demo {\nusing TargetAlias = demo::Widget;\nclass Box {\npublic:\n" + body.String() + "};\n}\n")
+	dst := []byte("#pragma once\nnamespace demo {\nclass Box {\npublic:\n" + body.String() + "};\nusing TargetAlias = demo::Widget;\n}\n")
+
+	dr, err := pipeline.Run(src, dst, "box.h", "box.h", pipeline.DiffOptions{
+		ParseErrorLimit: 0,
+		EnvelopeOpts:    fullEnvelopeOpts(),
+	})
+	if err != nil {
+		t.Fatalf("pipeline.Run failed: %v", err)
+	}
+	if dr.Envelope.Language != "cpp" {
+		t.Fatalf("expected Envelope.Language == \"cpp\", got %q", dr.Envelope.Language)
+	}
+
+	got := Render("box.h", "box.h", src, dst, dr.Envelope, RenderOptions{Color: false, ContextLines: 1, LineNumbers: false})
+	if !strings.Contains(got, "→ L") {
+		t.Errorf("expected source move badge '→ L' for C++ alias_declaration in .h header, got:\n%s", got)
+	}
+	if !strings.Contains(got, "↳ L") {
+		t.Errorf("expected destination move badge '↳ L' for C++ alias_declaration in .h header, got:\n%s", got)
 	}
 }

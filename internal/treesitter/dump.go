@@ -50,6 +50,9 @@ func dumpASTNode(w io.Writer, node *ASTNode, prefix string, isLast bool, isRoot 
 	if node.Type == "ERROR" || strings.HasPrefix(node.Type, "MISSING") {
 		line.WriteString(" [ERROR]")
 	}
+	if node.IsOpaque {
+		line.WriteString(" [OPAQUE]")
+	}
 
 	fmt.Fprintf(&line, " [%d:%d - %d:%d] (bytes %d-%d)\n",
 		node.StartRow+1, node.StartCol+1,

@@ -461,3 +461,19 @@ func (n *ASTNode) SyntaxTrivia() *SyntaxTriviaBlock {
 	}
 	return b
 }
+
+// ErrorNodeCount returns the number of ERROR and MISSING nodes in root,
+// including opaque ERROR leaves excluded from ParseErrorCount.
+func ErrorNodeCount(root *ASTNode) int {
+	if root == nil {
+		return 0
+	}
+	n := 0
+	if root.Type == "ERROR" || strings.HasPrefix(root.Type, "MISSING") {
+		n = 1
+	}
+	for _, child := range root.Children {
+		n += ErrorNodeCount(child)
+	}
+	return n
+}

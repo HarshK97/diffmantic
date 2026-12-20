@@ -280,6 +280,62 @@ func TestDumpFiles(t *testing.T) {
 	}
 }
 
+func TestDumpFilesHeaderFallback(t *testing.T) {
+	dir := t.TempDir()
+	cppHdr := filepath.Join(dir, "greeter.h")
+	cHdr := filepath.Join(dir, "math.h")
+
+	cppSrc := `#pragma once
+namespace demo {
+class Greeter {
+public:
+    int greet(int n) { return n + 1; }
+};
+}
+`
+	cSrc := `static inline int compute(int new, int delete) {
+    int template = new + delete;
+    return template + 1;
+}
+`
+	if err := os.WriteFile(cppHdr, []byte(cppSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cHdr, []byte(cSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, isCST := range []bool{false, true} {
+		mode := "AST"
+		if isCST {
+			mode = "CST"
+		}
+		var cppBuf bytes.Buffer
+		if err := dumpFiles(&cppBuf, []string{cppHdr}, isCST); err != nil {
+			t.Fatalf("dumpFiles(%s, cpp header) failed: %v", mode, err)
+		}
+		cppOut := cppBuf.String()
+		if !strings.Contains(cppOut, "namespace_definition") || !strings.Contains(cppOut, "class_specifier") {
+			t.Errorf("%s dump for C++ .h header missing C++ nodes:\n%s", mode, cppOut)
+		}
+		if strings.Contains(cppOut, "[ERROR]") || strings.Contains(cppOut, "ERROR ") {
+			t.Errorf("%s dump for C++ .h header had unexpected errors:\n%s", mode, cppOut)
+		}
+
+		var cBuf bytes.Buffer
+		if err := dumpFiles(&cBuf, []string{cHdr}, isCST); err != nil {
+			t.Fatalf("dumpFiles(%s, c header) failed: %v", mode, err)
+		}
+		cOut := cBuf.String()
+		if !strings.Contains(cOut, "function_definition") {
+			t.Errorf("%s dump for C .h header missing function_definition:\n%s", mode, cOut)
+		}
+		if strings.Contains(cOut, "[ERROR]") || strings.Contains(cOut, "ERROR ") {
+			t.Errorf("%s dump for C .h header had unexpected errors:\n%s", mode, cOut)
+		}
+	}
+}
+
 func TestCSTZeroArgsError(t *testing.T) {
 	if os.Getenv("DIFFM_TEST_CST_ZERO_ARGS") == "1" {
 		rootCmd.SetArgs([]string{"--cst"})
