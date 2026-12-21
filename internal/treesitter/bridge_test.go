@@ -656,3 +656,168 @@ func TestPythonV025Syntax(t *testing.T) {
 		})
 	}
 }
+
+func TestJavaScriptV025Syntax(t *testing.T) {
+	type wantChild struct {
+		typ       string
+		label     string
+		isKeyword *bool
+	}
+	kwTrue := true
+	kwFalse := false
+	cases := []struct {
+		name     string
+		src      string
+		wantType string
+		forbid   string
+		children []wantChild
+	}{
+		{
+			name:     "UsingDeclaration",
+			src:      "function f(pool) {\n  using conn = pool.acquire();\n  return conn;\n}\n",
+			wantType: "using_declaration",
+			children: []wantChild{
+				{typ: "using", label: "using", isKeyword: &kwTrue},
+				{typ: "variable_declarator"},
+			},
+		},
+		{
+			name:     "AwaitUsingDeclaration",
+			src:      "async function f(conn) {\n  await using tx = conn.beginTransaction();\n  return tx;\n}\n",
+			wantType: "using_declaration",
+			children: []wantChild{
+				{typ: "await", label: "await", isKeyword: &kwTrue},
+				{typ: "using", label: "using", isKeyword: &kwTrue},
+				{typ: "variable_declarator"},
+			},
+		},
+		{
+			name:     "MultiDeclaratorUsing",
+			src:      "function f() {\n  using a = openA(), b = openB();\n  return [a, b];\n}\n",
+			wantType: "using_declaration",
+			children: []wantChild{
+				{typ: "using", label: "using", isKeyword: &kwTrue},
+				{typ: "variable_declarator"},
+			},
+		},
+		{
+			name:     "UsingIdentifierNotKeyword",
+			src:      "const using = 1;\n",
+			wantType: "variable_declarator",
+			children: []wantChild{
+				{typ: "identifier", label: "using", isKeyword: &kwFalse},
+			},
+		},
+		{
+			name:     "ForUsingOf",
+			src:      "function f(items) {\n  for (using x of items) {\n    use(x);\n  }\n}\n",
+			wantType: "for_in_statement",
+			children: []wantChild{
+				{typ: "using", label: "using", isKeyword: &kwTrue},
+				{typ: "identifier", label: "x"},
+				{typ: "of", label: "of", isKeyword: &kwTrue},
+			},
+		},
+		{
+			name:     "ForAwaitUsingOf",
+			src:      "async function f(resources) {\n  for await (await using r of resources) {\n    consume(r);\n  }\n}\n",
+			wantType: "for_in_statement",
+			children: []wantChild{
+				{typ: "await", label: "await", isKeyword: &kwTrue},
+				{typ: "using", label: "using", isKeyword: &kwTrue},
+				{typ: "identifier", label: "r"},
+				{typ: "of", label: "of", isKeyword: &kwTrue},
+			},
+		},
+		{
+			name:     "ForLetOfOf",
+			src:      "function f(items) {\n  for (let of of items) {\n    use(of);\n  }\n}\n",
+			wantType: "for_in_statement",
+			children: []wantChild{
+				{typ: "let", label: "let", isKeyword: &kwTrue},
+				{typ: "identifier", label: "of", isKeyword: &kwFalse},
+				{typ: "of", label: "of", isKeyword: &kwTrue},
+			},
+		},
+		{
+			name:     "ForUsingOfOf",
+			src:      "function f(items) {\n  for (using of of items) {\n    use(of);\n  }\n}\n",
+			wantType: "for_in_statement",
+			children: []wantChild{
+				{typ: "using", label: "using", isKeyword: &kwTrue},
+				{typ: "identifier", label: "of", isKeyword: &kwFalse},
+				{typ: "of", label: "of", isKeyword: &kwTrue},
+			},
+		},
+		{
+			name:     "ImportDefaultSpecifier",
+			src:      "import { default as foo } from \"m\";\n",
+			wantType: "import_specifier",
+			children: []wantChild{
+				{typ: "default", label: "default", isKeyword: &kwTrue},
+				{typ: "identifier", label: "foo"},
+			},
+		},
+		{
+			name:     "ExportDefaultSpecifier",
+			src:      "export { foo as default };\n",
+			wantType: "export_specifier",
+			children: []wantChild{
+				{typ: "identifier", label: "foo"},
+				{typ: "default", label: "default", isKeyword: &kwTrue},
+			},
+		},
+		{
+			name:     "AwaitReservedFunction",
+			src:      "function await(await) {\n  await: await (await + await (0));\n}\n",
+			wantType: "function_declaration",
+			children: []wantChild{
+				{typ: "identifier", label: "await", isKeyword: &kwFalse},
+				{typ: "formal_parameters"},
+				{typ: "statement_block"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := treesitter.ParseWithLanguage([]byte(tc.src), "javascript")
+			if err != nil {
+				t.Fatalf("ParseWithLanguage failed: %v", err)
+			}
+			if root.HasError || root.ParseErrorCount != 0 {
+				t.Fatalf("unexpected parse error: HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+			}
+			var foundTarget bool
+			for _, n := range root.Descendants() {
+				if n.Type == "ERROR" || n.Type == "MISSING" || n.IsOpaque {
+					t.Errorf("unexpected error/opaque node: type=%q label=%q opaque=%v", n.Type, n.Label, n.IsOpaque)
+				}
+				if tc.forbid != "" && n.Type == tc.forbid {
+					t.Errorf("unexpected node type %q (label=%q)", n.Type, n.Label)
+				}
+				if n.Type != tc.wantType {
+					continue
+				}
+				foundTarget = true
+				for _, want := range tc.children {
+					var matched bool
+					for _, ch := range n.Children {
+						if (want.typ == "" || ch.Type == want.typ) &&
+							(want.label == "" || ch.Label == want.label) &&
+							(want.isKeyword == nil || ch.IsKeyword == *want.isKeyword) {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						t.Errorf("expected child {type=%q label=%q} under %q (%q) not found", want.typ, want.label, n.Type, n.Label)
+					}
+				}
+			}
+			if !foundTarget {
+				t.Errorf("expected node {type=%q} not found", tc.wantType)
+			}
+		})
+	}
+}

@@ -25,7 +25,7 @@
   },
   "javascript": {
     "repo": "tree-sitter/tree-sitter-javascript",
-    "version": "v0.23.1"
+    "version": "v0.25.0"
   },
   "typescript": {
     "repo": "tree-sitter/tree-sitter-typescript",

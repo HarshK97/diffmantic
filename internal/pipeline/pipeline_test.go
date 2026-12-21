@@ -868,3 +868,104 @@ public:
 		}
 	})
 }
+
+func TestJavaScriptV025UsingDeclarations_FullEngineAndTagged(t *testing.T) {
+	t.Run("ConstLetVarToUsing", func(t *testing.T) {
+		oldSrc := `async function runQuery(pool, sql, params) {
+  const client = pool.acquire();
+  let tx = client.beginTransaction();
+  var timer = startTimer("query");
+  const rows = await tx.query(sql, params);
+  logDuration(timer.elapsed());
+  return rows;
+}
+`
+		newSrc := `async function runQuery(pool, sql, params) {
+  using client = pool.acquire();
+  await using tx = client.beginTransaction();
+  using timer = startTimer("query");
+  const rows = await tx.query(sql, params);
+  logDuration(timer.elapsed());
+  return rows;
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.js", "new.js", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		for _, a := range res.Envelope.Actions {
+			if a.Action == "move" {
+				t.Fatalf("unexpected move action when switching declarations to using: %+v", a)
+			}
+		}
+		testutil.AssertMappedText(t, res.SrcAST, res.DstAST, []byte(oldSrc), []byte(newSrc), res.MatchResult.Mappings.Src(),
+			"const client = pool.acquire();",
+			"using client = pool.acquire();",
+		)
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `async function runQuery(pool, sql, params) {
+  <del>const</del> client = pool.acquire();
+  <del>let</del> tx = client.beginTransaction();
+  <del>var</del> timer = startTimer("query");
+  const rows = await tx.query(sql, params);
+  logDuration(timer.elapsed());
+  return rows;
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `async function runQuery(pool, sql, params) {
+  <ins>using</ins> client = pool.acquire();
+  <ins>await using</ins> tx = client.beginTransaction();
+  <ins>using</ins> timer = startTimer("query");
+  const rows = await tx.query(sql, params);
+  logDuration(timer.elapsed());
+  return rows;
+}
+`)
+	})
+
+	t.Run("UsingToAwaitUsing", func(t *testing.T) {
+		oldSrc := `async function loadConfig(store) {
+  using handle = store.open("config.json");
+  const data = await handle.readAll();
+  return JSON.parse(data);
+}
+`
+		newSrc := `async function loadConfig(store) {
+  await using handle = store.open("config.json");
+  const data = await handle.readAll();
+  return JSON.parse(data);
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.js", "new.js", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		if len(res.Envelope.Actions) != 1 || res.Envelope.Actions[0].Action != "insert" || res.Envelope.Actions[0].Node.Type != "await" {
+			t.Fatalf("expected single insert await action, got %+v", res.Envelope.Actions)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `async function loadConfig(store) {
+  <ins>await</ins> using handle = store.open("config.json");
+  const data = await handle.readAll();
+  return JSON.parse(data);
+}
+`)
+	})
+}

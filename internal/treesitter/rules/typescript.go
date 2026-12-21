@@ -202,8 +202,6 @@ var typescriptRules = &Rules{
 		"nested_identifier",
 		"nested_type_identifier",
 		"private_property_identifier",
-		"property_identifier",
-		"shorthand_property_identifier",
 		"shorthand_property_identifier_pattern",
 		"statement_identifier",
 		"type_identifier",

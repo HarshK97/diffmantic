@@ -83,6 +83,7 @@ var javascriptRules = &Rules{
 		"expression_statement",
 		"variable_declaration",
 		"lexical_declaration",
+		"using_declaration",
 		"variable_declarator",
 		"function_declaration",
 		"function_expression",
@@ -128,6 +129,7 @@ var javascriptRules = &Rules{
 		"const",
 		"let",
 		"var",
+		"using",
 		"class",
 		"extends",
 		"import",
@@ -169,6 +171,7 @@ var javascriptRules = &Rules{
 		"method_definition",
 		"variable_declaration",
 		"lexical_declaration",
+		"using_declaration",
 		"field_definition",
 	},
 	Imports: []string{
@@ -182,8 +185,6 @@ var javascriptRules = &Rules{
 		"property_identifier",
 		"shorthand_property_identifier",
 		"private_property_identifier",
-		"property_identifier",
-		"shorthand_property_identifier",
 		"shorthand_property_identifier_pattern",
 		"statement_identifier",
 	},
@@ -217,7 +218,7 @@ var javascriptRules = &Rules{
 	},
 	EquivalentTypes: [][]string{
 		{"function_declaration", "function_expression", "arrow_function", "generator_function_declaration", "generator_function"},
-		{"lexical_declaration", "variable_declaration"},
+		{"lexical_declaration", "variable_declaration", "using_declaration"},
 		{"for_statement", "for_in_statement"},
 		{"pair", "shorthand_property_identifier"},
 		{"pair_pattern", "shorthand_property_identifier_pattern"},
@@ -238,6 +239,7 @@ var javascriptRules = &Rules{
 	LocalVarDeclarations: []string{
 		"variable_declaration",
 		"lexical_declaration",
+		"using_declaration",
 	},
 	Declarators: []string{
 		"variable_declarator",
