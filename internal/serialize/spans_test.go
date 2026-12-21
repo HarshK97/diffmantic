@@ -2880,7 +2880,7 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		}
 	})
 
-	t.Run("TemplateStringAndInterpolatedExclusion", func(t *testing.T) {
+	t.Run("TemplateStringExclusionAndInterpolatedEligibility", func(t *testing.T) {
 		// template_string in JS is excluded from Rules.Strings -> monolithic update.
 		oldSrc := "const msg = `hello world`\n"
 		newSrc := "const msg = `hello earth`\n"
@@ -2912,7 +2912,7 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "const msg = <upd>`hello world`</upd>\n")
 		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "const msg = <upd>`hello earth`</upd>\n")
 
-		// Python f-strings have interpolation children, so we keep them as a single update.
+		// tree-sitter-python v0.25 hoists interpolation children onto string; keep them eligible for word-diffing.
 		pyOld := "msg = f\"hello {name}\"\n"
 		pyNew := "msg = f\"hello {user}\"\n"
 		pyOldAST, err := treesitter.Parse([]byte(pyOld), "app.py")
@@ -2923,15 +2923,16 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse py new: %v", err)
 		}
+		pyRules := rules.Get(pyOldAST.GetLanguage())
 		var pySrcStr, pyDstStr *treesitter.ASTNode
 		for _, n := range pyOldAST.Descendants() {
-			if n.Type == "string" {
+			if pyRules.IsString(n.Type) {
 				pySrcStr = n
 				break
 			}
 		}
 		for _, n := range pyNewAST.Descendants() {
-			if n.Type == "string" {
+			if pyRules.IsString(n.Type) {
 				pyDstStr = n
 				break
 			}
@@ -2939,9 +2940,229 @@ func TestBuildHighlightSpans_StringLiteralWordDiff(t *testing.T) {
 		if pySrcStr == nil || pyDstStr == nil || len(pySrcStr.Children) == 0 || len(pyDstStr.Children) == 0 {
 			t.Fatalf("expected Python f-string nodes with interpolation children")
 		}
-		if isEligibleStringUpdate(&Action{Action: "update", ASTNode: pySrcStr, DestASTNode: pyDstStr}) {
-			t.Fatalf("expected Python f-string with children to be excluded by bilateral guard")
+		if !isEligibleStringUpdate(&Action{Action: "update", ASTNode: pySrcStr, DestASTNode: pyDstStr}) {
+			t.Fatalf("expected Python f-string with hoisted children to be eligible for word-level diffing")
 		}
+	})
+
+	t.Run("PythonInterpolatedStrings", func(t *testing.T) {
+		runPy := func(t *testing.T, oldSrc, newSrc string) *Envelope {
+			t.Helper()
+			srcBytes := []byte(oldSrc)
+			dstBytes := []byte(newSrc)
+			oldAST, err := treesitter.Parse(srcBytes, "app.py")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(dstBytes, "app.py")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			part := engine.NewLinePartition(srcBytes, dstBytes)
+			mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+			es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+			es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+			env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+			})
+			if err != nil {
+				t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+			}
+			return env
+		}
+
+		cases := []struct {
+			name      string
+			oldSrc    string
+			newSrc    string
+			wantLeft  string
+			wantRight string
+		}{
+			{
+				name:      "TStringIdentifier",
+				oldSrc:    "a = t\"hello {name}\"\n",
+				newSrc:    "a = t\"hello {user}\"\n",
+				wantLeft:  "a = t\"hello {<upd>name</upd>}\"\n",
+				wantRight: "a = t\"hello {<upd>user</upd>}\"\n",
+			},
+			{
+				name:      "FStringIdentifier",
+				oldSrc:    "a = f\"hello {name}\"\n",
+				newSrc:    "a = f\"hello {user}\"\n",
+				wantLeft:  "a = f\"hello {<upd>name</upd>}\"\n",
+				wantRight: "a = f\"hello {<upd>user</upd>}\"\n",
+			},
+			{
+				name:      "RawPrefixedStrings",
+				oldSrc:    "a = tr\"raw {name}\"\nb = rf\"raw {name}\"\n",
+				newSrc:    "a = tr\"raw {user}\"\nb = rf\"raw {user}\"\n",
+				wantLeft:  "a = tr\"raw {<upd>name</upd>}\"\nb = rf\"raw {<upd>name</upd>}\"\n",
+				wantRight: "a = tr\"raw {<upd>user</upd>}\"\nb = rf\"raw {<upd>user</upd>}\"\n",
+			},
+			{
+				name:      "FormatSpecAndConversion",
+				oldSrc:    "a = t\"{value!r:.2f}\"\nb = f\"value {x:.2f}\"\nc = f\"value {x!r}\"\nd = f\"val {x:{width}.2f}\"\n",
+				newSrc:    "a = t\"{amount!r:.2f}\"\nb = f\"value {x:.3f}\"\nc = f\"value {x!s}\"\nd = f\"val {x:{precision}.2f}\"\n",
+				wantLeft:  "a = t\"{<upd>value</upd>!r:.2f}\"\nb = f\"value {x:.<upd>2f</upd>}\"\nc = f\"value {x!<upd>r</upd>}\"\nd = f\"val {x:{<upd>width</upd>}.2f}\"\n",
+				wantRight: "a = t\"{<upd>amount</upd>!r:.2f}\"\nb = f\"value {x:.<upd>3f</upd>}\"\nc = f\"value {x!<upd>s</upd>}\"\nd = f\"val {x:{<upd>precision</upd>}.2f}\"\n",
+			},
+			{
+				name:      "NestedFString",
+				oldSrc:    "e = f\"nested {f'{inner}'}\"\n",
+				newSrc:    "e = f\"nested {f'{other}'}\"\n",
+				wantLeft:  "e = f\"nested {f'{<upd>inner</upd>}'}\"\n",
+				wantRight: "e = f\"nested {f'{<upd>other</upd>}'}\"\n",
+			},
+			{
+				name:      "MultipleInterpolations",
+				oldSrc:    "f = t\"multi {first} and {second}\"\n",
+				newSrc:    "f = t\"multi {first} and {third}\"\n",
+				wantLeft:  "f = t\"multi {first} and {<upd>second</upd>}\"\n",
+				wantRight: "f = t\"multi {first} and {<upd>third</upd>}\"\n",
+			},
+			{
+				name:      "DebugExpression",
+				oldSrc:    "k = f\"debug {x=}\"\n",
+				newSrc:    "k = f\"debug {y=}\"\n",
+				wantLeft:  "k = f\"debug {<upd>x</upd>=}\"\n",
+				wantRight: "k = f\"debug {<upd>y</upd>=}\"\n",
+			},
+			{
+				name:      "StaticTextAndPrefixOnly",
+				oldSrc:    "a = t\"hello {name}\"\nb = t\"hello {name}\"\n",
+				newSrc:    "a = t\"goodbye {name}\"\nb = f\"hello {name}\"\n",
+				wantLeft:  "a = t\"<upd>hello</upd> {name}\"\nb = <upd>t</upd>\"hello {name}\"\n",
+				wantRight: "a = t\"<upd>goodbye</upd> {name}\"\nb = <upd>f</upd>\"hello {name}\"\n",
+			},
+			{
+				name:      "AsymmetricAddInterpolation",
+				oldSrc:    "i = t\"a {x} b\"\n",
+				newSrc:    "i = t\"a {x} b {y}\"\n",
+				wantLeft:  "i = t\"a {x} b\"\n",
+				wantRight: "i = t\"a {x} b<ins> {y}</ins>\"\n",
+			},
+			{
+				name:      "AsymmetricRemoveInterpolation",
+				oldSrc:    "j = f\"hello {name}\"\n",
+				newSrc:    "j = f\"hello\"\n",
+				wantLeft:  "j = f\"hello<del> {name}</del>\"\n",
+				wantRight: "j = f\"hello\"\n",
+			},
+			{
+				name:      "PlainToTStringSuppressesChildInsert",
+				oldSrc:    "g = \"hello {name}\"\n",
+				newSrc:    "g = t\"hello {name}\"\n",
+				wantLeft:  "g = \"hello {name}\"\n",
+				wantRight: "g = <ins>t</ins>\"hello {name}\"\n",
+			},
+			{
+				name:      "MultilineTAndFStrings",
+				oldSrc:    "g = f\"\"\"line one\nline {name}\nline three\"\"\"\nm = t\"\"\"line one\nline {name}\nline three\"\"\"\n",
+				newSrc:    "g = f\"\"\"line one\nline {user}\nline three\"\"\"\nm = t\"\"\"line one\nline {user}\nline three\"\"\"\n",
+				wantLeft:  "g = f\"\"\"line one\nline {<upd>name</upd>}\nline three\"\"\"\nm = t\"\"\"line one\nline {<upd>name</upd>}\nline three\"\"\"\n",
+				wantRight: "g = f\"\"\"line one\nline {<upd>user</upd>}\nline three\"\"\"\nm = t\"\"\"line one\nline {<upd>user</upd>}\nline three\"\"\"\n",
+			},
+			{
+				name:      "MultilinePlainToTStringUnchangedInterpolationLine",
+				oldSrc:    "s = \"\"\"line one\nline {name}\nline three\"\"\"\n",
+				newSrc:    "s = t\"\"\"line one\nline {name}\nline three\"\"\"\n",
+				wantLeft:  "s = \"\"\"line one\nline {name}\nline three\"\"\"\n",
+				wantRight: "s = <ins>t</ins>\"\"\"line one\nline {name}\nline three\"\"\"\n",
+			},
+			{
+				name:      "MultilinePlainToTStringMultilineInterpolation",
+				oldSrc:    "s = \"\"\"hello\nline {foo(\n    x,\n    y,\n)}\nbye\"\"\"\n",
+				newSrc:    "s = t\"\"\"hello\nline {foo(\n    x,\n    y,\n)}\nbye\"\"\"\n",
+				wantLeft:  "s = \"\"\"hello\nline {foo(\n    x,\n    y,\n)}\nbye\"\"\"\n",
+				wantRight: "s = <ins>t</ins>\"\"\"hello\nline {foo(\n    x,\n    y,\n)}\nbye\"\"\"\n",
+			},
+			{
+				name:      "MultilineAddedInterpolationLine",
+				oldSrc:    "s = f\"\"\"line one\nline three\"\"\"\n",
+				newSrc:    "s = f\"\"\"line one\nline {user}\nline three\"\"\"\n",
+				wantLeft:  "s = f\"\"\"line one\nline three\"\"\"\n",
+				wantRight: "s = f\"\"\"line one\n<ins>line {user}</ins>\nline three\"\"\"\n",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				env := runPy(t, tc.oldSrc, tc.newSrc)
+				testutil.AssertTagged(t, tc.oldSrc, toTestSpans(env.LeftHighlights), tc.wantLeft)
+				testutil.AssertTagged(t, tc.newSrc, toTestSpans(env.RightHighlights), tc.wantRight)
+			})
+		}
+
+		t.Run("MovedFStringProducesMoveUpdate", func(t *testing.T) {
+			oldSrc := "def run(cond, name):\n    if cond:\n        step1()\n        msg = f\"hello {name}\"\n        step2()\n    keep1()\n    keep2()\n    keep3()\n    keep4()\n    keep5()\n"
+			newSrc := "def run(cond, user):\n    keep1()\n    keep2()\n    keep3()\n    keep4()\n    keep5()\n    if cond:\n        step1()\n        msg = f\"hello {user}\"\n        step2()\n"
+			env := runPy(t, oldSrc, newSrc)
+			testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "def run(cond<del>, name</del>):\n    <mov>if cond:</mov>\n<mov>        step1()</mov>\n<mov>        msg = f\"hello {</mov><mUpd>name</mUpd><mov>}\"</mov>\n<mov>        step2()</mov>\n    keep1()\n    keep2()\n    keep3()\n    keep4()\n    keep5()\n")
+			testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "def run(cond<ins>, user</ins>):\n    keep1()\n    keep2()\n    keep3()\n    keep4()\n    keep5()\n    <mov>if cond:</mov>\n<mov>        step1()</mov>\n<mov>        msg = f\"hello {</mov><mUpd>user</mUpd><mov>}\"</mov>\n<mov>        step2()</mov>\n")
+		})
+
+		t.Run("CircuitBreakerFallback", func(t *testing.T) {
+			words := slices.Repeat([]string{"tok"}, 80)
+			longBody := strings.Join(words, " ")
+			oldSrc := "s = f\"" + longBody + " {name}\"\n"
+			newSrc := "s = f\"" + longBody + " {user}\"\n"
+			env := runPy(t, oldSrc, newSrc)
+			if len(env.LeftHighlights) != 1 || env.LeftHighlights[0].Action != "update" {
+				t.Fatalf("expected single monolithic update span on left, got %+v", env.LeftHighlights)
+			}
+			if len(env.RightHighlights) != 1 || env.RightHighlights[0].Action != "update" {
+				t.Fatalf("expected single monolithic update span on right, got %+v", env.RightHighlights)
+			}
+		})
+
+		t.Run("PreservesDescendantMove", func(t *testing.T) {
+			oldSrc := "def f(a, b):\n    x = compute(a, b)\n    return render(\"title\", f\"result: {x}\", flag=True)\n"
+			newSrc := "def f(a, b):\n    return render(\"title\", f\"result: {compute(a, b)}\", flag=True)\n"
+			env := runPy(t, oldSrc, newSrc)
+			var hasStringUpdate, hasMove bool
+			for _, a := range env.Actions {
+				if a.Action == "update" && a.ASTNode != nil && rules.Get(a.ASTNode.GetLanguage()).IsString(a.ASTNode.Type) {
+					hasStringUpdate = true
+				}
+				if a.Action == "move" {
+					hasMove = true
+				}
+			}
+			if !hasStringUpdate || !hasMove {
+				t.Fatalf("expected string update and descendant move actions, got %+v", env.Actions)
+			}
+			testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "def f(a, b):\n    <del>x =</del> <mov>compute(a, b)</mov>\n    return render(\"title\", f\"result: {<upd>x</upd>}\", flag=True)\n")
+			testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "def f(a, b):\n    return render(\"title\", f\"result: {<mov>compute(a, b)</mov>}\", flag=True)\n")
+		})
+
+		t.Run("JavaTemplatePreservesDescendantMove", func(t *testing.T) {
+			oldSrc := "class A {\n  String f(int a, int b) {\n    int x = compute(a, b);\n    return STR.\"result: \\{x}\";\n  }\n}\n"
+			newSrc := "class A {\n  String f(int a, int b) {\n    return STR.\"result: \\{compute(a, b)}\";\n  }\n}\n"
+			srcBytes := []byte(oldSrc)
+			dstBytes := []byte(newSrc)
+			oldAST, err := treesitter.Parse(srcBytes, "A.java")
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(dstBytes, "A.java")
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			part := engine.NewLinePartition(srcBytes, dstBytes)
+			mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+			es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+			es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+			env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+			})
+			if err != nil {
+				t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+			}
+			testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), "class A {\n  String f(int a, int b) {\n    <del>int x = </del><mov>compute(a, b)</mov><del>;</del>\n    return STR.\"result: \\{<upd>x</upd>}\";\n  }\n}\n")
+			testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), "class A {\n  String f(int a, int b) {\n    return STR.\"result: \\{<mov>compute(a, b)</mov>}\";\n  }\n}\n")
+		})
 	})
 
 	t.Run("MoveUpdateComposition", func(t *testing.T) {
