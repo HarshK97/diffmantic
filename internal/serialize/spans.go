@@ -40,6 +40,7 @@ type internalSpan struct {
 	action         string
 	actRef         *Action
 	moveColorIndex int
+	isSubWord      bool
 }
 
 // DelimiterSpan tracks a closing delimiter (like a brace or bracket) for UI highlights.
@@ -104,42 +105,90 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 	// ones would paint the same color twice.
 	skipNestedMove, enclosingMove := nestedMoveActions(actions)
 
+	ensureWordDiffCtx := func() ([]int, []int) {
+		if scratch == nil {
+			scratch = engine.AcquireWordDiffScratch()
+		}
+		if otherLineIndex == nil {
+			if side == "left" && len(ctx.dstBytes) > 0 {
+				otherLineIndex = BuildLineIndex(ctx.dstBytes)
+			} else if side == "right" && len(ctx.srcBytes) > 0 {
+				otherLineIndex = BuildLineIndex(ctx.srcBytes)
+			}
+		}
+		if side == "left" {
+			return lineIndex, otherLineIndex
+		}
+		return otherLineIndex, lineIndex
+	}
+
+	var (
+		handled         []bool
+		coveredRanges   []byteRange
+		childStrUpdates []int
+	)
 	for i := range actions {
+		a := &actions[i]
+		if a.Action == "update" && isEligibleStringUpdate(a) &&
+			(len(a.ASTNode.Children) > 0 || len(a.DestASTNode.Children) > 0) {
+			childStrUpdates = append(childStrUpdates, i)
+		}
+	}
+	if len(childStrUpdates) > 0 {
+		handled = make([]bool, len(actions))
+		// Process widest strings first so an outer interpolated string covers nested ones.
+		slices.SortFunc(childStrUpdates, func(i, j int) int {
+			return cmp.Compare(byteRangeWidth(stringActionNodeRef(&actions[j], side)), byteRangeWidth(stringActionNodeRef(&actions[i], side)))
+		})
+		for _, i := range childStrUpdates {
+			handled[i] = true
+			a := &actions[i]
+			ref := stringActionNodeRef(a, side)
+			if ref == nil || isContainedInByteRanges(ref.StartByte, ref.EndByte, coveredRanges, fileBytes) {
+				continue
+			}
+			srcLineIdx, dstLineIdx := ensureWordDiffCtx()
+			prevCovered := len(coveredRanges)
+			buildStringUpdateSpans(spansByLine, lineIndex, fileBytes, a, actions, side, ctx, srcLineIdx, dstLineIdx, scratch, &coveredRanges)
+			if len(coveredRanges) > prevCovered {
+				slices.SortFunc(coveredRanges, func(x, y byteRange) int {
+					return cmp.Or(cmp.Compare(x.start, y.start), cmp.Compare(x.end, y.end))
+				})
+			}
+		}
+	}
+
+	for i := range actions {
+		if handled != nil && handled[i] {
+			continue
+		}
 		a := &actions[i]
 		switch a.Action {
 		case "delete":
 			if side == "left" && a.Node != nil {
+				if isContainedInByteRanges(a.Node.StartByte, a.Node.EndByte, coveredRanges, fileBytes) {
+					continue
+				}
 				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.Parent, a.ASTNode)
 				addSpan(spansByLine, lineIndex, fileBytes, sb, eb, "delete", a)
 			}
 
 		case "insert":
 			if side == "right" && a.Node != nil {
+				if isContainedInByteRanges(a.Node.StartByte, a.Node.EndByte, coveredRanges, fileBytes) {
+					continue
+				}
 				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.Parent, a.ASTNode)
 				addSpan(spansByLine, lineIndex, fileBytes, sb, eb, "insert", a)
 			}
 
 		case "update":
+			if ref := stringActionNodeRef(a, side); ref != nil && isContainedInByteRanges(ref.StartByte, ref.EndByte, coveredRanges, fileBytes) {
+				continue
+			}
 			if isEligibleStringUpdate(a) {
-				if scratch == nil {
-					scratch = engine.AcquireWordDiffScratch()
-				}
-				if otherLineIndex == nil {
-					if side == "left" && len(ctx.dstBytes) > 0 {
-						otherLineIndex = BuildLineIndex(ctx.dstBytes)
-					} else if side == "right" && len(ctx.srcBytes) > 0 {
-						otherLineIndex = BuildLineIndex(ctx.srcBytes)
-					}
-				}
-				var srcLineIdx, dstLineIdx []int
-				if side == "left" {
-					srcLineIdx = lineIndex
-					dstLineIdx = otherLineIndex
-				} else {
-					srcLineIdx = otherLineIndex
-					dstLineIdx = lineIndex
-				}
-				buildStringUpdateSpans(spansByLine, lineIndex, fileBytes, a, actions, side, ctx, srcLineIdx, dstLineIdx, scratch)
+				srcLineIdx, dstLineIdx := ensureWordDiffCtx()
+				buildStringUpdateSpans(spansByLine, lineIndex, fileBytes, a, actions, side, ctx, srcLineIdx, dstLineIdx, scratch, nil)
 				continue
 			}
 			if side == "left" && a.Node != nil {
@@ -945,7 +994,7 @@ func canMergeActionSpans(actStr string, curr, next internalSpan) bool {
 	if actStr != "update" && actStr != "move" {
 		return true
 	}
-	if curr.actRef == nil || next.actRef == nil {
+	if curr.actRef == nil || next.actRef == nil || curr.isSubWord || next.isSubWord {
 		return false
 	}
 	if curr.actRef.MoveColorIndex != next.actRef.MoveColorIndex {
@@ -1088,6 +1137,67 @@ func areGapDelimitersBalanced(
 	return lineStart+sim.endCol > maxClosePos
 }
 
+type byteRange struct {
+	start uint32
+	end   uint32
+}
+
+func stringActionNodeRef(a *Action, side string) *NodeRef {
+	if a == nil {
+		return nil
+	}
+	if side == "left" {
+		return a.Node
+	}
+	return a.DestNode
+}
+
+func byteRangeWidth(ref *NodeRef) uint32 {
+	if ref == nil || ref.EndByte < ref.StartByte {
+		return 0
+	}
+	return ref.EndByte - ref.StartByte
+}
+
+func isContainedInByteRanges(start, end uint32, ranges []byteRange, fileBytes []byte) bool {
+	if end <= start || len(ranges) == 0 {
+		return false
+	}
+	pos := start
+	for _, r := range ranges {
+		if r.end <= pos {
+			continue
+		}
+		if r.start > pos {
+			// Allow line-break-only gaps between per-line covered ranges so
+			// multi-line children are suppressed without bridging uncovered lines.
+			if int(r.start) > len(fileBytes) || !isOnlyLineBreaks(fileBytes[pos:r.start]) {
+				return false
+			}
+		}
+		if r.end >= end {
+			return true
+		}
+		pos = r.end
+	}
+	return false
+}
+
+func isOnlyLineBreaks(b []byte) bool {
+	for _, c := range b {
+		if c != '\n' && c != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+func recordCoveredRange(covered *[]byteRange, start, end uint32) {
+	if covered != nil && end > start {
+		*covered = append(*covered, byteRange{start: start, end: end})
+	}
+}
+
 func isEligibleStringUpdate(a *Action) bool {
 	if a == nil || a.ASTNode == nil || a.DestASTNode == nil {
 		return false
@@ -1097,9 +1207,7 @@ func isEligibleStringUpdate(a *Action) bool {
 	r := rules.Get(srcNode.GetLanguage())
 	return r != nil &&
 		r.IsString(srcNode.Type) &&
-		r.IsString(dstNode.Type) &&
-		len(srcNode.Children) == 0 &&
-		len(dstNode.Children) == 0
+		r.IsString(dstNode.Type)
 }
 
 func hasMultilineStringUpdate(actions []Action) bool {
@@ -1165,7 +1273,7 @@ func lineClippedNodeRange(lineIndex []int, fileBytes []byte, line int, nodeStart
 	return clipStart - lineStart, clipEnd - lineStart, fileBytes[clipStart:clipEnd]
 }
 
-func addSubWordSpan(spansByLine map[int][]internalSpan, lineIndex []int, startByte, endByte uint32, actStr string) {
+func addSubWordSpan(spansByLine map[int][]internalSpan, lineIndex []int, startByte, endByte uint32, actStr string, actRef *Action) {
 	if endByte <= startByte || len(lineIndex) == 0 {
 		return
 	}
@@ -1173,10 +1281,11 @@ func addSubWordSpan(spansByLine map[int][]internalSpan, lineIndex []int, startBy
 	ec := sc + int(endByte-startByte)
 	if ec > sc {
 		spansByLine[line] = append(spansByLine[line], internalSpan{
-			startCol: sc,
-			endCol:   ec,
-			action:   actStr,
-			actRef:   nil,
+			startCol:  sc,
+			endCol:    ec,
+			action:    actStr,
+			actRef:    actRef,
+			isSubWord: true,
 		})
 	}
 }
@@ -1192,14 +1301,9 @@ func buildStringUpdateSpans(
 	srcLineIdx []int,
 	dstLineIdx []int,
 	scratch *engine.WordDiffScratch,
+	covered *[]byteRange,
 ) {
-	var nodeRef *NodeRef
-	switch side {
-	case "left":
-		nodeRef = a.Node
-	case "right":
-		nodeRef = a.DestNode
-	}
+	nodeRef := stringActionNodeRef(a, side)
 	if nodeRef == nil {
 		return
 	}
@@ -1223,13 +1327,14 @@ func buildStringUpdateSpans(
 			if side == "left" && op.Action != "insert" {
 				sb := nodeRef.StartByte + uint32(op.SrcStart)
 				eb := nodeRef.StartByte + uint32(op.SrcEnd)
-				addSubWordSpan(spansByLine, lineIndex, sb, eb, op.Action)
+				addSubWordSpan(spansByLine, lineIndex, sb, eb, op.Action, a)
 			} else if side == "right" && op.Action != "delete" {
 				sb := nodeRef.StartByte + uint32(op.DstStart)
 				eb := nodeRef.StartByte + uint32(op.DstEnd)
-				addSubWordSpan(spansByLine, lineIndex, sb, eb, op.Action)
+				addSubWordSpan(spansByLine, lineIndex, sb, eb, op.Action, a)
 			}
 		}
+		recordCoveredRange(covered, nodeRef.StartByte, nodeRef.EndByte)
 		return
 	}
 
@@ -1249,7 +1354,17 @@ func buildStringUpdateSpans(
 		if leftIn && rightIn {
 			sCol, sEndCol, sBytes := lineClippedNodeRange(srcLineIdx, ctx.srcBytes, pair.LeftLine, srcNode.StartByte, srcNode.EndByte)
 			dCol, dEndCol, dBytes := lineClippedNodeRange(dstLineIdx, ctx.dstBytes, pair.RightLine, dstNode.StartByte, dstNode.EndByte)
+			activeLine, activeCol, activeEndCol := pair.LeftLine, sCol, sEndCol
+			if side == "right" {
+				activeLine, activeCol, activeEndCol = pair.RightLine, dCol, dEndCol
+			}
+			var clipStart, clipEnd uint32
+			if activeLine >= 0 && activeLine < len(lineIndex) && activeEndCol > activeCol {
+				clipStart = uint32(lineIndex[activeLine] + activeCol)
+				clipEnd = uint32(lineIndex[activeLine] + activeEndCol)
+			}
 			if bytes.Equal(sBytes, dBytes) {
+				recordCoveredRange(covered, clipStart, clipEnd)
 				continue
 			}
 
@@ -1282,10 +1397,11 @@ func buildStringUpdateSpans(
 					ec := sCol + op.SrcEnd
 					if ec > sc {
 						spansByLine[pair.LeftLine] = append(spansByLine[pair.LeftLine], internalSpan{
-							startCol: sc,
-							endCol:   ec,
-							action:   op.Action,
-							actRef:   nil,
+							startCol:  sc,
+							endCol:    ec,
+							action:    op.Action,
+							actRef:    a,
+							isSubWord: true,
 						})
 					}
 				}
@@ -1298,14 +1414,16 @@ func buildStringUpdateSpans(
 					ec := dCol + op.DstEnd
 					if ec > sc {
 						spansByLine[pair.RightLine] = append(spansByLine[pair.RightLine], internalSpan{
-							startCol: sc,
-							endCol:   ec,
-							action:   op.Action,
-							actRef:   nil,
+							startCol:  sc,
+							endCol:    ec,
+							action:    op.Action,
+							actRef:    a,
+							isSubWord: true,
 						})
 					}
 				}
 			}
+			recordCoveredRange(covered, clipStart, clipEnd)
 			continue
 		}
 
@@ -1313,21 +1431,29 @@ func buildStringUpdateSpans(
 			sCol, sEndCol, _ := lineClippedNodeRange(srcLineIdx, ctx.srcBytes, pair.LeftLine, srcNode.StartByte, srcNode.EndByte)
 			if sEndCol > sCol {
 				spansByLine[pair.LeftLine] = append(spansByLine[pair.LeftLine], internalSpan{
-					startCol: sCol,
-					endCol:   sEndCol,
-					action:   "delete",
-					actRef:   nil,
+					startCol:  sCol,
+					endCol:    sEndCol,
+					action:    "delete",
+					actRef:    a,
+					isSubWord: true,
 				})
+				if pair.LeftLine >= 0 && pair.LeftLine < len(lineIndex) {
+					recordCoveredRange(covered, uint32(lineIndex[pair.LeftLine]+sCol), uint32(lineIndex[pair.LeftLine]+sEndCol))
+				}
 			}
 		} else if rightIn && side == "right" {
 			dCol, dEndCol, _ := lineClippedNodeRange(dstLineIdx, ctx.dstBytes, pair.RightLine, dstNode.StartByte, dstNode.EndByte)
 			if dEndCol > dCol {
 				spansByLine[pair.RightLine] = append(spansByLine[pair.RightLine], internalSpan{
-					startCol: dCol,
-					endCol:   dEndCol,
-					action:   "insert",
-					actRef:   nil,
+					startCol:  dCol,
+					endCol:    dEndCol,
+					action:    "insert",
+					actRef:    a,
+					isSubWord: true,
 				})
+				if pair.RightLine >= 0 && pair.RightLine < len(lineIndex) {
+					recordCoveredRange(covered, uint32(lineIndex[pair.RightLine]+dCol), uint32(lineIndex[pair.RightLine]+dEndCol))
+				}
 			}
 		}
 	}
