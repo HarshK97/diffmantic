@@ -21,7 +21,7 @@
   },
   "python": {
     "repo": "tree-sitter/tree-sitter-python",
-    "version": "v0.23.6"
+    "version": "v0.25.0"
   },
   "javascript": {
     "repo": "tree-sitter/tree-sitter-javascript",
