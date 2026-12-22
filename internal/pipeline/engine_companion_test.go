@@ -6372,3 +6372,21 @@ function process(arr: number[], a: number, b: number, c: number, d: number): num
 `)
 	})
 }
+
+func TestPipeline_CppStaticCastRawStringVisual(t *testing.T) {
+	rawLit := "R\"(function validate(data) {\n        if (data.a) {\n            return 1;\n        }\n    })\""
+	src := "void validate() {\n    int prefix = 0;\n    auto s = static_cast<const char*>(" + rawLit + ");\n    (void)s;\n    (void)prefix;\n}\n"
+	dst := "void validate() {\n    int prefix = 0;\n    auto s = " + rawLit + ";\n    (void)s;\n    (void)prefix;\n}\n"
+
+	res, err := Run([]byte(src), []byte(dst), "test.cpp", "test.cpp", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights),
+		"void validate() {\n    int prefix = 0;\n    auto s = <del>static_cast<const char*>(</del>"+rawLit+"<del>)</del>;\n    (void)s;\n    (void)prefix;\n}\n",
+	)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), dst)
+}

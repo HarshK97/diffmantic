@@ -238,7 +238,9 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 			} else {
 				depth1 := effectiveDepthTo(t1, anc1, r)
 				depth2 := effectiveDepthTo(t2, anc2, r)
-				if !parentMatched && siblingScore == 0 && d < 0.25 && (depth1 > 2 || depth2 > 2) {
+				singleArgWrap := (depth2 == 1 && isSingleArgCallChild(t1, anc1, r)) ||
+					(depth1 == 1 && isSingleArgCallChild(t2, anc2, r))
+				if !parentMatched && siblingScore == 0 && !singleArgWrap && d < 0.25 && (depth1 > 2 || depth2 > 2) {
 					continue
 				}
 			}
@@ -561,6 +563,20 @@ func effectiveDepthTo(node, anc *treesitter.ASTNode, r *rules.Rules) int {
 		curr = curr.Parent
 	}
 	return depth
+}
+
+func isSingleArgCallChild(leaf, anc *treesitter.ASTNode, r *rules.Rules) bool {
+	if leaf == nil || leaf.Parent == nil || leaf.Parent.Parent == nil {
+		return false
+	}
+	args := leaf.Parent
+	call := args.Parent
+	if call.Parent != anc {
+		return false
+	}
+	isDelim := matchRule(r, args.Type, (*rules.Rules).IsDelimitedContainer, rules.IsDelimitedContainer)
+	isCall := matchRule(r, call.Type, (*rules.Rules).IsCall, rules.IsCall)
+	return isDelim && isCall && len(args.Children) == 1
 }
 
 // substantiveChild returns n's sole expression child if n is a transparent
