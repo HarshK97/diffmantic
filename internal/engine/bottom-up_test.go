@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HarshK97/diffmantic/internal/testutil"
 	"github.com/HarshK97/diffmantic/internal/treesitter"
@@ -7041,5 +7042,253 @@ func reclaim(t1, t2 *Node, m *Mapping) {
 		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
 			"for _, c1 := range t1.Children {", "for _, c1 := range t1.Children {")
 		testutil.AssertUnmappedText(t, dstAST, newSrc, m.Dst(), "if isSameScope(t1, t2, m)")
+	})
+}
+
+func TestBottomUp_NestedIfStatementsPerformance(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		jsRules := rules.Get("javascript")
+		if jsRules == nil {
+			t.Fatal("missing javascript rules")
+		}
+
+		// Outer if wraps a sibling statement (left), inner if, and a trailing statement (right).
+		oldSrc := `function validate(data) {
+	if (data.a) {
+		let before = 1;
+		if (data.b) {
+			data.flag = false;
+		}
+		let after = 2;
+	}
+}
+`
+		newSrc := `function validate(data) {
+	if (data.a) {
+		let before = 1;
+		let after = 2;
+	}
+}
+`
+
+		buildTrees := func(indexed bool) (*treesitter.ASTNode, *treesitter.ASTNode) {
+			t1 := parseSnippet(t, oldSrc, "test.js")
+			t2 := parseSnippet(t, newSrc, "test.js")
+			if indexed {
+				treesitter.EnsureIndex(t1)
+				treesitter.EnsureIndex(t2)
+			} else {
+				clearIdx := func(n *treesitter.ASTNode) {
+					for _, d := range n.PreOrder() {
+						d.Index = nil
+						d.PreSize = 0
+					}
+				}
+				clearIdx(t1)
+				clearIdx(t2)
+			}
+			return t1, t2
+		}
+
+		for _, indexed := range []bool{true, false} {
+			mode := "unindexed"
+			if indexed {
+				mode = "indexed"
+			}
+			t.Run(mode, func(t *testing.T) {
+				t1, t2 := buildTrees(indexed)
+				ifs1 := findAllNodesByType(t1, "if_statement")
+				ifs2 := findAllNodesByType(t2, "if_statement")
+				if len(ifs1) != 2 || len(ifs2) != 1 {
+					t.Fatalf("expected 2 src ifs and 1 dst if, got %d and %d", len(ifs1), len(ifs2))
+				}
+				outerIf1, innerIf1 := ifs1[0], ifs1[1]
+				outerIf2 := ifs2[0]
+				mustFind := func(root *treesitter.ASTNode, label string) *treesitter.ASTNode {
+					n := findFirstNode(root, func(n *treesitter.ASTNode) bool { return n.Label == label })
+					if n == nil {
+						t.Fatalf("node with label %q not found", label)
+					}
+					return n
+				}
+				before1 := mustFind(outerIf1, "before")
+				before2 := mustFind(outerIf2, "before")
+				after1 := mustFind(outerIf1, "after")
+				after2 := mustFind(outerIf2, "after")
+				cond1 := mustFind(innerIf1, "data")
+				cond2 := mustFind(outerIf2, "data")
+
+				// Left mapped descendant (before) in outerBody, innerBody has no overlap -> reject.
+				mLeft := NewMapping()
+				mLeft.Add(before1, before2)
+				if !hasEnclosingConstructWithMappedDescendant(innerIf1, outerIf2, mLeft, jsRules) {
+					t.Errorf("expected innerIf1 <-> outerIf2 rejected when outerBody overlaps via preceding statement")
+				}
+				revLeft := NewMapping()
+				revLeft.Add(before2, before1)
+				if !hasEnclosingConstructWithMappedDescendant(outerIf2, innerIf1, revLeft, jsRules) {
+					t.Errorf("expected symmetric outerIf2 <-> innerIf1 rejected via preceding statement")
+				}
+
+				// Right mapped descendant (after) in outerBody, innerBody has no overlap -> reject.
+				mRight := NewMapping()
+				mRight.Add(after1, after2)
+				if !hasEnclosingConstructWithMappedDescendant(innerIf1, outerIf2, mRight, jsRules) {
+					t.Errorf("expected innerIf1 <-> outerIf2 rejected when outerBody overlaps via trailing statement")
+				}
+
+				// Nodes flanking innerBody (cond1 before it, after1 after it) mapped into targetBody
+				// must still be rejected; a min/max ID range check would falsely count innerBody.
+				mFlanking := NewMapping()
+				mFlanking.Add(cond1, before2)
+				mFlanking.Add(after1, after2)
+				if !hasEnclosingConstructWithMappedDescendant(innerIf1, outerIf2, mFlanking, jsRules) {
+					t.Errorf("expected innerIf1 <-> outerIf2 rejected when only nodes flanking innerBody map into targetBody")
+				}
+
+				// When innerBody ALSO overlaps targetBody, outer wrapper must not block inner.
+				innerAssign1 := mustFind(innerIf1, "flag")
+				mBoth := NewMapping()
+				mBoth.Add(before1, before2)
+				mBoth.Add(innerAssign1, after2)
+				if hasEnclosingConstructWithMappedDescendant(innerIf1, outerIf2, mBoth, jsRules) {
+					t.Errorf("expected innerIf1 <-> outerIf2 allowed when innerBody also overlaps targetBody")
+				}
+
+				// No mapped descendants outside innerIf1 -> allow.
+				mInnerOnly := NewMapping()
+				mInnerOnly.Add(cond1, cond2)
+				if hasEnclosingConstructWithMappedDescendant(innerIf1, outerIf2, mInnerOnly, jsRules) {
+					t.Errorf("expected innerIf1 <-> outerIf2 allowed when no mapped descendant lies outside innerIf1")
+				}
+			})
+		}
+
+		// Inner if sits inside outer if's condition (outerBody is disjoint from innerIf1).
+		t.Run("disjoint_outer_body", func(t *testing.T) {
+			condSrc := `function check(x) {
+	if ((() => { if (x.a) { return 1; } })()) {
+		let body = 1;
+	}
+}
+`
+			dstSrc := `function check(x) {
+	if (x.a) {
+		let body = 1;
+	}
+}
+`
+			t1 := parseSnippet(t, condSrc, "test.js")
+			t2 := parseSnippet(t, dstSrc, "test.js")
+			treesitter.EnsureIndex(t1)
+			treesitter.EnsureIndex(t2)
+
+			ifs1 := findAllNodesByType(t1, "if_statement")
+			ifs2 := findAllNodesByType(t2, "if_statement")
+			if len(ifs1) != 2 || len(ifs2) != 1 {
+				t.Fatalf("expected 2 src ifs and 1 dst if, got %d and %d", len(ifs1), len(ifs2))
+			}
+			outerIf1, innerIf1 := ifs1[0], ifs1[1]
+			outerIf2 := ifs2[0]
+			body1 := findFirstNode(outerIf1, func(n *treesitter.ASTNode) bool { return n.Label == "body" })
+			body2 := findFirstNode(outerIf2, func(n *treesitter.ASTNode) bool { return n.Label == "body" })
+			if body1 == nil || body2 == nil {
+				t.Fatalf("missing body nodes: body1=%v body2=%v", body1, body2)
+			}
+			m := NewMapping()
+			m.Add(body1, body2)
+			if !hasEnclosingConstructWithMappedDescendant(innerIf1, outerIf2, m, jsRules) {
+				t.Errorf("expected innerIf1 in condition to be rejected when disjoint outerBody overlaps targetBody")
+			}
+		})
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		const depth = 20
+		const siblingsPerLevel = 6
+		buildJS := func(flagVal string) []byte {
+			var b strings.Builder
+			b.WriteString("function validate(data) {\n")
+			b.WriteString("let errors = 0;\n")
+			for i := range depth {
+				fmt.Fprintf(&b, "if (data.f%d !== undefined) {\n", i)
+				for j := range siblingsPerLevel {
+					fmt.Fprintf(&b, "if (data.s%d_%d === undefined) { data.s%d_%d = false; }\n", i, j, i, j)
+				}
+			}
+			b.WriteString("if (data.compile === undefined) {\n")
+			fmt.Fprintf(&b, "data.compile = %s;\n", flagVal)
+			b.WriteString("}\n")
+			for range depth {
+				b.WriteString("}\n")
+			}
+			b.WriteString("return errors === 0;\n")
+			b.WriteString("}\n")
+			return []byte(b.String())
+		}
+
+		oldSrc := buildJS("false")
+		newSrc := buildJS("true")
+
+		srcAST, err := treesitter.Parse(oldSrc, "validate.js")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "validate.js")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		jsRules := rules.Get("javascript")
+		if jsRules == nil {
+			t.Fatal("missing javascript rules")
+		}
+
+		start := time.Now()
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		elapsed := time.Since(start)
+
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("Match on %d-deep nested if_statements took %v (want <= 2s)", depth, elapsed)
+		}
+
+		m := mr.Mappings
+		// Enclosing context, surrounding statements, and stationary operands map in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"function validate(data)", "function validate(data)")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"let errors = 0;", "let errors = 0;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"return errors === 0;", "return errors === 0;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"data.compile = false;", "data.compile = true;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"if (data.f0 !== undefined)", "if (data.f0 !== undefined)")
+
+		// Make sure the enclosing function declaration maps in place.
+		var srcDecl, dstDecl *treesitter.ASTNode
+		for _, n := range srcAST.PreOrder() {
+			if jsRules.IsContainerDeclaration(n.Type) {
+				srcDecl = n
+				break
+			}
+		}
+		for _, n := range dstAST.PreOrder() {
+			if jsRules.IsContainerDeclaration(n.Type) {
+				dstDecl = n
+				break
+			}
+		}
+		if srcDecl == nil || dstDecl == nil || m.Get(srcDecl) != dstDecl {
+			t.Fatalf("expected enclosing declaration to map in place: srcDecl=%v dstDecl=%v mapped=%v",
+				srcDecl, dstDecl, m.Get(srcDecl))
+		}
 	})
 }

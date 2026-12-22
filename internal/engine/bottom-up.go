@@ -1681,6 +1681,61 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 	if t1 == nil || c == nil || m == nil {
 		return false
 	}
+	return hasEnclosingConstructSide(t1, c, m.Src(), m.Dst(), m.Has, r) ||
+		hasEnclosingConstructSide(c, t1, m.Dst(), m.Src(), m.HasDst, r)
+}
+
+func hasEnclosingConstructSide(
+	inner, target *treesitter.ASTNode,
+	partnerMap, revPartnerMap map[*treesitter.ASTNode]*treesitter.ASTNode,
+	hasInner func(*treesitter.ASTNode) bool,
+	r *rules.Rules,
+) bool {
+	inSubtree := func(root, n *treesitter.ASTNode) bool {
+		return root == n || root.Contains(n)
+	}
+
+	indexed := inner.Index != nil && inner.PreSize > 0 && target.Index != nil && target.PreSize > 0
+	maxLeftID := int32(-1)
+	minRightID := int32(math.MaxInt32)
+	var outsideNodes []*treesitter.ASTNode
+
+	if indexed {
+		innerStart, innerEnd := inner.ID, inner.ID+inner.PreSize
+		hasOutside := false
+		for _, d2 := range target.Index.Nodes[target.ID+1 : target.ID+target.PreSize] {
+			d1, ok := revPartnerMap[d2]
+			if !ok || d1 == nil {
+				continue
+			}
+			if d1.Index == inner.Index {
+				if d1.ID >= innerStart && d1.ID < innerEnd {
+					continue
+				}
+				hasOutside = true
+				if d1.ID < innerStart {
+					maxLeftID = max(maxLeftID, d1.ID)
+				} else {
+					minRightID = min(minRightID, d1.ID)
+				}
+			} else if !inSubtree(inner, d1) {
+				hasOutside = true
+				outsideNodes = append(outsideNodes, d1)
+			}
+		}
+		if !hasOutside {
+			return false
+		}
+	} else {
+		for _, d2 := range target.Descendants() {
+			if d1, ok := revPartnerMap[d2]; ok && d1 != nil && !inSubtree(inner, d1) {
+				outsideNodes = append(outsideNodes, d1)
+			}
+		}
+		if len(outsideNodes) == 0 {
+			return false
+		}
+	}
 
 	isCall := func(t string) bool {
 		return (r != nil && r.IsCall(t)) || (r == nil && rules.IsCall(t))
@@ -1697,87 +1752,129 @@ func hasEnclosingConstructWithMappedDescendant(t1, c *treesitter.ASTNode, m *Map
 	isWrapper := func(t string) bool {
 		return (r != nil && r.IsWrapper(t)) || (r == nil && rules.IsWrapper(t))
 	}
+	isExpr := func(t string) bool {
+		return (r != nil && r.IsExpression(t)) || (r == nil && rules.IsExpression(t))
+	}
+	hasBodyOverlapSlow := func(b1, b2 *treesitter.ASTNode) bool {
+		for _, d := range b1.Descendants() {
+			if p, ok := partnerMap[d]; ok && (p == b2 || b2.Contains(p)) {
+				return true
+			}
+		}
+		return false
+	}
 
-	areConstructsCompatible := func(outer, inner, target *treesitter.ASTNode, partnerMap map[*treesitter.ASTNode]*treesitter.ASTNode) bool {
-		if !TypesMatch(outer.Type, target.Type, r) {
+	// Cached across inner's ancestors so we only inspect bodies once.
+	bodyResolved := false
+	var targetBody, innerBody *treesitter.ASTNode
+	innerBodyChecked := false
+	innerBodyOverlaps := false
+	targetBodyIDsBuilt := false
+	var targetBodyPartnerIDs []int32
+
+	hasBodyOverlap := func(body *treesitter.ASTNode) bool {
+		if body == nil {
 			return false
 		}
-		if isCall(outer.Type) {
-			c1 := extractCalleeLabel(outer, r)
-			c2 := extractCalleeLabel(target, r)
-			return c1 != "" && c2 != "" && calleesCompatible(c1, c2)
+		if indexed && body.Index == inner.Index && targetBody.Index == target.Index && targetBody.PreSize > 0 {
+			if body.PreSize <= 1 {
+				return false
+			}
+			if !targetBodyIDsBuilt {
+				targetBodyIDsBuilt = true
+				for _, d2 := range target.Index.Nodes[targetBody.ID : targetBody.ID+targetBody.PreSize] {
+					if d1, ok := revPartnerMap[d2]; ok && d1 != nil && d1.Index == inner.Index {
+						targetBodyPartnerIDs = append(targetBodyPartnerIDs, d1.ID)
+					}
+				}
+				slices.Sort(targetBodyPartnerIDs)
+			}
+			start, end := body.ID+1, body.ID+body.PreSize
+			idx, _ := slices.BinarySearch(targetBodyPartnerIDs, start)
+			return idx < len(targetBodyPartnerIDs) && targetBodyPartnerIDs[idx] < end
 		}
-		if isDelimited(outer.Type) {
-			p1, p2 := outer.Parent, target.Parent
+		return hasBodyOverlapSlow(body, targetBody)
+	}
+
+	for a1 := inner.Parent; a1 != nil; a1 = a1.Parent {
+		if hasInner(a1) || !TypesMatch(a1.Type, target.Type, r) {
+			continue
+		}
+		containsOutside := false
+		if indexed && a1.Index == inner.Index {
+			// Because a1 strictly encloses inner, any d1 < innerStart is already < a1End,
+			// and any d1 >= innerEnd is already > a1.ID, so one-sided bounds are exact.
+			containsOutside = maxLeftID > a1.ID || minRightID < a1.ID+a1.PreSize
+		}
+		if !containsOutside && len(outsideNodes) > 0 {
+			containsOutside = slices.ContainsFunc(outsideNodes, a1.Contains)
+		}
+		if !containsOutside {
+			continue
+		}
+
+		if isCall(a1.Type) {
+			c1 := extractCalleeLabel(a1, r)
+			c2 := extractCalleeLabel(target, r)
+			if c1 != "" && c2 != "" && calleesCompatible(c1, c2) {
+				return true
+			}
+			continue
+		}
+		if isDelimited(a1.Type) {
+			p1, p2 := a1.Parent, target.Parent
 			if p1 != nil && p2 != nil && isCall(p1.Type) && isCall(p2.Type) {
 				c1 := extractCalleeLabel(p1, r)
 				c2 := extractCalleeLabel(p2, r)
-				return c1 != "" && c2 != "" && calleesCompatible(c1, c2)
-			}
-			return true
-		}
-		if isDecl(outer.Type) {
-			n1 := getDeclarationName(outer)
-			n2 := getDeclarationName(target)
-			return n1 != "" && n2 != "" && n1 == n2
-		}
-		if outerBody, targetBody := findBodyBlock(outer, r), findBodyBlock(target, r); outerBody != nil && targetBody != nil {
-			hasBodyOverlap := func(b1, b2 *treesitter.ASTNode) bool {
-				for _, d := range b1.Descendants() {
-					if p, ok := partnerMap[d]; ok && (p == b2 || b2.Contains(p)) {
-						return true
-					}
+				if c1 != "" && c2 != "" && calleesCompatible(c1, c2) {
+					return true
 				}
-				return false
-			}
-			if !hasBodyOverlap(outerBody, targetBody) {
-				return false
-			}
-			// Do not let an unmapped outer wrapper block inner when inner already owns target's body.
-			if innerBody := findBodyBlock(inner, r); innerBody != nil && hasBodyOverlap(innerBody, targetBody) {
-				return false
+				continue
 			}
 			return true
 		}
-		isExpr := (r != nil && r.IsExpression(outer.Type)) || (r == nil && rules.IsExpression(outer.Type))
-		if isExpr {
-			op1 := findOperatorGlue(outer, r)
+		if isDecl(a1.Type) {
+			n1 := getDeclarationName(a1)
+			n2 := getDeclarationName(target)
+			if n1 != "" && n2 != "" && n1 == n2 {
+				return true
+			}
+			continue
+		}
+		if outerBody := findBodyBlock(a1, r); outerBody != nil {
+			if !bodyResolved {
+				bodyResolved = true
+				targetBody = findBodyBlock(target, r)
+				innerBody = findBodyBlock(inner, r)
+			}
+			if targetBody != nil {
+				if !innerBodyChecked {
+					innerBodyChecked = true
+					innerBodyOverlaps = hasBodyOverlap(innerBody)
+				}
+				// Do not let an unmapped outer wrapper block inner when inner already owns target's body.
+				if innerBodyOverlaps {
+					continue
+				}
+				if hasBodyOverlap(outerBody) {
+					return true
+				}
+				continue
+			}
+		}
+		if isExpr(a1.Type) {
+			op1 := findOperatorGlue(a1, r)
 			op2 := findOperatorGlue(target, r)
 			if op1 != nil && op2 != nil {
-				return op1.Label == op2.Label
+				if op1.Label == op2.Label {
+					return true
+				}
+				continue
 			}
 			return true
 		}
-		return isBlock(outer.Type) || isWrapper(outer.Type)
-	}
-
-	inSubtree := func(root, n *treesitter.ASTNode) bool {
-		return root == n || root.Contains(n)
-	}
-
-	// Reject if candidate c holds children whose partners belong to an unmapped outer ancestor of t1.
-	for _, d2 := range c.Descendants() {
-		if d1, ok := m.Dst()[d2]; ok {
-			if !inSubtree(t1, d1) {
-				for a1 := t1.Parent; a1 != nil; a1 = a1.Parent {
-					if !m.Has(a1) && a1.Contains(d1) && areConstructsCompatible(a1, t1, c, m.Src()) {
-						return true
-					}
-				}
-			}
-		}
-	}
-
-	// Symmetrically reject if t1 holds children whose partners belong to an unmapped outer ancestor of c.
-	for _, d1 := range t1.Descendants() {
-		if d2, ok := m.Src()[d1]; ok {
-			if !inSubtree(c, d2) {
-				for a2 := c.Parent; a2 != nil; a2 = a2.Parent {
-					if !m.HasDst(a2) && a2.Contains(d2) && areConstructsCompatible(a2, c, t1, m.Dst()) {
-						return true
-					}
-				}
-			}
+		if isBlock(a1.Type) || isWrapper(a1.Type) {
+			return true
 		}
 	}
 
