@@ -5083,3 +5083,114 @@ export function render(node) {
 		)
 	})
 }
+
+func TestCppStaticCastRawStringRecovery(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		rawLit := "R\"(function validate(data) {\n        if (data.a) {\n            return 1;\n        }\n    })\""
+		oldSrc := []byte("void validate() {\n    int prefix = 0;\n    auto s = static_cast<const char*>(" + rawLit + ");\n    (void)s;\n    (void)prefix;\n}\n")
+		newSrc := []byte("void validate() {\n    int prefix = 0;\n    auto s = " + rawLit + ";\n    (void)s;\n    (void)prefix;\n}\n")
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.cpp")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.cpp")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		r := rulesFor(srcAST)
+		if r == nil {
+			t.Fatal("rulesFor returned nil")
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"validate()", "validate()", "function_declarator",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"int prefix = 0;", "int prefix = 0;",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"(void)s;", "(void)s;",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"(void)prefix;", "(void)prefix;",
+		)
+
+		rawNode, err := testutil.FindNodeByText(srcAST, oldSrc, rawLit)
+		if err != nil || !r.IsString(rawNode.Type) {
+			t.Fatalf("expected string node for raw literal, got node=%v err=%v", rawNode, err)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			rawLit, rawLit,
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(),
+			"static_cast<const char*>("+rawLit+")",
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(),
+			"static_cast<const char*>",
+		)
+	})
+
+	t.Run("Python", func(t *testing.T) {
+		rawLit := "\"\"\"function validate(data) {\n        if (data.a) {\n            return 1\n        }\n    }\"\"\""
+		oldSrc := []byte("def validate():\n    prefix = 0\n    s = some_module.wrap_str(" + rawLit + ")\n    return s, prefix\n")
+		newSrc := []byte("def validate():\n    prefix = 0\n    s = " + rawLit + "\n    return s, prefix\n")
+
+		srcAST, err := treesitter.Parse(oldSrc, "test.py")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "test.py")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("srcAST has syntax errors: %d", srcAST.ParseErrorCount)
+		}
+		if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("dstAST has syntax errors: %d", dstAST.ParseErrorCount)
+		}
+
+		r := rulesFor(srcAST)
+		if r == nil {
+			t.Fatal("rulesFor returned nil")
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"prefix = 0", "prefix = 0",
+		)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"return s, prefix", "return s, prefix",
+		)
+
+		rawNode, err := testutil.FindNodeByText(srcAST, oldSrc, rawLit)
+		if err != nil || !r.IsString(rawNode.Type) {
+			t.Fatalf("expected string node for triple-quoted literal, got node=%v err=%v", rawNode, err)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			rawLit, rawLit,
+		)
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(),
+			"some_module.wrap_str("+rawLit+")",
+		)
+	})
+}
