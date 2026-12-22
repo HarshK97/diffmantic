@@ -5,6 +5,9 @@ var golangRules = &Rules{
 		"interpreted_string_literal",
 		"raw_string_literal",
 	},
+	Elided: []string{
+		"statement_list",
+	},
 	Strings: []string{
 		"interpreted_string_literal",
 		"raw_string_literal",
@@ -71,6 +74,7 @@ var golangRules = &Rules{
 		"literal_value",
 		"literal_element",
 		"import_spec_list",
+		"var_spec_list",
 		"field_declaration_list",
 		"function_declaration",
 		"method_declaration",
@@ -167,6 +171,7 @@ var golangRules = &Rules{
 		{"function_declaration", "method_declaration"},
 		{"short_var_declaration", "assignment_statement", "var_spec", "var_declaration"},
 		{"parameter_declaration", "variadic_parameter_declaration"},
+		{"type_spec", "type_alias"},
 	},
 	Comments: []string{
 		"comment",
@@ -199,6 +204,7 @@ var golangRules = &Rules{
 		"method_declaration",
 		"type_declaration",
 		"type_spec",
+		"type_alias",
 	},
 	Closures: []string{
 		"func_literal",

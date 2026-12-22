@@ -93,6 +93,67 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 		checkField("Declarators", r.Declarators)
 		checkField("Implementations", r.Implementations)
 		checkField("Flattened", r.Flattened)
+		checkField("Elided", r.Elided)
+		for _, sym := range r.Elided {
+			for _, other := range []struct {
+				name  string
+				items []string
+			}{
+				{"Ignored", r.Ignored},
+				{"Flattened", r.Flattened},
+				{"Blocks", r.Blocks},
+				{"Wrappers", r.Wrappers},
+				{"Scaffolding", r.Scaffolding},
+				{"Statements", r.Statements},
+				{"Declarations", r.Declarations},
+				{"ContainerDeclarations", r.ContainerDeclarations},
+				{"Calls", r.Calls},
+				{"Selectors", r.Selectors},
+				{"Expressions", r.Expressions},
+				{"CaseClauses", r.CaseClauses},
+				{"Clauses", r.Clauses},
+				{"Comments", r.Comments},
+				{"Strings", r.Strings},
+				{"Identifiers", r.Identifiers},
+				{"Pairs", r.Pairs},
+				{"Unordered", r.Unordered},
+				{"Indexed", r.Indexed},
+				{"DelimitedContainers", r.DelimitedContainers},
+				{"Attributes", r.Attributes},
+				{"Imports", r.Imports},
+				{"Declarators", r.Declarators},
+				{"Implementations", r.Implementations},
+				{"Tags", r.Tags},
+				{"JumpStatements", r.JumpStatements},
+				{"Assignments", r.Assignments},
+				{"LocalVarDeclarations", r.LocalVarDeclarations},
+				{"Closures", r.Closures},
+				{"Types", r.Types},
+				{"Keywords", r.Keywords},
+				{"Sentinels", r.Sentinels},
+				{"OpeningDelimiters", r.OpeningDelimiters},
+				{"ClosingDelimiters", r.ClosingDelimiters},
+				{"Separators", r.Separators},
+			} {
+				if slices.Contains(other.items, sym) {
+					t.Errorf("[%s] Elided item %q must not also appear in %s", l.name, sym, other.name)
+				}
+			}
+			for i, group := range r.EquivalentTypes {
+				if slices.Contains(group, sym) {
+					t.Errorf("[%s] Elided item %q must not also appear in EquivalentTypes[%d]", l.name, sym, i)
+				}
+			}
+			if _, ok := r.DocCommentRoles[sym]; ok {
+				t.Errorf("[%s] Elided item %q must not also appear in DocCommentRoles", l.name, sym)
+			}
+			if _, ok := r.Aliased[sym]; ok {
+				t.Errorf("[%s] Elided item %q must not also appear in Aliased", l.name, sym)
+			}
+			if _, ok := r.SelectorDelimiters[sym]; ok {
+				t.Errorf("[%s] Elided item %q must not also appear in SelectorDelimiters", l.name, sym)
+			}
+		}
 		checkField("OpeningDelimiters", r.OpeningDelimiters)
 		checkField("ClosingDelimiters", r.ClosingDelimiters)
 		checkField("Separators", r.Separators)
