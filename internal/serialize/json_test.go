@@ -3310,3 +3310,63 @@ fn _make_process_from_less_path() -> Command {
 <mov1>}</mov1>
 `)
 }
+
+func TestGoTypeConversionWrapperHighlights(t *testing.T) {
+	rawText := "`function validate(data) {\n\t\tif (data.a) {\n\t\t\treturn 1;\n\t\t}\n\t}`"
+	wrapped := "package p\n\nfunc validate() {\n\toldSrc := []byte(" + rawText + ")\n\t_ = oldSrc\n}\n"
+	unwrapped := "package p\n\nfunc validate() {\n\toldSrc := " + rawText + "\n\t_ = oldSrc\n}\n"
+
+	tests := []struct {
+		name      string
+		oldSrc    string
+		newSrc    string
+		wantLeft  string
+		wantRight string
+	}{
+		{
+			name:      "delete",
+			oldSrc:    wrapped,
+			newSrc:    unwrapped,
+			wantLeft:  "package p\n\nfunc validate() {\n\toldSrc := <del>[]byte(</del>" + rawText + "<del>)</del>\n\t_ = oldSrc\n}\n",
+			wantRight: unwrapped,
+		},
+		{
+			name:      "insert",
+			oldSrc:    unwrapped,
+			newSrc:    wrapped,
+			wantLeft:  unwrapped,
+			wantRight: "package p\n\nfunc validate() {\n\toldSrc := <ins>[]byte(</ins>" + rawText + "<ins>)</ins>\n\t_ = oldSrc\n}\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			oldAST, err := treesitter.Parse([]byte(tc.oldSrc), "test.go")
+			if err != nil {
+				t.Fatalf("parse oldSrc: %v", err)
+			}
+			newAST, err := treesitter.Parse([]byte(tc.newSrc), "test.go")
+			if err != nil {
+				t.Fatalf("parse newSrc: %v", err)
+			}
+
+			part := engine.NewLinePartition([]byte(tc.oldSrc), []byte(tc.newSrc))
+			mr := engine.Match(oldAST, newAST, []byte(tc.oldSrc), []byte(tc.newSrc), part)
+			es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+			es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+			testutil.AssertMappedText(t, oldAST, newAST, []byte(tc.oldSrc), []byte(tc.newSrc), mr.Mappings.Src(), rawText, rawText, "raw_string_literal")
+
+			env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, []byte(tc.oldSrc), []byte(tc.newSrc), EnvelopeOptions{
+				IncludeActions:    true,
+				IncludeHighlights: true,
+			})
+			if err != nil {
+				t.Fatalf("BuildEnvelopeWithOptions failed: %v", err)
+			}
+
+			testutil.AssertTagged(t, tc.oldSrc, toTestSpans(env.LeftHighlights), tc.wantLeft)
+			testutil.AssertTagged(t, tc.newSrc, toTestSpans(env.RightHighlights), tc.wantRight)
+		})
+	}
+}
