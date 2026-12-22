@@ -155,6 +155,7 @@ var golangRules = &Rules{
 		"implicit_length_array_type",
 		"index_expression",
 		"slice_expression",
+		"type_conversion_expression",
 		"pointer_type",
 		"expression_list",
 		"var_declaration",
