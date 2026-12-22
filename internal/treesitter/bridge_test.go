@@ -1,6 +1,7 @@
 package treesitter_test
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -336,23 +337,25 @@ func TestIngestFlatAST_ErrorVsMissingSeparation(t *testing.T) {
 }
 
 func TestOpaqueMicroErrorIngestion(t *testing.T) {
-	t.Run("GoGenericAlias", func(t *testing.T) {
+	t.Run("GoGenericAliasParsesCleanly", func(t *testing.T) {
+		// tree-sitter-go v0.25.0 parses Go 1.24 generic type aliases cleanly without errors.
 		src := []byte("package p\ntype Alias[T any] = []T\nfunc f() int { return 1 }\n")
 		root, err := treesitter.ParseWithLanguage(src, "go")
 		if err != nil {
 			t.Fatalf("ParseWithLanguage failed: %v", err)
 		}
-		if root.HasError || root.ParseErrorCount != 0 {
-			t.Fatalf("expected opaque containment (HasError=false, ParseErrorCount=0), got HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+		if root.HasError || root.ParseErrorCount != 0 || treesitter.ErrorNodeCount(root) != 0 {
+			t.Fatalf("expected clean parse, got HasError=%v ParseErrorCount=%d ErrorNodeCount=%d",
+				root.HasError, root.ParseErrorCount, treesitter.ErrorNodeCount(root))
 		}
-		var opaque []*treesitter.ASTNode
+		var found bool
 		for _, n := range root.Descendants() {
-			if n.IsOpaque {
-				opaque = append(opaque, n)
+			if n.Type == "type_alias" {
+				found = true
 			}
 		}
-		if len(opaque) != 1 || opaque[0].Type != "ERROR" || len(opaque[0].Children) != 0 {
-			t.Fatalf("expected 1 childless opaque ERROR leaf, got %d nodes", len(opaque))
+		if !found {
+			t.Fatal("expected type_alias node for Go generic type alias")
 		}
 	})
 
@@ -819,5 +822,270 @@ func TestJavaScriptV025Syntax(t *testing.T) {
 				t.Errorf("expected node {type=%q} not found", tc.wantType)
 			}
 		})
+	}
+}
+
+func TestElided_GoStatementListSplicedAndCSTPreserved(t *testing.T) {
+	src := []byte(`package p
+
+func f(x int, ch chan int) int {
+	// leading first
+	a := 1
+	b := 2; c := 3 // trailing pair
+
+	// leading switch
+	switch x {
+	case 1:
+		// case comment
+		a++
+	default:
+		b++
+	}
+
+	select {
+	case ch <- a:
+		c++
+	}
+	// closing line comment
+}
+`)
+
+	cstNodes, cstSymbols, err := treesitter.ParseCST(src, "go")
+	if err != nil {
+		t.Fatalf("ParseCST failed: %v", err)
+	}
+	var cstBuf bytes.Buffer
+	if err := treesitter.DumpCST(&cstBuf, cstNodes, cstSymbols, src); err != nil {
+		t.Fatalf("DumpCST failed: %v", err)
+	}
+	if !strings.Contains(cstBuf.String(), "statement_list") {
+		t.Fatalf("expected raw --cst output to keep statement_list, got:\n%s", cstBuf.String())
+	}
+
+	root, err := treesitter.ParseWithLanguage(src, "go")
+	if err != nil {
+		t.Fatalf("ParseWithLanguage failed: %v", err)
+	}
+	if root.HasError || root.ParseErrorCount != 0 {
+		t.Fatalf("expected clean parse, got HasError=%v ParseErrorCount=%d", root.HasError, root.ParseErrorCount)
+	}
+
+	for _, n := range root.Descendants() {
+		if n.Type == "statement_list" {
+			t.Fatalf("statement_list should be elided from AST, found at row %d", n.StartRow)
+		}
+	}
+
+	var fnBlock, selectStmt, switchStmt, aAssign, bAssign, cAssign, aInc *treesitter.ASTNode
+	for _, n := range root.Descendants() {
+		switch n.Type {
+		case "block":
+			if n.Parent != nil && n.Parent.Type == "function_declaration" {
+				fnBlock = n
+			}
+		case "select_statement":
+			selectStmt = n
+		case "expression_switch_statement":
+			switchStmt = n
+		case "short_var_declaration":
+			text := string(src[n.StartByte:n.EndByte])
+			switch {
+			case strings.HasPrefix(text, "a := 1"):
+				aAssign = n
+			case strings.HasPrefix(text, "b := 2"):
+				bAssign = n
+			case strings.HasPrefix(text, "c := 3"):
+				cAssign = n
+			}
+		case "inc_statement":
+			if strings.HasPrefix(string(src[n.StartByte:n.EndByte]), "a++") {
+				aInc = n
+			}
+		}
+	}
+	if fnBlock == nil || selectStmt == nil || switchStmt == nil || aAssign == nil || bAssign == nil || cAssign == nil || aInc == nil {
+		t.Fatalf("missing expected Go AST nodes: fnBlock=%v selectStmt=%v switchStmt=%v aAssign=%v bAssign=%v cAssign=%v aInc=%v",
+			fnBlock, selectStmt, switchStmt, aAssign, bAssign, cAssign, aInc)
+	}
+
+	hasComment := func(list []*treesitter.CommentBlock, needle string) bool {
+		for _, c := range list {
+			if strings.Contains(c.Text, needle) {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasComment(aAssign.LeadingTrivia, "leading first") {
+		t.Errorf("expected leading first in aAssign.LeadingTrivia, got %+v", aAssign.LeadingTrivia)
+	}
+	if !hasComment(cAssign.TrailingTrivia, "trailing pair") {
+		t.Errorf("expected trailing pair in cAssign.TrailingTrivia, got %+v", cAssign.TrailingTrivia)
+	}
+	if !hasComment(switchStmt.LeadingTrivia, "leading switch") {
+		t.Errorf("expected leading switch in switchStmt.LeadingTrivia, got %+v", switchStmt.LeadingTrivia)
+	}
+	if !hasComment(aInc.LeadingTrivia, "case comment") {
+		t.Errorf("expected case comment in aInc.LeadingTrivia, got %+v", aInc.LeadingTrivia)
+	}
+	if !hasComment(fnBlock.DanglingTrivia, "closing line comment") {
+		t.Errorf("expected closing line comment in fnBlock.DanglingTrivia, got %+v", fnBlock.DanglingTrivia)
+	}
+	if hasComment(selectStmt.TrailingTrivia, "closing line comment") {
+		t.Errorf("closing line comment wrongly attached to selectStmt.TrailingTrivia: %+v", selectStmt.TrailingTrivia)
+	}
+
+	// Make sure ';' still attaches to bAssign after splicing statement_list.
+	st := bAssign.SyntaxTrivia()
+	if st == nil || string(src[st.TrailingStart:st.TrailingEnd]) != ";" {
+		t.Errorf("expected trailing ';' syntax trivia on bAssign, got %+v", st)
+	}
+}
+
+func TestElided_NestedEmptyAndTrivia(t *testing.T) {
+	// block -> T1(statement_list) -> [T2(empty), T3 -> [stmtA(field="item"), ";"], comment1], comment2, stmtB
+	src := []byte("{\n  a;\n  // c1\n  // c2\n  b\n}\n")
+	symbols := []string{"block", "statement_list", "identifier", ";", "comment"}
+	fields := []string{"", "item"}
+
+	nodes := []treesitter.FlatNode{
+		// 0: block
+		{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), StartRow: 0, EndRow: 5, ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 3},
+		// 1: T1 (outer elided statement_list)
+		{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 2, EndByte: 14, StartRow: 1, EndRow: 2, ParentIdx: 0, FirstChildIdx: 4, NextSiblingIdx: 2, ChildCount: 3},
+		// 2: comment2 ("// c2") between T1 and stmtB
+		{TypeID: 4, Flags: treesitter.FlatNodeNamed, StartByte: 17, EndByte: 22, StartRow: 3, EndRow: 3, ParentIdx: 0, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 3, ChildCount: 0},
+		// 3: stmtB ("b")
+		{TypeID: 2, Flags: treesitter.FlatNodeNamed, StartByte: 25, EndByte: 26, StartRow: 4, EndRow: 4, ParentIdx: 0, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		// 4: T2 (empty nested elided)
+		{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 2, EndByte: 2, StartRow: 1, EndRow: 1, ParentIdx: 1, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 5, ChildCount: 0},
+		// 5: T3 (nested elided wrapping stmtA + ";")
+		{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 4, EndByte: 6, StartRow: 1, EndRow: 1, ParentIdx: 1, FirstChildIdx: 7, NextSiblingIdx: 6, ChildCount: 2},
+		// 6: comment1 ("// c1") trailing inside T1 after T3
+		{TypeID: 4, Flags: treesitter.FlatNodeNamed, StartByte: 9, EndByte: 14, StartRow: 2, EndRow: 2, ParentIdx: 1, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		// 7: stmtA ("a", field="item")
+		{TypeID: 2, Flags: treesitter.FlatNodeNamed, FieldID: 1, StartByte: 4, EndByte: 5, StartRow: 1, EndRow: 1, ParentIdx: 5, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 8, ChildCount: 0},
+		// 8: ";" inside T3
+		{TypeID: 3, Flags: 0, StartByte: 5, EndByte: 6, StartRow: 1, EndRow: 1, ParentIdx: 5, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+	}
+
+	root := treesitter.IngestFlatAST(nodes, symbols, fields, src, "go")
+	if root.Type != "block" {
+		t.Fatalf("root.Type = %q, want block", root.Type)
+	}
+	if len(root.Children) != 2 {
+		t.Fatalf("len(root.Children) = %d, want 2 (stmtA, stmtB)", len(root.Children))
+	}
+	if got := len(root.Index.Nodes); got != 3 {
+		t.Fatalf("len(root.Index.Nodes) = %d, want 3 (block, stmtA, stmtB)", got)
+	}
+
+	stmtA, stmtB := root.Children[0], root.Children[1]
+	if stmtA.Label != "a" || stmtB.Label != "b" {
+		t.Fatalf("children labels = (%q, %q), want (a, b)", stmtA.Label, stmtB.Label)
+	}
+	if got := stmtA.FieldName(); got != "item" {
+		t.Errorf("stmtA.FieldName() = %q, want item", got)
+	}
+	if st := stmtA.SyntaxTrivia(); st == nil || string(src[st.TrailingStart:st.TrailingEnd]) != ";" {
+		t.Errorf("expected trailing ';' syntax trivia on stmtA, got %+v", st)
+	}
+	if len(stmtB.LeadingTrivia) != 2 {
+		t.Errorf("len(stmtB.LeadingTrivia) = %d, want 2 (c1, c2), got %+v", len(stmtB.LeadingTrivia), stmtB.LeadingTrivia)
+	}
+}
+
+func TestElided_RootAndErrorGuards(t *testing.T) {
+	symbols := []string{"block", "statement_list", "ERROR"}
+
+	t.Run("root elided node is kept", func(t *testing.T) {
+		nodes := []treesitter.FlatNode{
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: 1, ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		root := treesitter.IngestFlatAST(nodes, symbols, nil, []byte("x"), "go")
+		if root.Type != "statement_list" {
+			t.Fatalf("root.Type = %q, want statement_list (must not elide root)", root.Type)
+		}
+	})
+
+	t.Run("error or missing elided node is kept", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			flags    uint16
+			wantType string
+		}{
+			{"error", treesitter.FlatNodeNamed | treesitter.FlatNodeError, "ERROR"},
+			{"missing", treesitter.FlatNodeNamed | treesitter.FlatNodeMissing, "MISSING statement_list"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				nodes := []treesitter.FlatNode{
+					{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: 1, ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+					{TypeID: 1, Flags: tc.flags, StartByte: 0, EndByte: 1, ParentIdx: 0, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+				}
+				root := treesitter.IngestFlatAST(nodes, symbols, nil, []byte("x"), "go")
+				if len(root.Children) != 1 || root.Children[0].Type != tc.wantType {
+					t.Fatalf("expected preserved %q node, got %+v", tc.wantType, root.Children)
+				}
+			})
+		}
+	})
+
+	t.Run("top-level 1-row ERROR under elided wrapper stays non-opaque", func(t *testing.T) {
+		// Stays within the 2-row opaque cap so only the ancestor-skipping guard in qualifiesOpaqueError rejects it.
+		nodes := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: 1, StartRow: 0, EndRow: 0, ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: 1, StartRow: 0, EndRow: 0, ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeError, StartByte: 0, EndByte: 1, StartRow: 0, EndRow: 0, ParentIdx: 1, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		root := treesitter.IngestFlatAST(nodes, symbols, nil, []byte("@"), "go")
+		if len(root.Children) != 1 || root.Children[0].Type != "ERROR" {
+			t.Fatalf("expected ERROR child spliced into block, got %+v", root.Children)
+		}
+		if root.Children[0].IsOpaque {
+			t.Errorf("top-level ERROR under elided wrapper must not be opaque")
+		}
+		if root.ParseErrorCount != 1 {
+			t.Errorf("ParseErrorCount = %d, want 1", root.ParseErrorCount)
+		}
+	})
+
+	t.Run("clean elided wrapper splices ERROR child upward", func(t *testing.T) {
+		// Span 3 rows so the ERROR is non-opaque and increments ParseErrorCount.
+		nodes := []treesitter.FlatNode{
+			{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: 7, StartRow: 0, EndRow: 3, ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 1, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: 7, StartRow: 0, EndRow: 3, ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+			{TypeID: 2, Flags: treesitter.FlatNodeError, StartByte: 0, EndByte: 7, StartRow: 0, EndRow: 3, ParentIdx: 1, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+		}
+		root := treesitter.IngestFlatAST(nodes, symbols, nil, []byte("@\n@\n@\n@"), "go")
+		if len(root.Children) != 1 || root.Children[0].Type != "ERROR" {
+			t.Fatalf("expected ERROR child spliced into block, got %+v", root.Children)
+		}
+		if root.ParseErrorCount != 1 {
+			t.Errorf("ParseErrorCount = %d, want 1", root.ParseErrorCount)
+		}
+	})
+}
+
+func TestElided_ParentFieldNotDuplicatedAcrossSplicedChildren(t *testing.T) {
+	src := []byte("{\n a\n b\n}\n")
+	symbols := []string{"block", "statement_list", "identifier"}
+	fields := []string{"", "body"}
+
+	nodes := []treesitter.FlatNode{
+		{TypeID: 0, Flags: treesitter.FlatNodeNamed, StartByte: 0, EndByte: uint32(len(src)), ParentIdx: treesitter.FlatNodeNone, FirstChildIdx: 1, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 1},
+		// Elided wrapper carries FieldID=1 ("body"); its children carry FieldID=0.
+		{TypeID: 1, Flags: treesitter.FlatNodeNamed, FieldID: 1, StartByte: 2, EndByte: 7, ParentIdx: 0, FirstChildIdx: 2, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 2},
+		{TypeID: 2, Flags: treesitter.FlatNodeNamed, FieldID: 0, StartByte: 3, EndByte: 4, ParentIdx: 1, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: 3, ChildCount: 0},
+		{TypeID: 2, Flags: treesitter.FlatNodeNamed, FieldID: 0, StartByte: 6, EndByte: 7, ParentIdx: 1, FirstChildIdx: treesitter.FlatNodeNone, NextSiblingIdx: treesitter.FlatNodeNone, ChildCount: 0},
+	}
+
+	root := treesitter.IngestFlatAST(nodes, symbols, fields, src, "go")
+	if len(root.Children) != 2 {
+		t.Fatalf("len(root.Children) = %d, want 2", len(root.Children))
+	}
+	for i, child := range root.Children {
+		if got := child.FieldName(); got != "" {
+			t.Errorf("child[%d].FieldName() = %q, want empty (wrapper field must not duplicate)", i, got)
+		}
 	}
 }

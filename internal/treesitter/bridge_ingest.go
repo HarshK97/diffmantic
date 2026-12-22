@@ -40,14 +40,21 @@ func IngestFlatAST(nodes []FlatNode, symbols, fields []string, src []byte, langN
 		root.ComputeHashes()
 		index := ensureIndex(root, ctx.slabIdx)
 		index.Fields = fields
+		hasElided := r != nil && r.HasElided()
 		for flatIdx, astNode := range flatToAST {
 			if astNode == nil || astNode.Index != index {
 				continue
 			}
 			index.SyntaxTrivia[astNode.ID] = flatTrivia[flatIdx]
 			fn := &nodes[flatIdx]
-			// Only attach the field if the AST parent matches the raw CST parent, not when flattening promoted children.
-			if astNode.Parent != nil && fn.ParentIdx != FlatNodeNone && int(fn.ParentIdx) < len(flatToAST) && flatToAST[fn.ParentIdx] == astNode.Parent {
+			// Skip elided wrappers when matching the CST parent; leave flattened grandchildren unattached.
+			pIdx := fn.ParentIdx
+			if hasElided {
+				for pIdx != FlatNodeNone && int(pIdx) < len(nodes) && flatToAST[pIdx] == nil {
+					pIdx = nodes[pIdx].ParentIdx
+				}
+			}
+			if astNode.Parent != nil && pIdx != FlatNodeNone && int(pIdx) < len(flatToAST) && flatToAST[pIdx] == astNode.Parent {
 				index.ChildFields[astNode.ID] = fn.FieldID
 			}
 		}
@@ -164,14 +171,59 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 		flatTrivia[idx].ClosingEnd = cEnd
 	}
 
-	childIdx := fn.FirstChildIdx
+	appendASTChildren(fn.FirstChildIdx, node, ctx)
+
+	if r != nil && r.IsFlattened(rawType) {
+		var flattenedChildren []*ASTNode
+		for _, child := range node.Children {
+			flattenedChildren = append(flattenedChildren, child.Children...)
+			for _, grandchild := range child.Children {
+				grandchild.Parent = node
+			}
+		}
+		node.Children = flattenedChildren
+	}
+
+	return node
+}
+
+func isElidedFlatNode(idx uint32, nodes []FlatNode, symbols []string, r *rules.Rules) bool {
+	if r == nil || !r.HasElided() || int(idx) >= len(nodes) {
+		return false
+	}
+	fn := &nodes[idx]
+	// Keep the root so we always return a tree, and keep error/missing nodes visible for fallback.
+	if fn.ParentIdx == FlatNodeNone || (fn.Flags&(FlatNodeError|FlatNodeMissing)) != 0 {
+		return false
+	}
+	if int(fn.TypeID) >= len(symbols) {
+		return false
+	}
+	return r.IsElided(symbols[fn.TypeID])
+}
+
+func appendASTChildren(firstChildIdx uint32, parent *ASTNode, ctx *ingestContext) {
+	nodes := ctx.nodes
+	symbols := ctx.symbols
+	src := ctx.src
+	r := ctx.rules
+	srcLen := ctx.srcLen
+	hasElided := r != nil && r.HasElided()
+
+	childIdx := firstChildIdx
 	for childIdx != FlatNodeNone && int(childIdx) < len(nodes) {
 		cfn := &nodes[childIdx]
 
-		if child := buildFromIndex(childIdx, node, ctx); child != nil {
-			node.Children = append(node.Children, child)
+		if hasElided && isElidedFlatNode(childIdx, nodes, symbols, r) {
+			appendASTChildren(cfn.FirstChildIdx, parent, ctx)
+			childIdx = cfn.NextSiblingIdx
+			continue
+		}
 
-			nextIdx := cfn.NextSiblingIdx
+		if child := buildFromIndex(childIdx, parent, ctx); child != nil {
+			parent.Children = append(parent.Children, child)
+
+			nextIdx := nextEffectiveSibling(childIdx, nodes, symbols, r)
 			for nextIdx != FlatNodeNone && int(nextIdx) < len(nodes) {
 				nfn := &nodes[nextIdx]
 				var nType string
@@ -180,7 +232,7 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 				}
 				isComment := (r != nil && r.IsComment(nType)) || (r == nil && rules.IsComment(nType))
 				if isComment || nType == "\n" {
-					nextIdx = nfn.NextSiblingIdx
+					nextIdx = nextEffectiveSibling(nextIdx, nodes, symbols, r)
 					continue
 				}
 				break
@@ -201,26 +253,63 @@ func buildFromIndex(idx uint32, parent *ASTNode, ctx *ingestContext) *ASTNode {
 				pTok := cmp.Or(pText, pType)
 				isSep := r.IsTrailingSeparator(pTok)
 				if pfn.ChildCount == 0 && pfn.EndByte > pfn.StartByte && isSep {
-					flatTrivia[childIdx].TrailingStart = pfn.StartByte
-					flatTrivia[childIdx].TrailingEnd = pfn.EndByte
+					ctx.flatTrivia[childIdx].TrailingStart = pfn.StartByte
+					ctx.flatTrivia[childIdx].TrailingEnd = pfn.EndByte
 				}
 			}
 		}
 		childIdx = cfn.NextSiblingIdx
 	}
+}
 
-	if r != nil && r.IsFlattened(rawType) {
-		var flattenedChildren []*ASTNode
-		for _, child := range node.Children {
-			flattenedChildren = append(flattenedChildren, child.Children...)
-			for _, grandchild := range child.Children {
-				grandchild.Parent = node
-			}
-		}
-		node.Children = flattenedChildren
+func firstEffectiveChild(parentIdx uint32, nodes []FlatNode, symbols []string, r *rules.Rules) uint32 {
+	if parentIdx == FlatNodeNone || int(parentIdx) >= len(nodes) {
+		return FlatNodeNone
 	}
+	cur := nodes[parentIdx].FirstChildIdx
+	if r == nil || !r.HasElided() {
+		return cur
+	}
+	for cur != FlatNodeNone && int(cur) < len(nodes) && isElidedFlatNode(cur, nodes, symbols, r) {
+		if first := nodes[cur].FirstChildIdx; first != FlatNodeNone && int(first) < len(nodes) {
+			cur = first
+			continue
+		}
+		return nextEffectiveSibling(cur, nodes, symbols, r)
+	}
+	return cur
+}
 
-	return node
+func nextEffectiveSibling(idx uint32, nodes []FlatNode, symbols []string, r *rules.Rules) uint32 {
+	if idx == FlatNodeNone || int(idx) >= len(nodes) {
+		return FlatNodeNone
+	}
+	if r == nil || !r.HasElided() {
+		return nodes[idx].NextSiblingIdx
+	}
+	cur := idx
+	descend := false
+	for {
+		if descend && isElidedFlatNode(cur, nodes, symbols, r) {
+			if first := nodes[cur].FirstChildIdx; first != FlatNodeNone && int(first) < len(nodes) {
+				cur = first
+				continue
+			}
+		} else if descend {
+			return cur
+		}
+		if next := nodes[cur].NextSiblingIdx; next != FlatNodeNone && int(next) < len(nodes) {
+			cur = next
+			descend = true
+			continue
+		}
+		pIdx := nodes[cur].ParentIdx
+		if pIdx == FlatNodeNone || int(pIdx) >= len(nodes) || !isElidedFlatNode(pIdx, nodes, symbols, r) {
+			return FlatNodeNone
+		}
+		cur = pIdx
+		descend = false
+	}
 }
 
 func qualifiesOpaqueError(idx uint32, ctx *ingestContext) bool {
@@ -230,11 +319,11 @@ func qualifiesOpaqueError(idx uint32, ctx *ingestContext) bool {
 	fn := &nodes[idx]
 
 	// Reject root and top-level ERROR nodes so file-level syntax errors still fall back.
-	if fn.ParentIdx == FlatNodeNone || int(fn.ParentIdx) >= len(nodes) {
-		return false
+	pIdx := fn.ParentIdx
+	for pIdx != FlatNodeNone && int(pIdx) < len(nodes) && isElidedFlatNode(pIdx, nodes, symbols, r) {
+		pIdx = nodes[pIdx].ParentIdx
 	}
-	pfn := &nodes[fn.ParentIdx]
-	if pfn.ParentIdx == FlatNodeNone {
+	if pIdx == FlatNodeNone || int(pIdx) >= len(nodes) || nodes[pIdx].ParentIdx == FlatNodeNone {
 		return false
 	}
 
@@ -434,8 +523,8 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 
 		// Trailing trivia: attach to the preceding code node on the same line.
 		lastPrevIdx := FlatNodeNone
-		if fn.ParentIdx != FlatNodeNone && int(fn.ParentIdx) < len(nodes) {
-			sIdx := nodes[fn.ParentIdx].FirstChildIdx
+		if pIdx != FlatNodeNone && int(pIdx) < len(nodes) {
+			sIdx := firstEffectiveChild(pIdx, nodes, symbols, r)
 			for sIdx != FlatNodeNone && sIdx != uint32(idx) && int(sIdx) < len(nodes) {
 				sType := ""
 				if int(nodes[sIdx].TypeID) < len(symbols) {
@@ -446,7 +535,7 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 						lastPrevIdx = sIdx
 					}
 				}
-				sIdx = nodes[sIdx].NextSiblingIdx
+				sIdx = nextEffectiveSibling(sIdx, nodes, symbols, r)
 			}
 		}
 
@@ -482,7 +571,7 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		nextCodeIdx := FlatNodeNone
 		separatedByBlank := false
 		lastEndRow := effectiveEndRow(fn)
-		nextIdx := fn.NextSiblingIdx
+		nextIdx := nextEffectiveSibling(uint32(idx), nodes, symbols, r)
 		for nextIdx != FlatNodeNone && int(nextIdx) < len(nodes) {
 			nType := ""
 			if int(nodes[nextIdx].TypeID) < len(symbols) {
@@ -504,7 +593,7 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 					break
 				}
 			}
-			nextIdx = nodes[nextIdx].NextSiblingIdx
+			nextIdx = nextEffectiveSibling(nextIdx, nodes, symbols, r)
 		}
 
 		if !isInnerDoc && nextCodeIdx != FlatNodeNone {
@@ -541,14 +630,14 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 				if isAttr(target.Type) {
 					// When comments sit before an attribute or decorator, walk past any
 					// stacked attributes and punctuation to bind directly to the declaration.
-					currIdx := nodes[nextCodeIdx].NextSiblingIdx
+					currIdx := nextEffectiveSibling(nextCodeIdx, nodes, symbols, r)
 					for currIdx != FlatNodeNone && int(currIdx) < len(nodes) {
 						cType := ""
 						if int(nodes[currIdx].TypeID) < len(symbols) {
 							cType = symbols[nodes[currIdx].TypeID]
 						}
 						if isComment(cType) || cType == "\n" || isAttr(cType) || isDelim(cType) {
-							currIdx = nodes[currIdx].NextSiblingIdx
+							currIdx = nextEffectiveSibling(currIdx, nodes, symbols, r)
 							continue
 						}
 						if cand := findASTNode(currIdx, nodes, flatToAST); cand != nil && isDecl(cand.Type) {

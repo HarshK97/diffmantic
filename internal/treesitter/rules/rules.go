@@ -47,10 +47,15 @@ const (
 
 // Rules configures language-specific AST transformations and node matching.
 type Rules struct {
-	FieldRoles            map[string]FieldRole
-	DocCommentRoles       map[string]DocCommentRole
-	DocCommentPrefixes    []string // Comment text prefixes (e.g. "/**") that mark explicit outer doc comments.
-	Flattened             []string
+	FieldRoles         map[string]FieldRole
+	DocCommentRoles    map[string]DocCommentRole
+	DocCommentPrefixes []string // Comment text prefixes (e.g. "/**") that mark explicit outer doc comments.
+	Flattened          []string
+	// Elided lists delimiter-free wrapper nodes (like Go's statement_list) spliced
+	// out at ingestion, unlike Wrappers which stay in the AST. Don't put roots or
+	// delimiter-bearing containers here (scanContainerDelims won't descend into them),
+	// and avoid wrappers whose children carry fields that shouldn't attach to the parent.
+	Elided                []string
 	Strings               []string // Pure string literal node types eligible for word-level diffing.
 	Ignored               []string
 	Aliased               map[string]string
@@ -94,6 +99,7 @@ type Rules struct {
 	SignificantWhitespace bool
 
 	flattenedSet             map[string]struct{}
+	elidedSet                map[string]struct{}
 	stringsSet               map[string]struct{}
 	statementsSet            map[string]struct{}
 	ignoredSet               map[string]struct{}
@@ -160,6 +166,7 @@ var (
 // CompileSets builds the internal lookup sets for fast querying.
 func (r *Rules) CompileSets() {
 	r.flattenedSet = sliceToSet(r.Flattened)
+	r.elidedSet = sliceToSet(r.Elided)
 	r.stringsSet = sliceToSet(r.Strings)
 	r.ignoredSet = sliceToSet(r.Ignored)
 	r.keywordsSet = sliceToSet(r.Keywords)
@@ -679,6 +686,23 @@ func (r *Rules) IsFlattened(nodeType string) bool {
 		return ok
 	}
 	return slices.Contains(r.Flattened, nodeType)
+}
+
+// HasElided reports whether this language declares any elided CST wrapper nodes.
+func (r *Rules) HasElided() bool {
+	return r != nil && len(r.Elided) > 0
+}
+
+// IsElided reports whether nodeType is an intermediate CST wrapper spliced out during ingestion.
+func (r *Rules) IsElided(nodeType string) bool {
+	if r == nil || nodeType == "" {
+		return false
+	}
+	if len(r.elidedSet) > 0 {
+		_, ok := r.elidedSet[nodeType]
+		return ok
+	}
+	return slices.Contains(r.Elided, nodeType)
 }
 
 // IsFlattened reports whether nodeType is configured as flattened in any language rule set.

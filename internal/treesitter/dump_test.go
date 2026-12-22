@@ -222,8 +222,8 @@ func TestDumpCSTSnippetTruncation(t *testing.T) {
 }
 
 func TestDumpASTOpaqueTag(t *testing.T) {
-	opaqueSrc := []byte("package p\ntype Alias[T any] = []T\nfunc f() int { return 1 }\n")
-	opaqueAST, err := ParseWithLanguage(opaqueSrc, "go")
+	opaqueSrc := []byte("struct S {\n    int foo(this S& self) { return 1; }\n};\n")
+	opaqueAST, err := ParseWithLanguage(opaqueSrc, "cpp")
 	if err != nil {
 		t.Fatalf("ParseWithLanguage failed: %v", err)
 	}

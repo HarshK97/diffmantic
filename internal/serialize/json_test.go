@@ -2067,7 +2067,7 @@ func process() {
 			if ok {
 				sim[i][j] = score
 			} else {
-				sim[i][j] = -1.0
+				canPair[i][j] = -1.0
 			}
 		}
 	}
@@ -2083,7 +2083,7 @@ func process() {
 		}
 
 		// 2. Whole-snippet tagged assertions: in-order container and statements share slot 0 (<mov>),
-		// while the reordered statement takes contrasting slot 1 (<mov1>/<mUpd1>),
+		// while the reordered statement takes contrasting slot 1 (<mov1>),
 		// and extraHeader/extraFooter statements stay untouched context.
 		testutil.AssertTagged(t, oldSrc, toTestSpans(env.LeftHighlights), `package main
 
@@ -2094,7 +2094,7 @@ func process() {
 	<mov>for i := range n1 {</mov>
 		<mov>for j := range n2 {</mov>
 			<mov>calc()</mov>
-			<mUpd1>canPair</mUpd1><mov1>[i][j] = </mov1><del>ok</del>
+			<mov1>canPair[i][j] = </mov1><del>ok</del>
 			<mov>sim[i][j] = score</mov>
 		<mov>}</mov>
 	<mov>}</mov>
@@ -2118,7 +2118,7 @@ func process() {
 			<ins>if ok {</ins>
 				<mov>sim[i][j] = score</mov>
 			<ins>} else {</ins>
-				<mUpd1>sim</mUpd1><mov1>[i][j] = </mov1><ins>-1.0</ins>
+				<mov1>canPair[i][j] = </mov1><ins>-1.0</ins>
 			<ins>}</ins>
 		<mov>}</mov>
 	<mov>}</mov>

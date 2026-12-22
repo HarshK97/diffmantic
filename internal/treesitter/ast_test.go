@@ -446,7 +446,7 @@ func TestErrorNodeCount(t *testing.T) {
 	}
 
 	// Opaque errors stay excluded from ParseErrorCount but still count in ErrorNodeCount.
-	opaqueAST, err := ParseWithLanguage([]byte("package p\ntype Alias[T any] = []T\nfunc f() int { return 1 }\n"), "go")
+	opaqueAST, err := ParseWithLanguage([]byte("struct S {\n    int foo(this S& self) { return 1; }\n};\n"), "cpp")
 	if err != nil {
 		t.Fatalf("ParseWithLanguage(opaque) failed: %v", err)
 	}

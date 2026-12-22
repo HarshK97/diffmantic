@@ -969,3 +969,121 @@ func TestJavaScriptV025UsingDeclarations_FullEngineAndTagged(t *testing.T) {
 `)
 	})
 }
+
+func TestGoV025TypeAlias_FullEngineAndTagged(t *testing.T) {
+	t.Run("DefinedTypeToTypeAlias", func(t *testing.T) {
+		oldSrc := `package p
+
+type Alias[T any] []T
+
+func first[T any](xs Alias[T]) (T, bool) {
+	if len(xs) == 0 {
+		var zero T
+		return zero, false
+	}
+	return xs[0], true
+}
+`
+		newSrc := `package p
+
+type Alias[T any] = []T
+
+func first[T any](xs Alias[T]) (T, bool) {
+	if len(xs) == 0 {
+		var zero T
+		return zero, false
+	}
+	return xs[0], true
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		if res.DstAST.HasError || res.DstAST.ParseErrorCount != 0 {
+			t.Fatalf("expected clean v0.25.0 parse for generic type alias, got HasError=%v ParseErrorCount=%d",
+				res.DstAST.HasError, res.DstAST.ParseErrorCount)
+		}
+		if len(res.Envelope.Actions) != 1 || res.Envelope.Actions[0].Action != "insert" || res.Envelope.Actions[0].Node.Type != "assignment_operator_literal" {
+			t.Fatalf("expected single insert assignment_operator_literal action, got %+v", res.Envelope.Actions)
+		}
+		testutil.AssertMappedText(t, res.SrcAST, res.DstAST, []byte(oldSrc), []byte(newSrc), res.MatchResult.Mappings.Src(),
+			"Alias[T any] []T",
+			"Alias[T any] = []T",
+		)
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package p
+
+type Alias[T any] <ins>=</ins> []T
+
+func first[T any](xs Alias[T]) (T, bool) {
+	if len(xs) == 0 {
+		var zero T
+		return zero, false
+	}
+	return xs[0], true
+}
+`)
+	})
+
+	t.Run("GenericTypeAliasConstraintEdit", func(t *testing.T) {
+		oldSrc := `package p
+
+type Set[T any] = map[T]struct{}
+
+func has[T comparable](s Set[T], k T) bool {
+	_, ok := s[k]
+	return ok
+}
+`
+		newSrc := `package p
+
+type Set[T comparable] = map[T]struct{}
+
+func has[T comparable](s Set[T], k T) bool {
+	_, ok := s[k]
+	return ok
+}
+`
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.go", "new.go", DiffOptions{
+			ParseErrorLimit: 0,
+			EnvelopeOpts: serialize.EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+			t.Fatalf("expected AST diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `package p
+
+type Set[T <upd>any</upd>] = map[T]struct{}
+
+func has[T comparable](s Set[T], k T) bool {
+	_, ok := s[k]
+	return ok
+}
+`)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `package p
+
+type Set[T <upd>comparable</upd>] = map[T]struct{}
+
+func has[T comparable](s Set[T], k T) bool {
+	_, ok := s[k]
+	return ok
+}
+`)
+	})
+}
