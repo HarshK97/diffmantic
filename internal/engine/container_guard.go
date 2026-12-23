@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"slices"
 
 	"github.com/HarshK97/diffmantic/internal/treesitter"
 	"github.com/HarshK97/diffmantic/internal/treesitter/rules"
@@ -32,6 +33,10 @@ func hasDelimitedContainerConflict(t1, t2 *treesitter.ASTNode, m *Mapping, r *ru
 		return false
 	}
 	r = cmp.Or(r, rulesFor(t1), rulesFor(t2))
+
+	if hasTagHeaderConflict(t1, t2, m, r) {
+		return true
+	}
 
 	var elem1, elem2 *treesitter.ASTNode
 	if r != nil && r.IsDelimitedContainer(t1.Type) && r.IsDelimitedContainer(t2.Type) {
@@ -242,4 +247,134 @@ func checkPeerSuperiority(fromElem, toElem, fromOuter *treesitter.ASTNode, mappi
 		}
 	}
 	return false
+}
+
+func hasTagChild(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil || r == nil {
+		return false
+	}
+	return slices.ContainsFunc(n.Children, func(ch *treesitter.ASTNode) bool {
+		return r.IsTag(ch.Type)
+	})
+}
+
+// isTagBoundaryChild reports whether child is the opening or closing tag node of
+// a paired tag element (a direct tag child at either end without nested tag children).
+func isTagBoundaryChild(child, parent *treesitter.ASTNode, r *rules.Rules) bool {
+	if child == nil || parent == nil || r == nil || !r.IsTag(parent.Type) || !r.IsTag(child.Type) {
+		return false
+	}
+	n := len(parent.Children)
+	if n < 2 {
+		return false
+	}
+	if child != parent.Children[0] && child != parent.Children[n-1] {
+		return false
+	}
+	return !hasTagChild(child, r)
+}
+
+// SplitTagElement separates a paired markup tag element into its opening tag,
+// closing tag, and interior body children. Returns nil opening/closing tags when
+// n is not a paired tag container.
+func SplitTagElement(n *treesitter.ASTNode, r *rules.Rules) (open, closeTag *treesitter.ASTNode, body []*treesitter.ASTNode) {
+	if n == nil || r == nil || !r.IsTag(n.Type) || len(n.Children) < 2 {
+		return nil, nil, nil
+	}
+	start := 0
+	end := len(n.Children)
+	if isTagBoundaryChild(n.Children[0], n, r) {
+		open = n.Children[0]
+		start = 1
+	}
+	if end > start && isTagBoundaryChild(n.Children[end-1], n, r) {
+		closeTag = n.Children[end-1]
+		end--
+	}
+	if open == nil && closeTag == nil {
+		return nil, nil, nil
+	}
+	return open, closeTag, n.Children[start:end]
+}
+
+// enclosingTagElement returns the enclosing paired tag element when n is one of
+// its opening/closing tag nodes or a descendant inside one. Halts at nested tag
+// body children so render-prop contents don't leak into outer tag elements.
+func enclosingTagElement(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil || r == nil || len(r.Tags) == 0 {
+		return nil
+	}
+	for curr := n; curr != nil && curr.Parent != nil; curr = curr.Parent {
+		if !r.IsTag(curr.Parent.Type) {
+			continue
+		}
+		if isTagBoundaryChild(curr, curr.Parent, r) {
+			return curr.Parent
+		}
+		if hasTagChild(curr.Parent, r) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// checkTagBodyMismatch reports whether elem's interior body children have mapped
+// descendants pointing outside target and none inside target.
+func checkTagBodyMismatch(elem, target *treesitter.ASTNode, mapping map[*treesitter.ASTNode]*treesitter.ASTNode, r *rules.Rules) bool {
+	if elem == nil || target == nil || len(mapping) == 0 {
+		return false
+	}
+	_, _, body := SplitTagElement(elem, r)
+	if len(body) == 0 {
+		return false
+	}
+	foreign := false
+	check := func(node *treesitter.ASTNode) (shared bool) {
+		partner := mapping[node]
+		if partner == nil {
+			return false
+		}
+		if partner == target || target.Contains(partner) {
+			return true
+		}
+		foreign = true
+		return false
+	}
+	for _, b := range body {
+		if check(b) {
+			return false
+		}
+		if b.Index != nil {
+			if b.PreSize > 1 {
+				for _, d := range b.Index.Nodes[b.ID+1 : b.ID+b.PreSize] {
+					if check(d) {
+						return false
+					}
+				}
+			}
+		} else {
+			for _, d := range b.Descendants() {
+				if check(d) {
+					return false
+				}
+			}
+		}
+	}
+	return foreign
+}
+
+// hasTagHeaderConflict reports whether pairing t1 and t2 would steal a tag's
+// opening/closing header or attribute from a paired tag element whose interior
+// body is already mapped to a different element.
+func hasTagHeaderConflict(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if t1 == nil || t2 == nil || m == nil || r == nil || len(r.Tags) == 0 {
+		return false
+	}
+	elem1 := enclosingTagElement(t1, r)
+	elem2 := enclosingTagElement(t2, r)
+	if elem1 == nil || elem2 == nil || m.Src()[elem1] == elem2 {
+		return false
+	}
+	return checkTagBodyMismatch(elem1, elem2, m.Src(), r) ||
+		checkTagBodyMismatch(elem2, elem1, m.Dst(), r)
 }

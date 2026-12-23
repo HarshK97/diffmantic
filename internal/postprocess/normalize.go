@@ -636,6 +636,12 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 		return true
 	}
 
+	// Avoid keeping empty paired-tag shells (e.g. <h2>Old</h2> -> <h2><code>"center"</code></h2>)
+	// when body content is entirely replaced, unless attributes anchor the tag.
+	if isHollowTagMove(src, dst, ms, r, evicted) {
+		return true
+	}
+
 	// Keep the move when an intermediate wrapper around src was removed
 	// and src now sits directly inside the same matched outer container.
 	if src.Parent != nil && dst.Parent != nil && src.Parent.Parent != nil && sameScopeDeclaration(src, dst, ms, r) {
@@ -1033,4 +1039,46 @@ func getBinaryOperatorLabel(n *treesitter.ASTNode, r *rules.Rules) string {
 		return n.Children[1].Label
 	}
 	return ""
+}
+
+// isHollowTagMove also returns true when src has no body children and dst does
+// (e.g. <h2></h2> -> <h2>New</h2>), skipping only empty-to-empty pairs.
+func isHollowTagMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, evicted map[*treesitter.ASTNode]struct{}) bool {
+	if src == nil || dst == nil || ms == nil || r == nil || len(r.Tags) == 0 {
+		return false
+	}
+	if !r.IsTag(src.Type) || !r.IsTag(dst.Type) {
+		return false
+	}
+	srcOpen, _, srcBody := engine.SplitTagElement(src, r)
+	dstOpen, _, dstBody := engine.SplitTagElement(dst, r)
+	if srcOpen == nil || dstOpen == nil || (len(srcBody) == 0 && len(dstBody) == 0) {
+		return false
+	}
+	if hasTagAttributes(srcOpen, r) || hasTagAttributes(dstOpen, r) {
+		return false
+	}
+	for _, b := range srcBody {
+		if _, isEv := evicted[b]; isEv {
+			continue
+		}
+		if partner, ok := ms.Src()[b]; ok && dst.Contains(partner) {
+			if _, pEv := evicted[partner]; !pEv {
+				return false
+			}
+		}
+		if hasSurvivingMappedLeaves(b, dst, ms.Src(), evicted, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasTagAttributes(openTag *treesitter.ASTNode, r *rules.Rules) bool {
+	if openTag == nil || r == nil {
+		return false
+	}
+	return slices.ContainsFunc(openTag.Children, func(ch *treesitter.ASTNode) bool {
+		return r.IsPair(ch.Type)
+	})
 }

@@ -2065,3 +2065,209 @@ end
 			testutil.TextQuery{Text: "shared_tok", Occurrence: 2})
 	})
 }
+
+func TestTagHeaderForeignBodyConflict(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		oldSrc := []byte(`export const C = () => (
+  <React.StrictMode>
+    <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="overflow">
+      <Slider.Track className={styles.track} />
+    </Slider.Root>
+  </React.StrictMode>
+);
+`)
+		newSrc := []byte(`export const C = () => (
+  <React.StrictMode>
+    <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="edge">
+      <Slider.Track className={styles.track} />
+    </Slider.Root>
+    <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="center">
+      <Slider.Track className={styles.track} />
+    </Slider.Root>
+  </React.StrictMode>
+);
+`)
+		srcAST := parseSnippet(t, string(oldSrc), "test.tsx")
+		dstAST := parseSnippet(t, string(newSrc), "test.tsx")
+		r := rulesFor(srcAST)
+
+		srcTrack, err := testutil.FindNodeByText(srcAST, oldSrc, "<Slider.Track className={styles.track} />", "jsx_self_closing_element")
+		if err != nil {
+			t.Fatalf("find srcTrack: %v", err)
+		}
+		dstAlignedTrack, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       "<Slider.Track className={styles.track} />",
+			Type:       "jsx_self_closing_element",
+			Occurrence: 2,
+		})
+		if err != nil {
+			t.Fatalf("find dstAlignedTrack: %v", err)
+		}
+		srcOpen, err := testutil.FindNodeByText(srcAST, oldSrc, `<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="overflow">`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find srcOpen: %v", err)
+		}
+		dstForeignOpen, err := testutil.FindNodeByText(dstAST, newSrc, `<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="edge">`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find dstForeignOpen: %v", err)
+		}
+		dstAlignedOpen, err := testutil.FindNodeByText(dstAST, newSrc, `<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="center">`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find dstAlignedOpen: %v", err)
+		}
+		srcAttr, err := testutil.FindNodeByText(srcAST, oldSrc, "defaultValue={[20, 80]}", "jsx_attribute")
+		if err != nil {
+			t.Fatalf("find srcAttr: %v", err)
+		}
+		dstForeignAttr, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       "defaultValue={[20, 80]}",
+			Type:       "jsx_attribute",
+			Occurrence: 1,
+		})
+		if err != nil {
+			t.Fatalf("find dstForeignAttr: %v", err)
+		}
+		dstAlignedAttr, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{
+			Text:       "defaultValue={[20, 80]}",
+			Type:       "jsx_attribute",
+			Occurrence: 2,
+		})
+		if err != nil {
+			t.Fatalf("find dstAlignedAttr: %v", err)
+		}
+
+		m := NewMapping()
+		addIsomorphicPairs(srcTrack, dstAlignedTrack, m)
+
+		if !hasDelimitedContainerConflict(srcOpen, dstForeignOpen, m, r) {
+			t.Errorf("expected conflict pairing opening tag whose body maps to aligned sibling")
+		}
+		if hasDelimitedContainerConflict(srcOpen, dstAlignedOpen, m, r) {
+			t.Errorf("expected no conflict pairing opening tag with its aligned sibling")
+		}
+		if !hasDelimitedContainerConflict(srcAttr, dstForeignAttr, m, r) {
+			t.Errorf("expected conflict pairing attribute whose tag body maps to aligned sibling")
+		}
+		if hasDelimitedContainerConflict(srcAttr, dstAlignedAttr, m, r) {
+			t.Errorf("expected no conflict pairing attribute with its aligned sibling")
+		}
+	})
+
+	t.Run("RenderPropBodyDoesNotLeak", func(t *testing.T) {
+		src := []byte(`export const C = () => (
+  <Dialog trigger={<Button>Old</Button>}>
+    <Content />
+  </Dialog>
+);
+`)
+		srcAST := parseSnippet(t, string(src), "test.tsx")
+		r := rulesFor(srcAST)
+
+		textNode, err := testutil.FindNodeByText(srcAST, src, "Old", "jsx_text")
+		if err != nil {
+			t.Fatalf("find textNode: %v", err)
+		}
+		if got := enclosingTagElement(textNode, r); got != nil {
+			t.Errorf("expected nil enclosingTagElement for render-prop body text, got %s", got.Type)
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Differently sized thumbs</h2>
+    <h3>Contained within slider (default)</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]}>
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Extending beyond slider edges</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="overflow">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+  </React.StrictMode>
+);
+`)
+		newSrc := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Differently sized thumbs</h2>
+    <h3>Contained within slider (default)</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]}>
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Contained within slider, staying under the pointer</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="edge">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Extending beyond slider edges</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="center">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+  </React.StrictMode>
+);
+`)
+		srcAST := parseSnippet(t, string(oldSrc), "slider.stories.tsx")
+		dstAST := parseSnippet(t, string(newSrc), "slider.stories.tsx")
+		if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("unexpected parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		part := NewLinePartition(oldSrc, newSrc)
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		// Enclosing component and surrounding headings/sections stay mapped in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"<h1>Thumb Alignment</h1>", "<h1>Thumb Alignment</h1>", "jsx_element")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"<h3>Extending beyond slider edges</h3>", "<h3>Extending beyond slider edges</h3>", "jsx_element")
+
+		// Opening tag must align with thumbAlignment="center", NOT the newly inserted "edge" section.
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="overflow">`,
+			`<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="center">`,
+			"jsx_opening_element")
+		testutil.AssertNotMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="overflow">`,
+			`<Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="edge">`,
+			"jsx_opening_element")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`"overflow"`, `"center"`, "string")
+	})
+}
