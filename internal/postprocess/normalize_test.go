@@ -3469,3 +3469,340 @@ func TestHollowTagMoveDemotion(t *testing.T) {
 		}
 	})
 }
+
+func TestShouldDemoteMove_LeadingOperatorTypeWrapper(t *testing.T) {
+	nodeText := func(src []byte, n *treesitter.ASTNode) string {
+		if n == nil {
+			return "<nil>"
+		}
+		return string(src[n.StartByte:n.EndByte])
+	}
+
+	t.Run("Unit", func(t *testing.T) {
+		r := rules.Get("typescript")
+		cases := []struct {
+			name         string
+			src          string
+			dst          string
+			srcOuterText string
+			dstOuterText string
+			dstOuterType string
+			mapWrapper   bool
+			binaryWrap   bool
+			wantDemote   bool
+		}{
+			{
+				name:         "keeps unchanged leading-pipe member",
+				src:          "type Config<A, B> = {\n  data: A | B\n}\n",
+				dst:          "type Config<A, B> = {\n  data:\n    | A\n    | B\n}\n",
+				srcOuterText: "A | B",
+				dstOuterText: "| A\n    | B",
+				dstOuterType: "union_type",
+				wantDemote:   false,
+			},
+			{
+				name:         "demotes mapped wrapper parent",
+				src:          "type Config<A, B> = {\n  data: A | B\n}\n",
+				dst:          "type Config<A, B> = {\n  data:\n    | A\n    | B\n}\n",
+				srcOuterText: "A | B",
+				dstOuterText: "| A\n    | B",
+				dstOuterType: "union_type",
+				mapWrapper:   true,
+				wantDemote:   true,
+			},
+			{
+				name:         "demotes binary wrapper child",
+				src:          "type Config<A, B, C> = {\n  data: A | B\n}\n",
+				dst:          "type Config<A, B, C> = {\n  data:\n    | C\n    | A\n    | B\n}\n",
+				srcOuterText: "A | B",
+				dstOuterText: "| C\n    | A\n    | B",
+				dstOuterType: "union_type",
+				binaryWrap:   true,
+				wantDemote:   true,
+			},
+			{
+				name:         "demotes mismatched node type",
+				src:          "type Config<A, B> = {\n  data: A | B\n}\n",
+				dst:          "type Config<A, B> = {\n  data:\n    & A\n    & B\n}\n",
+				srcOuterText: "A | B",
+				dstOuterText: "& A\n    & B",
+				dstOuterType: "intersection_type",
+				wantDemote:   true,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				src, dst := []byte(tc.src), []byte(tc.dst)
+				srcTree, err := treesitter.Parse(src, "old.ts")
+				if err != nil {
+					t.Fatalf("parse src: %v", err)
+				}
+				if srcTree.HasError || srcTree.ParseErrorCount > 0 {
+					t.Fatalf("parse src had syntax errors: err=%d", srcTree.ParseErrorCount)
+				}
+				dstTree, err := treesitter.Parse(dst, "new.ts")
+				if err != nil {
+					t.Fatalf("parse dst: %v", err)
+				}
+				if dstTree.HasError || dstTree.ParseErrorCount > 0 {
+					t.Fatalf("parse dst had syntax errors: err=%d", dstTree.ParseErrorCount)
+				}
+				srcDecl, err := testutil.FindNodeByText(srcTree, src, "type Config", "type_alias_declaration")
+				if err != nil {
+					t.Fatalf("find srcDecl: %v", err)
+				}
+				dstDecl, err := testutil.FindNodeByText(dstTree, dst, "type Config", "type_alias_declaration")
+				if err != nil {
+					t.Fatalf("find dstDecl: %v", err)
+				}
+				srcOuter, err := testutil.FindNodeByText(srcTree, src, tc.srcOuterText, "union_type")
+				if err != nil {
+					t.Fatalf("find srcOuter: %v", err)
+				}
+				dstOuter, err := testutil.FindNodeByText(dstTree, dst, tc.dstOuterText, tc.dstOuterType)
+				if err != nil {
+					t.Fatalf("find dstOuter: %v", err)
+				}
+
+				srcMember := srcOuter.Children[0]
+				dstInner := dstOuter.Children[0]
+				dstMemberIdx := 1
+				if tc.binaryWrap {
+					dstMemberIdx = 2
+				}
+				dstMember := dstInner.Children[dstMemberIdx]
+
+				ms := engine.NewMapping()
+				ms.Add(srcTree, dstTree)
+				ms.Add(srcDecl, dstDecl)
+				ms.Add(srcOuter, dstOuter)
+				ms.Add(srcMember, dstMember)
+				if tc.mapWrapper {
+					ms.Add(srcOuter.Children[2], dstInner)
+				}
+
+				if got := shouldDemoteMove(srcMember, dstMember, ms, r); got != tc.wantDemote {
+					t.Fatalf("shouldDemoteMove(%s) = %v, want %v", tc.name, got, tc.wantDemote)
+				}
+			})
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		firstCompoundType := func(root *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+			for _, d := range root.Descendants() {
+				if r.IsType(d.Type) && !r.IsIdentifier(d.Type) && len(d.Children) > 1 {
+					return d
+				}
+			}
+			return nil
+		}
+
+		cases := []struct {
+			name    string
+			src     string
+			dst     string
+			anchor  string
+			srcText string
+			dstText string
+			mapped  bool
+		}{
+			{
+				name: "ts_union_leading_pipe",
+				src: `export type SWRMutationConfiguration<Data, SWRData = any> = {
+  revalidate?: boolean | ((data: Data) => boolean)
+  populateCache?:
+    | boolean
+    | ((result: Data, currentData: SWRData | undefined) => SWRData)
+  optimisticData?: SWRData | ((currentData?: SWRData) => SWRData)
+  rollbackOnError?: boolean | ((error: unknown) => boolean)
+}
+`,
+				dst: `export type SWRMutationConfiguration<Data, SWRData = any> = {
+  revalidate?: boolean | ((data: Data) => boolean)
+  populateCache?:
+    | boolean
+    | ((result: Data, currentData: SWRData | undefined) => SWRData)
+  // Forwarded to core mutate.
+  optimisticData?:
+    | SWRData
+    | ((currentData?: SWRData, displayedData?: SWRData) => SWRData)
+  rollbackOnError?: boolean | ((error: unknown) => boolean)
+}
+`,
+				anchor:  "rollbackOnError?: boolean | ((error: unknown) => boolean)",
+				srcText: "optimisticData?: SWRData | ((currentData?: SWRData) => SWRData)",
+				dstText: "optimisticData?:\n    | SWRData\n    | ((currentData?: SWRData, displayedData?: SWRData) => SWRData)",
+				mapped:  true,
+			},
+			{
+				name: "ts_intersection_leading_amp",
+				src: `export type Merged<Base, Extra, Meta> = {
+  id: string
+  data: Base & Extra
+  meta: Meta
+}
+`,
+				dst: `export type Merged<Base, Extra, Meta> = {
+  id: string
+  data:
+    & Base
+    & Extra
+  meta: Meta
+}
+`,
+				anchor:  "meta: Meta",
+				srcText: "data: Base & Extra",
+				dstText: "data:\n    & Base\n    & Extra",
+				mapped:  true,
+			},
+			{
+				name: "ts_union_replaced_first_member",
+				src: `export type Options<OldVal, NewVal> = {
+  id: string
+  data: OldVal | ((cur?: OldVal) => OldVal)
+  enabled?: boolean
+}
+`,
+				dst: `export type Options<OldVal, NewVal> = {
+  id: string
+  data:
+    | NewVal
+    | ((cur?: OldVal) => OldVal)
+  enabled?: boolean
+}
+`,
+				anchor:  "enabled?: boolean",
+				srcText: "data: OldVal | ((cur?: OldVal) => OldVal)",
+				dstText: "data:\n    | NewVal\n    | ((cur?: OldVal) => OldVal)",
+				mapped:  false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srcBytes := []byte(tc.src)
+				dstBytes := []byte(tc.dst)
+				srcAST, err := treesitter.Parse(srcBytes, "types.ts")
+				if err != nil {
+					t.Fatalf("parse src: %v", err)
+				}
+				if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+					t.Fatalf("parse src had syntax errors: err=%d", srcAST.ParseErrorCount)
+				}
+				dstAST, err := treesitter.Parse(dstBytes, "types.ts")
+				if err != nil {
+					t.Fatalf("parse dst: %v", err)
+				}
+				if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+					t.Fatalf("parse dst had syntax errors: err=%d", dstAST.ParseErrorCount)
+				}
+
+				part := engine.NewLinePartition(srcBytes, dstBytes)
+				mr := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
+				es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+				_ = Run(es, mr.Mappings, srcAST, dstAST)
+
+				testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.anchor, tc.anchor, "property_signature")
+
+				srcProp, err := testutil.FindNodeByText(srcAST, srcBytes, tc.srcText, "property_signature")
+				if err != nil {
+					t.Fatalf("find srcProp: %v", err)
+				}
+				dstProp, err := testutil.FindNodeByText(dstAST, dstBytes, tc.dstText, "property_signature")
+				if err != nil {
+					t.Fatalf("find dstProp: %v", err)
+				}
+				r := rules.Get(srcAST.GetLanguage())
+				srcType := firstCompoundType(srcProp, r)
+				dstType := firstCompoundType(dstProp, r)
+				if srcType == nil || dstType == nil {
+					t.Fatalf("failed to find outer union/intersection type nodes")
+				}
+
+				srcFirst := srcType.Children[0]
+				dstFirst := dstType.Children[0].Children[1]
+				if srcFirst.Type != "type_identifier" || dstFirst.Type != "type_identifier" {
+					t.Fatalf("unexpected member types: src=%s dst=%s want=type_identifier", srcFirst.Type, dstFirst.Type)
+				}
+
+				mappedDst := mr.Mappings.Src()[srcFirst]
+				if tc.mapped && mappedDst != dstFirst {
+					t.Fatalf("expected first member %q to stay mapped to %q after postprocess, got %q",
+						nodeText(srcBytes, srcFirst),
+						nodeText(dstBytes, dstFirst),
+						nodeText(dstBytes, mappedDst),
+					)
+				}
+				if !tc.mapped && mappedDst != nil {
+					t.Fatalf("expected replaced first member %q to be unmapped, got %q",
+						nodeText(srcBytes, srcFirst),
+						nodeText(dstBytes, mappedDst),
+					)
+				}
+			})
+		}
+
+		t.Run("rust_or_pattern_leading_pipe", func(t *testing.T) {
+			src := `fn handle(x: Kind) {
+    match x {
+        Kind::Foo | Kind::Bar => { foo(); }
+        _ => {}
+    }
+}
+`
+			dst := `fn handle(x: Kind) {
+    match x {
+        // Grouped arms.
+        | Kind::Foo
+        | Kind::Bar => { bar(); }
+        _ => {}
+    }
+}
+`
+			srcBytes := []byte(src)
+			dstBytes := []byte(dst)
+			srcAST, err := treesitter.Parse(srcBytes, "match.rs")
+			if err != nil {
+				t.Fatalf("parse src: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src had syntax errors: err=%d", srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dstBytes, "match.rs")
+			if err != nil {
+				t.Fatalf("parse dst: %v", err)
+			}
+			if dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst had syntax errors: err=%d", dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(srcBytes, dstBytes)
+			mr := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			_ = Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "_ => {}", "_ => {}", "match_arm")
+
+			srcOr, err := testutil.FindNodeByText(srcAST, srcBytes, "Kind::Foo | Kind::Bar", "or_pattern")
+			if err != nil {
+				t.Fatalf("find srcOr: %v", err)
+			}
+			dstOr, err := testutil.FindNodeByText(dstAST, dstBytes, "| Kind::Foo\n        | Kind::Bar", "or_pattern")
+			if err != nil {
+				t.Fatalf("find dstOr: %v", err)
+			}
+			srcFirst := srcOr.Children[0]
+			dstFirst := dstOr.Children[0].Children[1]
+
+			if got := mr.Mappings.Src()[srcFirst]; got != dstFirst {
+				t.Fatalf("expected first or_pattern member %q to stay mapped to %q after postprocess, got %q",
+					nodeText(srcBytes, srcFirst),
+					nodeText(dstBytes, dstFirst),
+					nodeText(dstBytes, got),
+				)
+			}
+		})
+	})
+}
