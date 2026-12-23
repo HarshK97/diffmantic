@@ -2793,3 +2793,52 @@ static unsigned int zbtreeScores(zset *zs, sds *members, size_t count, double *s
 }
 `)
 }
+
+// TestPipeline_Postprocess_JSXAdjacentSiblingPropMove verifies that moving a JSX prop
+// between adjacent surviving sibling elements highlights as a move instead of being dropped.
+func TestPipeline_Postprocess_JSXAdjacentSiblingPropMove(t *testing.T) {
+	src := `function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Header title={title} subtitle={subtitle} />
+      <Footer onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`
+	dst := `function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Header title={title} />
+      <Footer subtitle={subtitle} onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`
+
+	res, err := Run([]byte(src), []byte(dst), "card.jsx", "card.jsx", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Header title={title} <mov>subtitle={subtitle}</mov> />
+      <Footer onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Header title={title} />
+      <Footer <mov>subtitle={subtitle}</mov> onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`)
+}
