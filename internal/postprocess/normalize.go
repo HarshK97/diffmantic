@@ -675,13 +675,21 @@ func shouldDemoteMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules
 			if r.IsPair(dst.Parent.Type) || r.IsWrapper(dst.Parent.Type) {
 				return false
 			}
-			// When an associative binary chain is extended (e.g. A && B -> A && C && B),
-			// keep stationary outer operands as moves so subsequent passes can preserve them as context.
+			// Keep unchanged operands of same-operator chains alive so the next pass
+			// (normalizeStationaryWrapperMoves) drops the Move and leaves them as context:
+			// either a leading-operator wrapper (e.g. TS/TSX or Rust `A | B` -> `| A | B`)
+			// or a stationary outer operand of an extended chain (e.g. `A && B` -> `A && C && B`).
 			if src.Parent.Type == dst.Parent.Type && dst.Parent.Type == dst.Parent.Parent.Type {
 				srcOp := getBinaryOperatorLabel(src.Parent, r)
 				dstOp := getBinaryOperatorLabel(dst.Parent, r)
 				parentOp := getBinaryOperatorLabel(dst.Parent.Parent, r)
 				if srcOp != "" && srcOp == dstOp && dstOp == parentOp {
+					if !ms.HasDst(dst.Parent) &&
+						src.ChildIndex() == dst.Parent.ChildIndex() &&
+						isSoleSubstantiveChild(dst.Parent, dst, r) &&
+						engine.Isomorphic(src, dst) {
+						return false
+					}
 					isSamePos := src.ChildIndex() == dst.ChildIndex() ||
 						(src.ChildIndex() == len(src.Parent.Children)-1 && dst.ChildIndex() == len(dst.Parent.Children)-1)
 					if isSamePos {

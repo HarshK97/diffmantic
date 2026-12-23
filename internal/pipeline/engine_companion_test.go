@@ -6390,3 +6390,55 @@ func TestPipeline_CppStaticCastRawStringVisual(t *testing.T) {
 	)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), dst)
 }
+
+func TestPipeline_TypeScriptLeadingPipeUnionType(t *testing.T) {
+	src := `export type SWRMutationConfiguration<Data, SWRData = any> = {
+  revalidate?: boolean | ((data: Data) => boolean)
+  populateCache?:
+    | boolean
+    | ((result: Data, currentData: SWRData | undefined) => SWRData)
+  optimisticData?: SWRData | ((currentData?: SWRData) => SWRData)
+  rollbackOnError?: boolean | ((error: unknown) => boolean)
+}
+`
+	dst := `export type SWRMutationConfiguration<Data, SWRData = any> = {
+  revalidate?: boolean | ((data: Data) => boolean)
+  populateCache?:
+    | boolean
+    | ((result: Data, currentData: SWRData | undefined) => SWRData)
+  // Forwarded to core mutate.
+  optimisticData?:
+    | SWRData
+    | ((currentData?: SWRData, displayedData?: SWRData) => SWRData)
+  rollbackOnError?: boolean | ((error: unknown) => boolean)
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "types.ts", "types.ts", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `export type SWRMutationConfiguration<Data, SWRData = any> = {
+  revalidate?: boolean | ((data: Data) => boolean)
+  populateCache?:
+    | boolean
+    | ((result: Data, currentData: SWRData | undefined) => SWRData)
+  optimisticData?: SWRData | ((currentData?: SWRData) => SWRData)
+  rollbackOnError?: boolean | ((error: unknown) => boolean)
+}
+`)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `export type SWRMutationConfiguration<Data, SWRData = any> = {
+  revalidate?: boolean | ((data: Data) => boolean)
+  populateCache?:
+    | boolean
+    | ((result: Data, currentData: SWRData | undefined) => SWRData)
+  <ins>// Forwarded to core mutate.</ins>
+  optimisticData?:
+    <ins>|</ins> SWRData
+    | ((currentData?: SWRData<ins>, displayedData?: SWRData</ins>) => SWRData)
+  rollbackOnError?: boolean | ((error: unknown) => boolean)
+}
+`)
+}
