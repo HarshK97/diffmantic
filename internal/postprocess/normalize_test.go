@@ -3221,3 +3221,251 @@ func formatPath(path string, opts Opts) string {
 		}
 	})
 }
+
+func TestHollowTagMoveDemotion(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		src := []byte(`export const C = () => (
+  <React.StrictMode>
+    <h2>Contained within slider (default)</h2>
+    <h2 className="keep">Old text</h2>
+    <h2></h2>
+  </React.StrictMode>
+);
+`)
+		dst := []byte(`export const C = () => (
+  <React.StrictMode>
+    <h2>
+      <code>"center"</code>
+    </h2>
+    <h2 className="keep">New text</h2>
+    <h2></h2>
+  </React.StrictMode>
+);
+`)
+		srcAST, err := treesitter.Parse(src, "test.tsx")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.tsx")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+		r := rules.Get("tsx")
+
+		srcRoot, err := testutil.FindNodeByText(srcAST, src, `<React.StrictMode>`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find srcRoot: %v", err)
+		}
+		dstRoot, err := testutil.FindNodeByText(dstAST, dst, `<React.StrictMode>`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find dstRoot: %v", err)
+		}
+		srcH2, err := testutil.FindNodeByText(srcAST, src, `<h2>Contained within slider (default)</h2>`, "jsx_element")
+		if err != nil {
+			t.Fatalf("find srcH2: %v", err)
+		}
+		dstH2, err := testutil.FindNodeByText(dstAST, dst, "<h2>\n      <code>\"center\"</code>\n    </h2>", "jsx_element")
+		if err != nil {
+			t.Fatalf("find dstH2: %v", err)
+		}
+		srcAttrH2, err := testutil.FindNodeByText(srcAST, src, `<h2 className="keep">Old text</h2>`, "jsx_element")
+		if err != nil {
+			t.Fatalf("find srcAttrH2: %v", err)
+		}
+		dstAttrH2, err := testutil.FindNodeByText(dstAST, dst, `<h2 className="keep">New text</h2>`, "jsx_element")
+		if err != nil {
+			t.Fatalf("find dstAttrH2: %v", err)
+		}
+		srcEmptyH2, err := testutil.FindNodeByText(srcAST, src, `<h2></h2>`, "jsx_element")
+		if err != nil {
+			t.Fatalf("find srcEmptyH2: %v", err)
+		}
+		dstEmptyH2, err := testutil.FindNodeByText(dstAST, dst, `<h2></h2>`, "jsx_element")
+		if err != nil {
+			t.Fatalf("find dstEmptyH2: %v", err)
+		}
+
+		ms := engine.NewMapping()
+		var mapSameShape func(a, b *treesitter.ASTNode)
+		mapSameShape = func(a, b *treesitter.ASTNode) {
+			if a == nil || b == nil || len(a.Children) != len(b.Children) {
+				return
+			}
+			ms.Add(a, b)
+			for i := range a.Children {
+				mapSameShape(a.Children[i], b.Children[i])
+			}
+		}
+
+		ms.Add(srcAST, dstAST)
+		for s, d := srcRoot.Parent, dstRoot.Parent; s != nil && d != nil && s.Type == d.Type; s, d = s.Parent, d.Parent {
+			ms.Add(s, d)
+		}
+		ms.Add(srcH2, dstH2)
+		srcH2Open, srcH2Close, _ := engine.SplitTagElement(srcH2, r)
+		dstH2Open, dstH2Close, _ := engine.SplitTagElement(dstH2, r)
+		mapSameShape(srcH2Open, dstH2Open)
+		mapSameShape(srcH2Close, dstH2Close)
+		ms.Add(srcAttrH2, dstAttrH2)
+		srcAttrOpen, srcAttrClose, _ := engine.SplitTagElement(srcAttrH2, r)
+		dstAttrOpen, dstAttrClose, _ := engine.SplitTagElement(dstAttrH2, r)
+		mapSameShape(srcAttrOpen, dstAttrOpen)
+		mapSameShape(srcAttrClose, dstAttrClose)
+		mapSameShape(srcEmptyH2, dstEmptyH2)
+
+		if !shouldDemoteMove(srcH2, dstH2, ms, r) {
+			t.Errorf("expected hollow <h2></h2> move with 100%% replaced body to be demoted")
+		}
+		if shouldDemoteMove(srcAttrH2, dstAttrH2, ms, r) {
+			t.Errorf("expected attribute-bearing <h2 className=\"keep\"> move not to be demoted")
+		}
+		if shouldDemoteMove(srcEmptyH2, dstEmptyH2, ms, r) {
+			t.Errorf("expected genuinely empty <h2></h2> -> <h2></h2> move not to be demoted")
+		}
+	})
+
+	t.Run("JSXAttributesPreserved", func(t *testing.T) {
+		src := []byte(`export const C = () => (
+  <React.StrictMode>
+    <h2 className="keep">Old text</h2>
+  </React.StrictMode>
+);
+`)
+		dst := []byte(`export const C = () => (
+  <React.StrictMode>
+    <h2 className="keep">
+      <code>"center"</code>
+    </h2>
+  </React.StrictMode>
+);
+`)
+		srcAST, err := treesitter.Parse(src, "test.jsx")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dst, "test.jsx")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+		r := rules.Get("javascript")
+
+		srcRoot, err := testutil.FindNodeByText(srcAST, src, `<React.StrictMode>`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find srcRoot: %v", err)
+		}
+		dstRoot, err := testutil.FindNodeByText(dstAST, dst, `<React.StrictMode>`, "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find dstRoot: %v", err)
+		}
+		srcH2, err := testutil.FindNodeByText(srcAST, src, `<h2 className="keep">Old text</h2>`, "jsx_element")
+		if err != nil {
+			t.Fatalf("find srcH2: %v", err)
+		}
+		dstElem, err := testutil.FindNodeByText(dstAST, dst, "<h2 className=\"keep\">\n      <code>\"center\"</code>\n    </h2>", "jsx_element")
+		if err != nil {
+			t.Fatalf("find dstElem: %v", err)
+		}
+		ms := engine.NewMapping()
+		var mapSameShape func(a, b *treesitter.ASTNode)
+		mapSameShape = func(a, b *treesitter.ASTNode) {
+			if a == nil || b == nil || len(a.Children) != len(b.Children) {
+				return
+			}
+			ms.Add(a, b)
+			for i := range a.Children {
+				mapSameShape(a.Children[i], b.Children[i])
+			}
+		}
+		ms.Add(srcAST, dstAST)
+		for s, d := srcRoot.Parent, dstRoot.Parent; s != nil && d != nil && s.Type == d.Type; s, d = s.Parent, d.Parent {
+			ms.Add(s, d)
+		}
+		ms.Add(srcH2, dstElem)
+		srcOpen, srcClose, _ := engine.SplitTagElement(srcH2, r)
+		dstOpen, dstClose, _ := engine.SplitTagElement(dstElem, r)
+		mapSameShape(srcOpen, dstOpen)
+		mapSameShape(srcClose, dstClose)
+		if shouldDemoteMove(srcH2, dstElem, ms, r) {
+			t.Errorf("expected attribute-bearing JSX <h2 className=\"keep\"> move not to be demoted")
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		src := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Contained within slider (default)</h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} />
+    </div>
+
+    <h2>Extending beyond slider edges</h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="overflow" />
+    </div>
+  </React.StrictMode>
+);
+`)
+		dst := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>
+      <code>"edge-proportional"</code> (default)
+    </h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="edge-proportional" />
+    </div>
+
+    <h2>
+      <code>"edge"</code>
+    </h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="edge" />
+    </div>
+
+    <h2>
+      <code>"center"</code>
+    </h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="center" />
+    </div>
+  </React.StrictMode>
+);
+`)
+		srcAST, err := treesitter.Parse(src, "slider.stories.tsx")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(dst, "slider.stories.tsx")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+
+		part := engine.NewLinePartition(src, dst)
+		mr := engine.Match(srcAST, dstAST, src, dst, part)
+		es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+		normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+		// Enclosing heading and surrounding context stay mapped in place.
+		testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+			"<h1>Thumb Alignment</h1>", "<h1>Thumb Alignment</h1>", "jsx_element")
+
+		oldH2, err := testutil.FindNodeByText(srcAST, src, "<h2>Contained within slider (default)</h2>", "jsx_element")
+		if err != nil {
+			t.Fatalf("find oldH2: %v", err)
+		}
+		oldOpen, oldClose, _ := engine.SplitTagElement(oldH2, rules.Get("tsx"))
+		sawDelete := false
+		for _, a := range normalized.Actions() {
+			if a.Type == actions.Move && (a.Node == oldH2 || a.Node == oldOpen || a.Node == oldClose) {
+				t.Fatalf("unexpected hollow Move action for %s: %+v", a.Node.Type, a)
+			}
+			if a.Type == actions.Delete && a.Node == oldH2 {
+				sawDelete = true
+			}
+		}
+		if !sawDelete {
+			t.Fatalf("expected Delete action for demoted <h2>Contained within slider (default)</h2>")
+		}
+	})
+}

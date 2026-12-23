@@ -723,3 +723,225 @@ func formatPath(path string, opts Opts) string {
 		t.Fatalf("expected `<ins>maxlen :=</ins> <mov>opts.Max + 180</mov>` on right, got right highlights:\n%s", rightTagged)
 	}
 }
+
+func TestPipeline_TSXOpeningTagNoSiblingTheft(t *testing.T) {
+	oldSrc := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Differently sized thumbs</h2>
+    <h3>Contained within slider (default)</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]}>
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Extending beyond slider edges</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="overflow">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+  </React.StrictMode>
+);
+`)
+	newSrc := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Differently sized thumbs</h2>
+    <h3>Contained within slider (default)</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]}>
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Contained within slider, staying under the pointer</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="edge">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Extending beyond slider edges</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="center">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+  </React.StrictMode>
+);
+`)
+
+	res, err := Run(oldSrc, newSrc, "slider.stories.tsx", "slider.stories.tsx", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	expectedLeft := `export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Differently sized thumbs</h2>
+    <h3>Contained within slider (default)</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]}>
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <h3>Extending beyond slider edges</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="<upd>overflow</upd>">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+  </React.StrictMode>
+);
+`
+	expectedRight := `export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Differently sized thumbs</h2>
+    <h3>Contained within slider (default)</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]}>
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+
+    <ins><h3>Contained within slider, staying under the pointer</h3></ins>
+    <ins><div style={{ padding: 20 }}></ins>
+<ins>      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="edge"></ins>
+<ins>        <Slider.Track className={styles.track}></ins>
+<ins>          <Slider.Range className={styles.range} /></ins>
+<ins>        </Slider.Track></ins>
+<ins>        <Slider.Thumb className={styles.thumb} /></ins>
+<ins>        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} /></ins>
+<ins>      </Slider.Root></ins>
+<ins>    </div></ins>
+
+    <h3>Extending beyond slider edges</h3>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} defaultValue={[20, 80]} thumbAlignment="<upd>center</upd>">
+        <Slider.Track className={styles.track}>
+          <Slider.Range className={styles.range} />
+        </Slider.Track>
+        <Slider.Thumb className={styles.thumb} />
+        <Slider.Thumb className={styles.thumb} style={{ width: 50, height: 50 }} />
+      </Slider.Root>
+    </div>
+  </React.StrictMode>
+);
+`
+
+	testutil.AssertTagged(t, string(oldSrc), toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, string(newSrc), toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
+
+func TestPipeline_TSXHollowTagMoveDemotion(t *testing.T) {
+	oldSrc := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>Contained within slider (default)</h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} />
+    </div>
+
+    <h2>Extending beyond slider edges</h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="overflow" />
+    </div>
+  </React.StrictMode>
+);
+`)
+	newSrc := []byte(`export const ThumbAlignment = () => (
+  <React.StrictMode>
+    <h1>Thumb Alignment</h1>
+    <h2>
+      <code>"edge-proportional"</code> (default)
+    </h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="edge-proportional" />
+    </div>
+
+    <h2>
+      <code>"edge"</code>
+    </h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="edge" />
+    </div>
+
+    <h2>
+      <code>"center"</code>
+    </h2>
+    <div style={{ padding: 20 }}>
+      <Slider.Root className={styles.root} thumbAlignment="center" />
+    </div>
+  </React.StrictMode>
+);
+`)
+
+	res, err := Run(oldSrc, newSrc, "slider.stories.tsx", "slider.stories.tsx", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+			IncludeAlignment:  true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	leftTagged := testutil.FormatTagged(t, string(oldSrc), toTestSpans(res.Envelope.LeftHighlights))
+	if !strings.Contains(leftTagged, "<del><h2>Contained within slider (default)</h2></del>") {
+		t.Fatalf("expected demoted heading to be deleted as a whole, got left highlights:\n%s", leftTagged)
+	}
+	if strings.Contains(leftTagged, "<mov>") {
+		t.Fatalf("expected zero move highlights on left, got:\n%s", leftTagged)
+	}
+	rightTagged := testutil.FormatTagged(t, string(newSrc), toTestSpans(res.Envelope.RightHighlights))
+	if strings.Contains(rightTagged, "<mov>") {
+		t.Fatalf("expected zero move highlights on right, got:\n%s", rightTagged)
+	}
+	if !strings.Contains(rightTagged, "<ins><h2></ins>\n<ins>      <code>\"center\"</code></ins>\n<ins>    </h2></ins>") {
+		t.Fatalf("expected inserted <h2><code>\"center\"</code></h2> block, got right highlights:\n%s", rightTagged)
+	}
+}

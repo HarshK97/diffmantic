@@ -209,6 +209,7 @@ var javascriptRules = &Rules{
 		"shorthand_property_identifier",
 		"pair_pattern",
 		"shorthand_property_identifier_pattern",
+		"jsx_attribute",
 	},
 	Unordered: []string{
 		"object",

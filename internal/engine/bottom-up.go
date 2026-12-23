@@ -722,6 +722,10 @@ func hasForeignBodyOwner(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) 
 	}
 	r = cmp.Or(r, rulesFor(t1))
 
+	if hasTagHeaderConflict(t1, c, m, r) {
+		return true
+	}
+
 	isBlock := func(n *treesitter.ASTNode) bool {
 		if n == nil {
 			return false
