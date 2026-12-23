@@ -5236,3 +5236,342 @@ func TestStationaryExpression_BinaryExprChainExpansion_Rust_FullEngine(t *testin
 		}
 	})
 }
+
+func TestMergedSiblingContainer_AdjacentSiblingMove(t *testing.T) {
+	mustParse := func(t *testing.T, label string, src []byte, filename string) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.Parse(src, filename)
+		if err != nil {
+			t.Fatalf("%s parse failed: %v", label, err)
+		}
+		if ast == nil || ast.HasError || ast.ParseErrorCount > 0 {
+			if ast == nil {
+				t.Fatalf("%s parse returned nil AST", label)
+			}
+			t.Fatalf("%s parse failed: hasError=%t errorCount=%d", label, ast.HasError, ast.ParseErrorCount)
+		}
+		return ast
+	}
+	mustFind := func(t *testing.T, label string, ast *treesitter.ASTNode, src []byte, text string) *treesitter.ASTNode {
+		t.Helper()
+		n, err := testutil.FindNodeByText(ast, src, text)
+		if err != nil {
+			t.Fatalf("find %s: %v", label, err)
+		}
+		return n
+	}
+	mustParent := func(t *testing.T, label string, n *treesitter.ASTNode) *treesitter.ASTNode {
+		t.Helper()
+		if n.Parent == nil {
+			t.Fatalf("%s has nil Parent", label)
+		}
+		return n.Parent
+	}
+	hasMoveAction := func(es *actions.EditScript, src []byte, text string) bool {
+		return slices.ContainsFunc(es.Actions(), func(a actions.Action) bool {
+			if a.Type != actions.Move || a.Node == nil {
+				return false
+			}
+			return string(src[a.Node.StartByte:a.Node.EndByte]) == text
+		})
+	}
+
+	jsxSrc := []byte(`function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Header title={title} subtitle={subtitle} />
+      <Footer onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`)
+	jsxDst := []byte(`function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Header title={title} />
+      <Footer subtitle={subtitle} onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`)
+	goCallSrc := []byte(`package main
+
+func Card(title, subtitle, onSave, onCancel string) []El {
+	return Section("card", Header(title, wrap(subtitle)), Footer(onSave, onCancel))
+}
+`)
+	goCallDst := []byte(`package main
+
+func Card(title, subtitle, onSave, onCancel string) []El {
+	return Section("card", Header(title), Footer(wrap(subtitle), onSave, onCancel))
+}
+`)
+	goIfSrc := []byte(`package main
+
+func f(a, b, c int) {
+	if a > 0 {
+		alpha()
+		work(b)
+	}
+	if c > 0 {
+		beta()
+		gamma()
+	}
+}
+`)
+	goIfDst := []byte(`package main
+
+func f(a, b, c int) {
+	if a > 0 {
+		alpha()
+	}
+	if c > 0 {
+		work(b)
+		beta()
+		gamma()
+	}
+}
+`)
+
+	t.Run("Unit", func(t *testing.T) {
+		t.Run("rejects surviving non-block JSX siblings sharing mapped parent", func(t *testing.T) {
+			srcAST := mustParse(t, "src", jsxSrc, "card.jsx")
+			dstAST := mustParse(t, "dst", jsxDst, "card.jsx")
+
+			r := rules.Get(srcAST.GetLanguage())
+			srcSection := mustParent(t, "srcSection", mustFind(t, "srcSection", srcAST, jsxSrc, `<section className="card">`))
+			dstSection := mustParent(t, "dstSection", mustFind(t, "dstSection", dstAST, jsxDst, `<section className="card">`))
+			srcHeader := mustFind(t, "srcHeader", srcAST, jsxSrc, `<Header title={title} subtitle={subtitle} />`)
+			dstHeader := mustFind(t, "dstHeader", dstAST, jsxDst, `<Header title={title} />`)
+			srcFooter := mustFind(t, "srcFooter", srcAST, jsxSrc, `<Footer onSave={onSave} onCancel={onCancel} />`)
+			dstFooter := mustFind(t, "dstFooter", dstAST, jsxDst, `<Footer subtitle={subtitle} onSave={onSave} onCancel={onCancel} />`)
+			srcProp := mustFind(t, "srcProp", srcAST, jsxSrc, `subtitle={subtitle}`)
+			dstProp := mustFind(t, "dstProp", dstAST, jsxDst, `subtitle={subtitle}`)
+
+			if !r.IsTag(srcHeader.Type) || !r.IsTag(srcFooter.Type) {
+				t.Fatalf("expected JSX siblings to satisfy r.IsTag, got %q and %q", srcHeader.Type, srcFooter.Type)
+			}
+
+			ms := engine.NewMapping()
+			ms.Add(srcSection, dstSection)
+			ms.Add(srcHeader, dstHeader)
+			ms.Add(srcFooter, dstFooter)
+			ms.Add(srcProp, dstProp)
+
+			if isMergedSiblingContainer(srcHeader, dstFooter, ms) {
+				t.Fatal("expected isMergedSiblingContainer to return false for surviving JSX siblings sharing a mapped parent")
+			}
+
+			es := actions.NewEditScript()
+			es.Add(actions.Action{Type: actions.Move, Node: srcProp, DestNode: dstProp})
+			res := normalizeStationaryWrapperMoves(es, ms)
+			if res.Size() != 1 || res.Actions()[0].Type != actions.Move {
+				t.Fatalf("expected Move action preserved for cross-sibling JSX prop, got %d actions: %+v", res.Size(), res.Actions())
+			}
+		})
+
+		t.Run("rejects surviving sibling call argument lists on same line", func(t *testing.T) {
+			srcAST := mustParse(t, "src", goCallSrc, "card.go")
+			dstAST := mustParse(t, "dst", goCallDst, "card.go")
+
+			srcSection := mustFind(t, "srcSection", srcAST, goCallSrc, `Section("card", Header(title, wrap(subtitle)), Footer(onSave, onCancel))`)
+			dstSection := mustFind(t, "dstSection", dstAST, goCallDst, `Section("card", Header(title), Footer(wrap(subtitle), onSave, onCancel))`)
+			srcHeader := mustFind(t, "srcHeader", srcAST, goCallSrc, `Header(title, wrap(subtitle))`)
+			dstHeader := mustFind(t, "dstHeader", dstAST, goCallDst, `Header(title)`)
+			srcFooter := mustFind(t, "srcFooter", srcAST, goCallSrc, `Footer(onSave, onCancel)`)
+			dstFooter := mustFind(t, "dstFooter", dstAST, goCallDst, `Footer(wrap(subtitle), onSave, onCancel)`)
+			srcHeaderArgs := mustFind(t, "srcHeaderArgs", srcAST, goCallSrc, `(title, wrap(subtitle))`)
+			dstHeaderArgs := mustFind(t, "dstHeaderArgs", dstAST, goCallDst, `(title)`)
+			srcFooterArgs := mustFind(t, "srcFooterArgs", srcAST, goCallSrc, `(onSave, onCancel)`)
+			dstFooterArgs := mustFind(t, "dstFooterArgs", dstAST, goCallDst, `(wrap(subtitle), onSave, onCancel)`)
+			srcWrap := mustFind(t, "srcWrap", srcAST, goCallSrc, `wrap(subtitle)`)
+			dstWrap := mustFind(t, "dstWrap", dstAST, goCallDst, `wrap(subtitle)`)
+
+			ms := engine.NewMapping()
+			ms.Add(srcSection, dstSection)
+			ms.Add(srcHeader, dstHeader)
+			ms.Add(srcFooter, dstFooter)
+			ms.Add(srcHeaderArgs, dstHeaderArgs)
+			ms.Add(srcFooterArgs, dstFooterArgs)
+			ms.Add(srcWrap, dstWrap)
+
+			if isMergedSiblingContainer(srcHeaderArgs, dstFooterArgs, ms) {
+				t.Fatal("expected isMergedSiblingContainer to return false for surviving sibling call argument lists")
+			}
+
+			es := actions.NewEditScript()
+			es.Add(actions.Action{Type: actions.Move, Node: srcWrap, DestNode: dstWrap})
+			res := normalizeStationaryWrapperMoves(es, ms)
+			if res.Size() != 1 || res.Actions()[0].Type != actions.Move {
+				t.Fatalf("expected Move action preserved for cross-call argument, got %d actions: %+v", res.Size(), res.Actions())
+			}
+		})
+
+		t.Run("rejects surviving sibling conditional blocks", func(t *testing.T) {
+			srcAST := mustParse(t, "src", goIfSrc, "f.go")
+			dstAST := mustParse(t, "dst", goIfDst, "f.go")
+
+			srcIfA := mustFind(t, "srcIfA", srcAST, goIfSrc, "if a > 0 {\n\t\talpha()\n\t\twork(b)\n\t}")
+			dstIfA := mustFind(t, "dstIfA", dstAST, goIfDst, "if a > 0 {\n\t\talpha()\n\t}")
+			srcIfC := mustFind(t, "srcIfC", srcAST, goIfSrc, "if c > 0 {\n\t\tbeta()\n\t\tgamma()\n\t}")
+			dstIfC := mustFind(t, "dstIfC", dstAST, goIfDst, "if c > 0 {\n\t\twork(b)\n\t\tbeta()\n\t\tgamma()\n\t}")
+			srcBlockA := mustFind(t, "srcBlockA", srcAST, goIfSrc, "{\n\t\talpha()\n\t\twork(b)\n\t}")
+			dstBlockA := mustFind(t, "dstBlockA", dstAST, goIfDst, "{\n\t\talpha()\n\t}")
+			srcBlockC := mustFind(t, "srcBlockC", srcAST, goIfSrc, "{\n\t\tbeta()\n\t\tgamma()\n\t}")
+			dstBlockC := mustFind(t, "dstBlockC", dstAST, goIfDst, "{\n\t\twork(b)\n\t\tbeta()\n\t\tgamma()\n\t}")
+
+			ms := engine.NewMapping()
+			ms.Add(srcIfA, dstIfA)
+			ms.Add(srcIfC, dstIfC)
+			ms.Add(srcBlockA, dstBlockA)
+			ms.Add(srcBlockC, dstBlockC)
+
+			if isMergedSiblingContainer(srcBlockA, dstBlockC, ms) {
+				t.Fatal("expected isMergedSiblingContainer to return false when both sibling if blocks survive")
+			}
+		})
+
+		t.Run("rejects unmapped block whose enclosing conditional survived", func(t *testing.T) {
+			srcAST := mustParse(t, "src", goIfSrc, "f.go")
+			dstAST := mustParse(t, "dst", goIfDst, "f.go")
+
+			srcIfA := mustFind(t, "srcIfA", srcAST, goIfSrc, "if a > 0 {\n\t\talpha()\n\t\twork(b)\n\t}")
+			dstIfA := mustFind(t, "dstIfA", dstAST, goIfDst, "if a > 0 {\n\t\talpha()\n\t}")
+			srcIfC := mustFind(t, "srcIfC", srcAST, goIfSrc, "if c > 0 {\n\t\tbeta()\n\t\tgamma()\n\t}")
+			dstIfC := mustFind(t, "dstIfC", dstAST, goIfDst, "if c > 0 {\n\t\twork(b)\n\t\tbeta()\n\t\tgamma()\n\t}")
+			srcBlockA := mustFind(t, "srcBlockA", srcAST, goIfSrc, "{\n\t\talpha()\n\t\twork(b)\n\t}")
+			srcBlockC := mustFind(t, "srcBlockC", srcAST, goIfSrc, "{\n\t\tbeta()\n\t\tgamma()\n\t}")
+			dstBlockC := mustFind(t, "dstBlockC", dstAST, goIfDst, "{\n\t\twork(b)\n\t\tbeta()\n\t\tgamma()\n\t}")
+
+			ms := engine.NewMapping()
+			ms.Add(srcIfA, dstIfA)
+			ms.Add(srcIfC, dstIfC)
+			ms.Add(srcBlockC, dstBlockC)
+
+			if isMergedSiblingContainer(srcBlockA, dstBlockC, ms) {
+				t.Fatal("expected isMergedSiblingContainer to return false when srcBlockA is unmapped but enclosing if_statement survived")
+			}
+		})
+
+		t.Run("accepts folded sibling conditional block", func(t *testing.T) {
+			src := []byte(`package main
+
+func process(a, b bool) {
+	if a {
+		first()
+	}
+	if b {
+		second()
+	}
+}
+`)
+			dst := []byte(`package main
+
+func process(a, b bool) {
+	if a && b {
+		first()
+		second()
+	}
+}
+`)
+			srcAST := mustParse(t, "src", src, "merge.go")
+			dstAST := mustParse(t, "dst", dst, "merge.go")
+
+			srcIfA := mustFind(t, "srcIfA", srcAST, src, "if a {\n\t\tfirst()\n\t}")
+			dstIfAB := mustFind(t, "dstIfAB", dstAST, dst, "if a && b {\n\t\tfirst()\n\t\tsecond()\n\t}")
+			srcBlockA := mustFind(t, "srcBlockA", srcAST, src, "{\n\t\tfirst()\n\t}")
+			srcBlockB := mustFind(t, "srcBlockB", srcAST, src, "{\n\t\tsecond()\n\t}")
+			dstBlockAB := mustFind(t, "dstBlockAB", dstAST, dst, "{\n\t\tfirst()\n\t\tsecond()\n\t}")
+
+			ms := engine.NewMapping()
+			ms.Add(srcIfA, dstIfAB)
+			ms.Add(srcBlockA, dstBlockAB)
+
+			if !isMergedSiblingContainer(srcBlockB, dstBlockAB, ms) {
+				t.Fatal("expected isMergedSiblingContainer to return true for folded sibling conditional block")
+			}
+		})
+
+		t.Run("rejects deleted non-block sibling under same mapped parent", func(t *testing.T) {
+			dst := []byte(`function Card({ title, subtitle, onSave, onCancel }) {
+  return (
+    <section className="card">
+      <Footer subtitle={subtitle} onSave={onSave} onCancel={onCancel} />
+    </section>
+  );
+}
+`)
+			srcAST := mustParse(t, "src", jsxSrc, "card.jsx")
+			dstAST := mustParse(t, "dst", dst, "card.jsx")
+
+			srcSection := mustParent(t, "srcSection", mustFind(t, "srcSection", srcAST, jsxSrc, `<section className="card">`))
+			dstSection := mustParent(t, "dstSection", mustFind(t, "dstSection", dstAST, dst, `<section className="card">`))
+			srcHeader := mustFind(t, "srcHeader", srcAST, jsxSrc, `<Header title={title} subtitle={subtitle} />`)
+			srcFooter := mustFind(t, "srcFooter", srcAST, jsxSrc, `<Footer onSave={onSave} onCancel={onCancel} />`)
+			dstFooter := mustFind(t, "dstFooter", dstAST, dst, `<Footer subtitle={subtitle} onSave={onSave} onCancel={onCancel} />`)
+
+			ms := engine.NewMapping()
+			ms.Add(srcSection, dstSection)
+			ms.Add(srcFooter, dstFooter)
+
+			if isMergedSiblingContainer(srcHeader, dstFooter, ms) {
+				t.Fatal("expected isMergedSiblingContainer to return false for deleted non-block JSX sibling")
+			}
+		})
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("preserves JSX prop move between adjacent sibling elements", func(t *testing.T) {
+			srcAST := mustParse(t, "src", jsxSrc, "card.jsx")
+			dstAST := mustParse(t, "dst", jsxDst, "card.jsx")
+
+			part := engine.NewLinePartition(jsxSrc, jsxDst)
+			mr := engine.Match(srcAST, dstAST, jsxSrc, jsxDst, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, srcAST, dstAST, jsxSrc, jsxDst, mr.Mappings.Src(), "Card", "Card")
+			testutil.AssertMappedText(t, srcAST, dstAST, jsxSrc, jsxDst, mr.Mappings.Src(), `className="card"`, `className="card"`)
+			testutil.AssertMappedText(t, srcAST, dstAST, jsxSrc, jsxDst, mr.Mappings.Src(), "title={title}", "title={title}")
+			testutil.AssertMappedText(t, srcAST, dstAST, jsxSrc, jsxDst, mr.Mappings.Src(), "onSave={onSave}", "onSave={onSave}")
+			testutil.AssertMappedText(t, srcAST, dstAST, jsxSrc, jsxDst, mr.Mappings.Src(), "onCancel={onCancel}", "onCancel={onCancel}")
+
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			if !hasMoveAction(normalized, jsxSrc, "subtitle={subtitle}") {
+				t.Fatalf("expected Move action for subtitle={subtitle}, got %d actions: %+v", normalized.Size(), normalized.Actions())
+			}
+		})
+
+		t.Run("preserves Go argument move between adjacent same-line sibling calls", func(t *testing.T) {
+			srcAST := mustParse(t, "src", goCallSrc, "card.go")
+			dstAST := mustParse(t, "dst", goCallDst, "card.go")
+
+			part := engine.NewLinePartition(goCallSrc, goCallDst)
+			mr := engine.Match(srcAST, dstAST, goCallSrc, goCallDst, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, srcAST, dstAST, goCallSrc, goCallDst, mr.Mappings.Src(), "Card", "Card")
+			testutil.AssertMappedText(t, srcAST, dstAST, goCallSrc, goCallDst, mr.Mappings.Src(), `"card"`, `"card"`)
+			testutil.AssertMappedText(t, srcAST, dstAST, goCallSrc, goCallDst, mr.Mappings.Src(), "Header", "Header")
+			testutil.AssertMappedText(t, srcAST, dstAST, goCallSrc, goCallDst, mr.Mappings.Src(), "Footer", "Footer")
+			testutil.AssertMappedTextQuery(t, srcAST, dstAST, goCallSrc, goCallDst, mr.Mappings.Src(),
+				testutil.TextQuery{Text: "onSave", Occurrence: 2},
+				testutil.TextQuery{Text: "onSave", Occurrence: 2})
+			testutil.AssertMappedTextQuery(t, srcAST, dstAST, goCallSrc, goCallDst, mr.Mappings.Src(),
+				testutil.TextQuery{Text: "onCancel", Occurrence: 2},
+				testutil.TextQuery{Text: "onCancel", Occurrence: 2})
+
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			if !hasMoveAction(normalized, goCallSrc, "wrap(subtitle)") {
+				t.Fatalf("expected Move action for wrap(subtitle), got %d actions: %+v", normalized.Size(), normalized.Actions())
+			}
+		})
+	})
+}

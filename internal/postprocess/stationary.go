@@ -67,7 +67,7 @@ func isStationaryMove(node, dstNode *treesitter.ASTNode, ms *engine.Mapping, r *
 	if mappedDstParent := ms.Dst()[dstParent]; mappedDstParent != nil && !mappedDstParent.Contains(node) && !isMergedSibling {
 		return false
 	}
-	if mappedSrcParent := ms.Src()[srcParent]; mappedSrcParent != nil && !mappedSrcParent.Contains(dstNode) && !isMergedSibling {
+	if mappedSrcParent := ms.Src()[srcParent]; mappedSrcParent != nil && !mappedSrcParent.Contains(dstNode) {
 		return false
 	}
 
@@ -993,7 +993,7 @@ func isStationarySpineMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *
 	if mappedDstParent := ms.Dst()[dst.Parent]; mappedDstParent != nil && !mappedDstParent.Contains(src) && mappedDstParent != anchorSrc && !isMergedSibling {
 		return false
 	}
-	if mappedSrcParent := ms.Src()[src.Parent]; mappedSrcParent != nil && !mappedSrcParent.Contains(dst) && mappedSrcParent != anchorDst && !isMergedSibling {
+	if mappedSrcParent := ms.Src()[src.Parent]; mappedSrcParent != nil && !mappedSrcParent.Contains(dst) && mappedSrcParent != anchorDst {
 		return false
 	}
 
@@ -1080,29 +1080,40 @@ func isMergedSiblingContainer(srcParent, dstParent *treesitter.ASTNode, ms *engi
 	if srcParent == nil || dstParent == nil || dstParent.Parent == nil {
 		return false
 	}
+	if ms.Src()[srcParent] != nil {
+		return false
+	}
 	mappedDstParent := ms.Dst()[dstParent]
 	if mappedDstParent == nil || mappedDstParent == srcParent {
 		return false
 	}
 	r := rules.Get(srcParent.GetLanguage())
+	if r == nil || !r.IsBlock(srcParent.Type) || !r.IsBlock(dstParent.Type) || !r.IsBlock(mappedDstParent.Type) {
+		return false
+	}
 	stmt1 := engine.FindEnclosingStatement(mappedDstParent, r)
 	stmt2 := engine.FindEnclosingStatement(srcParent, r)
 	dstStmt := engine.FindEnclosingStatement(dstParent, r)
-	if stmt1 != nil && stmt2 != nil && dstStmt != nil && stmt1 != stmt2 && stmt1.Parent != nil && stmt1.Parent == stmt2.Parent {
-		if ms.Src()[stmt1] == dstStmt || ms.Dst()[dstStmt] == stmt1 {
-			return true
+	if stmt1 != nil && stmt2 != nil && dstStmt != nil && stmt1 != stmt2 {
+		if ms.Src()[stmt2] != nil {
+			return false
 		}
-		c1 := mappedDstParent.Parent
-		for c1 != nil && c1 != stmt1.Parent {
-			if ms.Src()[c1] == dstParent.Parent || ms.Src()[c1] == dstStmt || ms.Dst()[dstParent.Parent] == c1 {
+		if stmt1.Parent != nil && stmt1.Parent == stmt2.Parent {
+			if ms.Src()[stmt1] == dstStmt || ms.Dst()[dstStmt] == stmt1 {
 				return true
 			}
-			c1 = c1.Parent
+			c1 := mappedDstParent.Parent
+			for c1 != nil && c1 != stmt1.Parent {
+				if ms.Src()[c1] == dstParent.Parent || ms.Src()[c1] == dstStmt || ms.Dst()[dstParent.Parent] == c1 {
+					return true
+				}
+				c1 = c1.Parent
+			}
 		}
 	}
 	p1 := mappedDstParent.Parent
 	p2 := srcParent.Parent
-	if p1 == nil || p2 == nil || p1.Parent == nil || p1.Parent != p2.Parent {
+	if p1 == nil || p2 == nil || ms.Src()[p2] != nil || p1.Parent == nil || p1.Parent != p2.Parent {
 		return false
 	}
 	return ms.Src()[p1] == dstParent.Parent || ms.Dst()[dstParent.Parent] == p1
