@@ -107,6 +107,10 @@ func isStationaryMove(node, dstNode *treesitter.ASTNode, ms *engine.Mapping, r *
 		return true
 	}
 
+	if isStationarySameOperatorChainMove(node, dstNode, ms, r) {
+		return true
+	}
+
 	// Walk up past transparent wrappers to find the enclosing container.
 	srcBase := srcParent
 	srcChild := node
@@ -862,6 +866,123 @@ func sameScopeDeclaration(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *r
 		return p != nil && ms.Src()[p] == dstDecl
 	}
 	return false
+}
+
+// chainNodeOperator returns the operator text for a binary or leading-operator
+// chain node. It requires an operator literal child so punctuation-heavy
+// containers don't get treated as operator chains.
+func chainNodeOperator(n *treesitter.ASTNode, r *rules.Rules) string {
+	if n == nil || r == nil {
+		return ""
+	}
+	if r.IsBlock(n.Type) || r.IsDelimitedContainer(n.Type) || r.IsPair(n.Type) ||
+		r.IsUnordered(n.Type) || r.IsDeclaration(n.Type) || r.IsStatement(n.Type) {
+		return ""
+	}
+	if len(n.Children) != 2 && len(n.Children) != 3 {
+		return ""
+	}
+	for _, c := range n.Children {
+		if r.IsOperatorLiteral(c.Type) && c.Label != "" {
+			return c.Label
+		}
+	}
+	return ""
+}
+
+func collectChainOperands(n *treesitter.ASTNode, chainType, op string, r *rules.Rules, out *[]*treesitter.ASTNode) {
+	if n == nil {
+		return
+	}
+	if n.Type == chainType && chainNodeOperator(n, r) == op {
+		for _, c := range n.Children {
+			if r.IsOperatorLiteral(c.Type) && c.Label == op {
+				continue
+			}
+			collectChainOperands(c, chainType, op, r, out)
+		}
+		return
+	}
+	*out = append(*out, n)
+}
+
+// isStationarySameOperatorChainMove reports whether src and dst kept their
+// child slot and relative operand order inside a mapped same-type,
+// same-operator chain (like a union type, intersection type, or_pattern, or
+// binary expression gaining or losing a leading operator or extra members).
+func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules) bool {
+	if src == nil || dst == nil || src.Parent == nil || dst.Parent == nil || ms == nil {
+		return false
+	}
+	r = cmp.Or(r, rules.Get(src.GetLanguage()))
+	if r == nil || r.IsOperatorLiteral(src.Type) || r.IsOperatorLiteral(dst.Type) {
+		return false
+	}
+	if src.ChildIndex() != dst.ChildIndex() {
+		return false
+	}
+	anchorSrc, anchorDst := findNearestCommonMappedAncestor(src, dst, ms, r)
+	if anchorSrc == nil || anchorDst == nil || anchorSrc.Type != anchorDst.Type {
+		return false
+	}
+	if src.Parent == anchorSrc && dst.Parent == anchorDst {
+		return false
+	}
+	chainType := anchorSrc.Type
+	op := chainNodeOperator(anchorSrc, r)
+	if op == "" || chainNodeOperator(anchorDst, r) != op {
+		return false
+	}
+
+	for curr := src.Parent; curr != nil && curr != anchorSrc; curr = curr.Parent {
+		if curr.Type != chainType || chainNodeOperator(curr, r) != op {
+			return false
+		}
+		if mapped := ms.Src()[curr]; mapped != nil && !mapped.Contains(dst) {
+			return false
+		}
+	}
+	for curr := dst.Parent; curr != nil && curr != anchorDst; curr = curr.Parent {
+		if curr.Type != chainType || chainNodeOperator(curr, r) != op {
+			return false
+		}
+		if mapped := ms.Dst()[curr]; mapped != nil && !mapped.Contains(src) {
+			return false
+		}
+	}
+
+	var srcOps []*treesitter.ASTNode
+	collectChainOperands(anchorSrc, chainType, op, r, &srcOps)
+	for _, other := range srcOps {
+		if other == src || src.Contains(other) || other.Contains(src) {
+			continue
+		}
+		if otherDst := ms.Src()[other]; otherDst != nil && anchorDst.Contains(otherDst) {
+			if (other.StartByte < src.StartByte) != (otherDst.StartByte < dst.StartByte) {
+				return false
+			}
+			continue
+		}
+		if other.Index != nil && other.PreSize > 0 {
+			for i := other.ID + 1; i < other.ID+other.PreSize; i++ {
+				d := other.Index.Nodes[i]
+				if dDst := ms.Src()[d]; dDst != nil && anchorDst.Contains(dDst) {
+					if (d.StartByte < src.StartByte) != (dDst.StartByte < dst.StartByte) {
+						return false
+					}
+				}
+			}
+			continue
+		}
+		for _, d := range other.Descendants() {
+			if dDst := ms.Src()[d]; dDst != nil && anchorDst.Contains(dDst) {
+				if (d.StartByte < src.StartByte) != (dDst.StartByte < dst.StartByte) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // isMonotonicContainerChild checks if the child keeps its relative position

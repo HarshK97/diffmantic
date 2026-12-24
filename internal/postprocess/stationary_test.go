@@ -5575,3 +5575,406 @@ func process(a, b bool) {
 		})
 	})
 }
+
+func TestStationarySameOperatorChainMove(t *testing.T) {
+	mustParse := func(t *testing.T, name string, src []byte, filename string) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.Parse(src, filename)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		if ast.HasError || ast.ParseErrorCount > 0 {
+			t.Fatalf("%s has parse errors: HasError=%v count=%d", name, ast.HasError, ast.ParseErrorCount)
+		}
+		return ast
+	}
+
+	mustFind := func(t *testing.T, name string, root *treesitter.ASTNode, src []byte, text, nodeType string) *treesitter.ASTNode {
+		t.Helper()
+		node, err := testutil.FindNodeByText(root, src, text, nodeType)
+		if err != nil {
+			t.Fatalf("find %s (%q %s): %v", name, text, nodeType, err)
+		}
+		return node
+	}
+
+	hasMoveForText := func(es *actions.EditScript, src []byte, target string) bool {
+		return slices.ContainsFunc(es.Actions(), func(a actions.Action) bool {
+			return a.Type == actions.Move && a.Node != nil && string(src[a.Node.StartByte:a.Node.EndByte]) == target
+		})
+	}
+
+	hasMoveForNode := func(es *actions.EditScript, target *treesitter.ASTNode) bool {
+		return slices.ContainsFunc(es.Actions(), func(a actions.Action) bool {
+			return a.Type == actions.Move && a.Node == target
+		})
+	}
+
+	t.Run("Unit", func(t *testing.T) {
+		type pairSpec struct {
+			text     string
+			nodeType string
+			dstText  string
+			dstType  string
+		}
+		cases := []struct {
+			name     string
+			filename string
+			src      string
+			dst      string
+			pairs    []pairSpec
+			moveText string
+			moveType string
+			wantKeep bool
+		}{
+			{
+				name:     "drops move for TS multi-hop leading-pipe union append",
+				filename: "types.ts",
+				src:      "type Foo = A | B;\n",
+				dst:      "type Foo = | A | B | C;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B;", "type_alias_declaration", "type Foo = | A | B | C;", "type_alias_declaration"},
+					{"A | B", "union_type", "| A | B | C", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+			},
+			{
+				name:     "drops move for TS multi-hop leading-pipe union with two appends",
+				filename: "types.ts",
+				src:      "type Foo = A | B;\n",
+				dst:      "type Foo = | A | B | C | D;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B;", "type_alias_declaration", "type Foo = | A | B | C | D;", "type_alias_declaration"},
+					{"A | B", "union_type", "| A | B | C | D", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+			},
+			{
+				name:     "drops move for TS reverse leading-pipe union trim",
+				filename: "types.ts",
+				src:      "type Foo = | A | B | C;\n",
+				dst:      "type Foo = A | B;\n",
+				pairs: []pairSpec{
+					{"type Foo = | A | B | C;", "type_alias_declaration", "type Foo = A | B;", "type_alias_declaration"},
+					{"| A | B | C", "union_type", "A | B", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+			},
+			{
+				name:     "drops move for TS leading-amp intersection append",
+				filename: "types.ts",
+				src:      "type Foo = A & B;\n",
+				dst:      "type Foo = & A & B & C;\n",
+				pairs: []pairSpec{
+					{"type Foo = A & B;", "type_alias_declaration", "type Foo = & A & B & C;", "type_alias_declaration"},
+					{"A & B", "intersection_type", "& A & B & C", "intersection_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+			},
+			{
+				name:     "drops move for Rust leading-pipe or_pattern append",
+				filename: "main.rs",
+				src:      "fn f(x: Kind) {\n    match x {\n        Kind::A | Kind::B => {}\n    }\n}\n",
+				dst:      "fn f(x: Kind) {\n    match x {\n        | Kind::A | Kind::B | Kind::C => {}\n    }\n}\n",
+				pairs: []pairSpec{
+					{"fn f(x: Kind) {\n    match x {\n        Kind::A | Kind::B => {}\n    }\n}", "function_item", "fn f(x: Kind) {\n    match x {\n        | Kind::A | Kind::B | Kind::C => {}\n    }\n}", "function_item"},
+					{"Kind::A | Kind::B", "or_pattern", "| Kind::A | Kind::B | Kind::C", "or_pattern"},
+					{"Kind::A", "scoped_identifier", "Kind::A", "scoped_identifier"},
+					{"Kind::B", "scoped_identifier", "Kind::B", "scoped_identifier"},
+				},
+				moveText: "Kind::B",
+				moveType: "scoped_identifier",
+			},
+			{
+				name:     "preserves move on operand swap",
+				filename: "types.ts",
+				src:      "type Foo = A | B | C;\n",
+				dst:      "type Foo = | A | C | B | D;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B | C;", "type_alias_declaration", "type Foo = | A | C | B | D;", "type_alias_declaration"},
+					{"A | B | C", "union_type", "| A | C | B | D", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+					{"C", "type_identifier", "C", "type_identifier"},
+				},
+				moveText: "C",
+				moveType: "type_identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move on operator flip",
+				filename: "types.ts",
+				src:      "type Foo = A | B;\n",
+				dst:      "type Foo = & A & B & C;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B;", "type_alias_declaration", "type Foo = & A & B & C;", "type_alias_declaration"},
+					{"A | B", "union_type", "& A & B & C", "intersection_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move when child index changes inside chain",
+				filename: "types.ts",
+				src:      "type Foo = A | B;\n",
+				dst:      "type Foo = | B | A | C;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B;", "type_alias_declaration", "type Foo = | B | A | C;", "type_alias_declaration"},
+					{"A | B", "union_type", "| B | A | C", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move across intermediate mixed operator",
+				filename: "types.ts",
+				src:      "type Foo = A | B;\n",
+				dst:      "type Foo = | (A & B) | C;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B;", "type_alias_declaration", "type Foo = | (A & B) | C;", "type_alias_declaration"},
+					{"A | B", "union_type", "| (A & B) | C", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move when intermediate chain node maps outside destination",
+				filename: "types.ts",
+				src:      "type Foo = A | B;\ntype Qux = X | Y;\n",
+				dst:      "type Foo = | A | B | C;\ntype Qux = X | Y;\n",
+				pairs: []pairSpec{
+					{"type Foo = A | B;", "type_alias_declaration", "type Foo = | A | B | C;", "type_alias_declaration"},
+					{"A | B", "union_type", "| A | B | C", "union_type"},
+					{"A", "type_identifier", "A", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move when nested descendant in sibling operand reorders",
+				filename: "types.ts",
+				src:      "type Foo = { x: T } | B;\n",
+				dst:      "type Foo = | { x: U } | B | T;\n",
+				pairs: []pairSpec{
+					{"type Foo = { x: T } | B;", "type_alias_declaration", "type Foo = | { x: U } | B | T;", "type_alias_declaration"},
+					{"{ x: T } | B", "union_type", "| { x: U } | B | T", "union_type"},
+					{"T", "type_identifier", "T", "type_identifier"},
+					{"B", "type_identifier", "B", "type_identifier"},
+				},
+				moveText: "B",
+				moveType: "type_identifier",
+				wantKeep: true,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				src := []byte(tc.src)
+				dst := []byte(tc.dst)
+				srcAST := mustParse(t, "src", src, tc.filename)
+				dstAST := mustParse(t, "dst", dst, tc.filename)
+
+				ms := engine.NewMapping()
+				var moveSrc, moveDst *treesitter.ASTNode
+				for _, p := range tc.pairs {
+					s := mustFind(t, p.text, srcAST, src, p.text, p.nodeType)
+					d := mustFind(t, p.dstText, dstAST, dst, p.dstText, p.dstType)
+					ms.Add(s, d)
+					if p.text == tc.moveText && p.nodeType == tc.moveType {
+						moveSrc, moveDst = s, d
+					}
+				}
+				if tc.name == "preserves move when intermediate chain node maps outside destination" {
+					// Add an inner mapped chain node in dst pointing outside srcUnion (to Bar's union).
+					srcOther := mustFind(t, "X | Y", srcAST, src, "X | Y", "union_type")
+					dstInner := mustFind(t, "| A | B", dstAST, dst, "| A | B", "union_type")
+					ms.Add(srcOther, dstInner)
+				}
+
+				es := actions.NewEditScript()
+				es.Add(actions.Action{Type: actions.Move, Node: moveSrc, DestNode: moveDst})
+				res := normalizeStationaryWrapperMoves(es, ms)
+				if tc.wantKeep {
+					if res.Size() != 1 || res.Actions()[0].Type != actions.Move {
+						t.Fatalf("expected Move for %q to be preserved, got %d actions: %+v", tc.moveText, res.Size(), res.Actions())
+					}
+					return
+				}
+				if res.Size() != 0 {
+					t.Fatalf("expected spurious move for %q to be dropped, got %d actions: %+v", tc.moveText, res.Size(), res.Actions())
+				}
+			})
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("TS leading-pipe union append drops spurious move", func(t *testing.T) {
+			cases := []struct {
+				name       string
+				oldLine    string
+				newLine    string
+				movedToken string
+			}{
+				{"two to three union", "type Foo = A | B;", "type Foo = | A | B | C;", "B"},
+				{"two to four union", "type Foo = A | B;", "type Foo = | A | B | C | D;", "B"},
+				{"three to four union", "type Foo = A | B | C;", "type Foo = | A | B | C | D;", "C"},
+				{"three to five union", "type Foo = A | B | C;", "type Foo = | A | B | C | D | E;", "C"},
+				{"reverse three to two union", "type Foo = | A | B | C;", "type Foo = A | B;", "B"},
+				{"two to three intersection", "type Foo = A & B;", "type Foo = & A & B & C;", "B"},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					src := []byte("export interface Header {\n  id: string;\n}\n\n" + tc.oldLine + "\n\nexport interface Footer {\n  done: boolean;\n}\n")
+					dst := []byte("export interface Header {\n  id: string;\n}\n\n" + tc.newLine + "\n\nexport interface Footer {\n  done: boolean;\n}\n")
+					srcAST := mustParse(t, "src", src, "types.ts")
+					dstAST := mustParse(t, "dst", dst, "types.ts")
+
+					part := engine.NewLinePartition(src, dst)
+					mr := engine.Match(srcAST, dstAST, src, dst, part)
+					if mr == nil || mr.Mappings == nil {
+						t.Fatal("Match returned nil")
+					}
+
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "Header", "Header")
+					testutil.AssertMappedTextQuery(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+						testutil.TextQuery{Text: "Foo", Type: "type_identifier", Occurrence: 1},
+						testutil.TextQuery{Text: "Foo", Type: "type_identifier", Occurrence: 1})
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "Footer", "Footer")
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "A", "A")
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), tc.movedToken, tc.movedToken)
+
+					es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+					res := Run(es, mr.Mappings, srcAST, dstAST)
+					if hasMoveForText(res, src, tc.movedToken) {
+						t.Fatalf("unexpected Move action for stationary operand %q in %s: %+v", tc.movedToken, tc.name, res.Actions())
+					}
+				})
+			}
+		})
+
+		t.Run("Rust leading-pipe or_pattern append drops spurious move", func(t *testing.T) {
+			src := []byte(`enum Kind {
+    A,
+    B,
+    C,
+}
+
+fn handle(x: Kind) -> usize {
+    let start = 1;
+    match x {
+        Kind::A | Kind::B => {}
+        _ => {}
+    }
+    let end = start + 1;
+    end
+}
+`)
+			dst := []byte(`enum Kind {
+    A,
+    B,
+    C,
+}
+
+fn handle(x: Kind) -> usize {
+    let start = 1;
+    match x {
+        | Kind::A | Kind::B | Kind::C => {}
+        _ => {}
+    }
+    let end = start + 1;
+    end
+}
+`)
+			srcAST := mustParse(t, "src", src, "lib.rs")
+			dstAST := mustParse(t, "dst", dst, "lib.rs")
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedTextQuery(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+				testutil.TextQuery{Text: "Kind", Type: "type_identifier", Occurrence: 1},
+				testutil.TextQuery{Text: "Kind", Type: "type_identifier", Occurrence: 1})
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "handle", "handle")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "let start = 1;", "let start = 1;")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "let end = start + 1;", "let end = start + 1;")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "Kind::A", "Kind::A")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "Kind::B", "Kind::B")
+
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			res := Run(es, mr.Mappings, srcAST, dstAST)
+			if hasMoveForText(res, src, "Kind::B") {
+				t.Fatalf("unexpected Move action for stationary operand Kind::B: %+v", res.Actions())
+			}
+		})
+
+		t.Run("Go binary chain extended on both ends drops spurious move", func(t *testing.T) {
+			src := []byte(`package main
+
+func check(a, b, c, d bool) bool {
+	init := true
+	res := a && b
+	return init && res
+}
+`)
+			dst := []byte(`package main
+
+func check(a, b, c, d bool) bool {
+	init := true
+	res := c && a && b && d
+	return init && res
+}
+`)
+			srcAST := mustParse(t, "src", src, "check.go")
+			dstAST := mustParse(t, "dst", dst, "check.go")
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "check", "check")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "init := true", "init := true")
+			testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), "return init && res", "return init && res")
+			testutil.AssertMappedTextQuery(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+				testutil.TextQuery{Text: "b", Occurrence: 2},
+				testutil.TextQuery{Text: "b", Occurrence: 2})
+
+			srcB, err := testutil.FindNodeByTextQuery(srcAST, src, testutil.TextQuery{Text: "b", Occurrence: 2})
+			if err != nil {
+				t.Fatalf("find operand b: %v", err)
+			}
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			res := Run(es, mr.Mappings, srcAST, dstAST)
+			if hasMoveForNode(res, srcB) {
+				t.Fatalf("unexpected Move action for stationary operand b: %+v", res.Actions())
+			}
+		})
+	})
+}
