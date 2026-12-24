@@ -71,6 +71,29 @@ func TestOGImageURL(t *testing.T) {
 	}
 }
 
+func TestCanonicalPageURL(t *testing.T) {
+	cases := []struct {
+		siteURL string
+		relPath string
+		want    string
+	}{
+		{"https://diffmantic.harshkapse.me", "", "https://diffmantic.harshkapse.me/"},
+		{"https://diffmantic.harshkapse.me/ ", "/", "https://diffmantic.harshkapse.me/"},
+		{"https://diffmantic.harshkapse.me", "index", "https://diffmantic.harshkapse.me/"},
+		{"https://diffmantic.harshkapse.me", "/index", "https://diffmantic.harshkapse.me/"},
+		{"https://diffmantic.harshkapse.me", "manual/index", "https://diffmantic.harshkapse.me/manual/"},
+		{"https://diffmantic.harshkapse.me", "guides/git", "https://diffmantic.harshkapse.me/guides/git"},
+		{"https://diffmantic.harshkapse.me", "guides/my-index", "https://diffmantic.harshkapse.me/guides/my-index"},
+		{"", "manual/index", ""},
+		{"  ", "guides/git", ""},
+	}
+	for _, tc := range cases {
+		if got := canonicalPageURL(tc.siteURL, tc.relPath); got != tc.want {
+			t.Errorf("canonicalPageURL(%q, %q) = %q, want %q", tc.siteURL, tc.relPath, got, tc.want)
+		}
+	}
+}
+
 var flagRegistrationMethods = map[string]bool{
 	"String": true, "StringP": true,
 	"Bool": true, "BoolP": true,
@@ -379,7 +402,7 @@ var rootCmd = &cobra.Command{
 	}
 	manualHTML := string(manualRaw)
 	for _, want := range []string{
-		`<link rel="canonical" href="https://diffmantic.harshkapse.me/manual/index.html">`,
+		`<link rel="canonical" href="https://diffmantic.harshkapse.me/manual/">`,
 		`<meta name="application-name" content="Diffmantic">`,
 		`<meta property="og:site_name" content="Diffmantic">`,
 		`<meta property="og:image" content="https://diffmantic.harshkapse.me/static/og-manual.png">`,
@@ -400,7 +423,7 @@ var rootCmd = &cobra.Command{
 	}
 	gitHTML := string(gitRaw)
 	for _, want := range []string{
-		`<link rel="canonical" href="https://diffmantic.harshkapse.me/manual/guides/git.html">`,
+		`<link rel="canonical" href="https://diffmantic.harshkapse.me/manual/guides/git">`,
 		`<meta property="og:image" content="https://diffmantic.harshkapse.me/static/og/guides/git.png">`,
 		`href="../../static/style.css"`,
 		`href="../../index.html"`,
@@ -423,8 +446,8 @@ var rootCmd = &cobra.Command{
 			file: "sitemap.xml",
 			want: []string{
 				`<loc>https://diffmantic.harshkapse.me/</loc>`,
-				`<loc>https://diffmantic.harshkapse.me/manual/index.html</loc>`,
-				`<loc>https://diffmantic.harshkapse.me/manual/guides/git.html</loc>`,
+				`<loc>https://diffmantic.harshkapse.me/manual/</loc>`,
+				`<loc>https://diffmantic.harshkapse.me/manual/guides/git</loc>`,
 			},
 		},
 		{
