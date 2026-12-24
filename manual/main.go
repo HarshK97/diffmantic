@@ -580,15 +580,21 @@ func ogImageURL(siteURL, relRoot, filename string) string {
 	return relRoot + "static/" + filename
 }
 
+// canonicalPageURL builds a clean URL from an extensionless slug, matching
+// Cloudflare Pages' trailing-slash redirects for index pages.
 func canonicalPageURL(siteURL, relPath string) string {
 	base := strings.TrimRight(strings.TrimSpace(siteURL), "/")
 	if base == "" {
 		return ""
 	}
-	if relPath == "" || relPath == "/" {
+	trimmed := strings.TrimLeft(relPath, "/")
+	if trimmed == "" || trimmed == "index" {
 		return base + "/"
 	}
-	return base + "/" + strings.TrimLeft(relPath, "/")
+	if dir, ok := strings.CutSuffix(trimmed, "/index"); ok {
+		return base + "/" + dir + "/"
+	}
+	return base + "/" + trimmed
 }
 
 func buildWebSiteSchema(canonicalURL string) (template.JS, error) {
@@ -701,7 +707,7 @@ func writePage(
 		SiteTitle:    manifest.Title,
 		Version:      manifest.Version,
 		RepoURL:      manifest.RepoURL,
-		CanonicalURL: canonicalPageURL(manifest.SiteURL, fullSlug+".html"),
+		CanonicalURL: canonicalPageURL(manifest.SiteURL, fullSlug),
 		OGImageURL:   ogImageURL(manifest.SiteURL, relRoot, page.OGFile),
 		PageTitle:    page.Title,
 		Description:  page.Description,
@@ -767,7 +773,7 @@ func writeSitemap(siteURL string, hasLanding bool, slugs []string, pagePrefix, o
 		b.WriteString("  <url><loc>" + html.EscapeString(base+"/") + "</loc></url>\n")
 	}
 	for _, slug := range slugs {
-		loc := base + "/" + pagePrefix + slug + ".html"
+		loc := canonicalPageURL(base, pagePrefix+slug)
 		b.WriteString("  <url><loc>" + html.EscapeString(loc) + "</loc></url>\n")
 	}
 	b.WriteString("</urlset>\n")
