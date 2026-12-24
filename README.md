@@ -14,7 +14,7 @@
     <a href="https://github.com/HarshK97/diffmantic/blob/main/go.mod"><img src="https://img.shields.io/badge/Go-1.25+-00ADD8?logo=go&logoColor=white" alt="Go Version"></a>
   </p>
   <p>
-    <a href="https://diffmantic.pages.dev/"><strong>Read the Manual &rarr;</strong></a>
+    <a href="https://diffmantic.harshkapse.me/"><strong>Read the Manual &rarr;</strong></a>
   </p>
 </div>
 
@@ -42,11 +42,10 @@ This installs the `diffm` binary to `~/.local/bin` (auto-detecting OS/arch and v
 ### Homebrew
 
 ```bash
-# Homebrew
 brew install HarshK97/tap/diffmantic
 ```
 
-For custom install directories, pinning a version, prebuilt binaries, building from source (Go 1.25+ and a C compiler), or uninstalling, see [Installation](https://diffmantic.pages.dev/manual/installation.html).
+For custom install directories, pinning a version, prebuilt binaries, building from source (Go 1.25+ and a C compiler), or uninstalling, see [Installation](https://diffmantic.harshkapse.me/manual/installation.html).
 
 ## Quick Start
 
@@ -58,7 +57,7 @@ git config --global pager.diff diffm   # Use diffm as your Git pager
 git diff | diffm              # Or pipe any Git patch stream directly
 ```
 
-Full documentation is in [the manual](https://diffmantic.pages.dev/manual/quick-start.html) and `diffm --help` ([CLI Flags & Environment](https://diffmantic.pages.dev/manual/cli-flags.html), [Output Formats](https://diffmantic.pages.dev/manual/output-formats.html), [Git Mode](https://diffmantic.pages.dev/manual/git-mode.html), [Git Integration](https://diffmantic.pages.dev/manual/git-integration.html)).
+Full documentation is in [the manual](https://diffmantic.harshkapse.me/manual/quick-start.html) and `diffm --help` ([CLI Flags & Environment](https://diffmantic.harshkapse.me/manual/cli-flags.html), [Output Formats](https://diffmantic.harshkapse.me/manual/output-formats.html), [Git Mode](https://diffmantic.harshkapse.me/manual/git-mode.html), [Git Integration](https://diffmantic.harshkapse.me/manual/git-integration.html)).
 
 ## Examples
 
@@ -92,7 +91,7 @@ Run `diffm` directly inside any repository or wire it into `pager.diff`, `pager.
 
 Go and Rust have the most real-world mileage so far; the other languages have full rule sets and test coverage, and edge-case reports are always welcome.
 
-Unsupported files and mismatched extensions automatically fall back to a weighted line diff. See [Supported Languages](https://diffmantic.pages.dev/manual/supported-languages.html) for the full extension list.
+Unsupported files and mismatched extensions automatically fall back to a weighted line diff. See [Supported Languages](https://diffmantic.harshkapse.me/manual/supported-languages.html) for the full extension list.
 
 ## Non-goals
 
@@ -101,17 +100,17 @@ Unsupported files and mismatched extensions automatically fall back to a weighte
 
 ## FAQ
 
-Questions on parse error tolerances, automatic line-diff fallbacks, suppressed whitespace shifts, merge conflicts, or JSON output are covered in [the FAQ](https://diffmantic.pages.dev/manual/faq.html).
+Questions on parse error tolerances, automatic line-diff fallbacks, suppressed whitespace shifts, merge conflicts, or JSON output are covered in [the FAQ](https://diffmantic.harshkapse.me/manual/faq.html).
 
 ## Editor Integrations
 
 ### Neovim
 
-[diffmantic.nvim](https://github.com/HarshK97/diffmantic.nvim) is the Neovim plugin that started this whole project. It currently ships with its own embedded alpha engine and is being migrated to use the `diffm` CLI as its backend via JSON output (see [Editors](https://diffmantic.pages.dev/manual/editors.html)).
+[diffmantic.nvim](https://github.com/HarshK97/diffmantic.nvim) is the Neovim plugin that started this whole project. It currently ships with its own embedded alpha engine and is being migrated to use the `diffm` CLI as its backend via JSON output (see [Editors](https://diffmantic.harshkapse.me/manual/editors.html)).
 
 ### VS Code
 
-Planned. `diffm -f json` (`--ui`, `--full`) already outputs a stable `v1` schema with AST actions, line alignment, and character highlight spans for editor backends (see [JSON Schema](https://diffmantic.pages.dev/manual/json-schema.html)).
+Planned. `diffm -f json` (`--ui`, `--full`) already outputs a stable `v1` schema with AST actions, line alignment, and character highlight spans for editor backends (see [JSON Schema](https://diffmantic.harshkapse.me/manual/json-schema.html)).
 
 ## License
 
