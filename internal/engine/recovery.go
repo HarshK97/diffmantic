@@ -1798,8 +1798,10 @@ func findUnwrappedDstExpressionCandidate(
 }
 
 // findBestExpressionMatch picks the descendant in compound that best matches
-// target by leaf overlap. It skips mapped nodes, rejects structural mismatches,
-// and boosts candidates that already share mapped nodes with target.
+// target by same-operator multiset Dice overlap. It skips mapped nodes,
+// rejects structural mismatches, enforces a per-chain minOverlap floor so
+// unwrapping doesn't drop shared leaves, and boosts candidates that already
+// share mapped nodes with target.
 func findBestExpressionMatch(
 	compound, target *treesitter.ASTNode,
 	r *rules.Rules,
@@ -1814,8 +1816,9 @@ func findBestExpressionMatch(
 	targetOp := getOperatorNode(target, r)
 	compoundOp := getOperatorNode(compound, r)
 
-	// Only unwrap compound expressions that actually have an operator.
-	if targetOp == nil || compoundOp == nil {
+	// Only unwrap compound expressions when target has a concrete operator
+	// and compound has an operator to inspect.
+	if targetOp == nil || targetOp.Label == "" || compoundOp == nil {
 		return nil
 	}
 
@@ -1826,48 +1829,86 @@ func findBestExpressionMatch(
 	}
 
 	targetLabels := target.LeafLabels()
+	totalTarget := sumLeafCounts(targetLabels)
+	scoreNode := func(node *treesitter.ASTNode, overlap, total int) float64 {
+		score := float64(2*overlap) / float64(total+totalTarget)
+		if commonFn(node) {
+			score += 10.0
+		}
+		return score
+	}
+	// Same operator on both sides: don't unwrap to a piece that drops leaves
+	// compound shares with target (e.g. don't pick c && a over (c && a) && b
+	// inside ((c && a) && b) && d).
+	rootMinOverlap := 0
 	var bestCandidate *treesitter.ASTNode
 	bestScore := 0.0
+	if targetOp.Label == compoundOp.Label {
+		compoundLabels := compound.LeafLabels()
+		rootMinOverlap = leafOverlap(compoundLabels, targetLabels)
+		if rootMinOverlap > 0 {
+			if totalC := sumLeafCounts(compoundLabels); totalC+totalTarget > 0 {
+				bestScore = scoreNode(compound, rootMinOverlap, totalC)
+			}
+		}
+	}
 
-	var search func(curr *treesitter.ASTNode)
-	search = func(curr *treesitter.ASTNode) {
+	var search func(curr *treesitter.ASTNode, minOverlap int)
+	search = func(curr *treesitter.ASTNode, minOverlap int) {
 		for _, d := range curr.Children {
 			if isExpressionUnwrapBoundary(d, r) {
 				continue
 			}
+			dOp := getOperatorNode(d, r)
+			isSameOp := dOp != nil && dOp.Label == targetOp.Label
+			childMin := minOverlap
 			if !hasFn(d) && typesMatchFn(d) {
 				if mismatchFn != nil && mismatchFn(d) {
 					continue
 				}
-				dOp := getOperatorNode(d, r)
-				if targetOp == nil || (dOp != nil && dOp.Label == targetOp.Label) {
+				if isSameOp {
 					dLabels := d.LeafLabels()
-					overlap := 0
-					totalD := 0
-					for k, vD := range dLabels {
-						totalD += vD
-						if vT, ok := targetLabels[k]; ok {
-							overlap += min(vD, vT)
-						}
+					overlap := leafOverlap(dLabels, targetLabels)
+					if childMin == 0 {
+						childMin = overlap
 					}
-					if overlap > 0 {
-						score := float64(overlap) / float64(max(totalD, len(targetLabels)))
-						if commonFn(d) {
-							score += 10.0
-						}
-						if score > bestScore {
-							bestScore = score
-							bestCandidate = d
+					if overlap > 0 && overlap >= minOverlap {
+						if totalD := sumLeafCounts(dLabels); totalD+totalTarget > 0 {
+							score := scoreNode(d, overlap, totalD)
+							if score > bestScore {
+								bestScore = score
+								bestCandidate = d
+							}
 						}
 					}
 				}
+			} else if isSameOp && childMin == 0 {
+				childMin = leafOverlap(d.LeafLabels(), targetLabels)
 			}
-			search(d)
+			search(d, childMin)
 		}
 	}
-	search(compound)
+	search(compound, rootMinOverlap)
 
 	return bestCandidate
+}
+
+func sumLeafCounts(labels map[string]int) int {
+	total := 0
+	for _, v := range labels {
+		total += v
+	}
+	return total
+}
+
+func leafOverlap(a, b map[string]int) int {
+	overlap := 0
+	for k, vA := range a {
+		if vB, ok := b[k]; ok {
+			overlap += min(vA, vB)
+		}
+	}
+	return overlap
 }
 
 // matchIntroducingKeywords pairs keywords like "else" or "catch" that sit

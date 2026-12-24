@@ -5194,3 +5194,301 @@ func TestCppStaticCastRawStringRecovery(t *testing.T) {
 		)
 	})
 }
+
+func TestSameOperatorChainMatch(t *testing.T) {
+	mustParse := func(t *testing.T, src []byte, filename string) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.Parse(src, filename)
+		if err != nil {
+			t.Fatalf("parse %s: %v", filename, err)
+		}
+		if ast.HasError || ast.ParseErrorCount > 0 {
+			t.Fatalf("unexpected parse errors in %s: %d", filename, ast.ParseErrorCount)
+		}
+		return ast
+	}
+	mustFind := func(t *testing.T, root *treesitter.ASTNode, src []byte, text string) *treesitter.ASTNode {
+		t.Helper()
+		node, err := testutil.FindNodeByText(root, src, text)
+		if err != nil {
+			t.Fatalf("find %q: %v", text, err)
+		}
+		return node
+	}
+	nodeText := func(src []byte, n *treesitter.ASTNode) string {
+		if n == nil {
+			return "<nil>"
+		}
+		return string(src[n.StartByte:n.EndByte])
+	}
+
+	t.Run("Unit", func(t *testing.T) {
+		pyOld := []byte("res = a and b\n")
+		pyNew := []byte("res = c and a and b and d\n")
+		srcTree := mustParse(t, pyOld, "test.py")
+		dstTree := mustParse(t, pyNew, "test.py")
+		r := rulesFor(srcTree)
+		target := mustFind(t, srcTree, pyOld, "a and b")
+		compound := mustFind(t, dstTree, pyNew, "c and a and b and d")
+		innerCAB := mustFind(t, dstTree, pyNew, "c and a and b")
+
+		if cand := findUnwrappedDstExpressionCandidate(target, compound, NewMapping(), r); cand != innerCAB {
+			t.Fatalf("findUnwrappedDstExpressionCandidate got %q, want %q", nodeText(pyNew, cand), nodeText(pyNew, innerCAB))
+		}
+		if srcCand := findUnwrappedExpressionCandidate(compound, target, NewMapping(), r); srcCand != innerCAB {
+			t.Fatalf("findUnwrappedExpressionCandidate got %q, want %q", nodeText(pyNew, srcCand), nodeText(pyNew, innerCAB))
+		}
+
+		// Valid same-operator sub-expression unwrapping: (c && d) && (a && b) vs a && b
+		goOld := []byte("package p\nfunc f(a, b bool) bool { return a && b }\n")
+		goNew := []byte("package p\nfunc f(a, b, c, d bool) bool { return (c && d) && (a && b) }\n")
+		goSrc := mustParse(t, goOld, "test.go")
+		goDst := mustParse(t, goNew, "test.go")
+		goR := rulesFor(goSrc)
+		goTarget := mustFind(t, goSrc, goOld, "a && b")
+		goCompound := mustFind(t, goDst, goNew, "(c && d) && (a && b)")
+		rightAB := mustFind(t, goDst, goNew, "a && b")
+
+		if got := findUnwrappedDstExpressionCandidate(goTarget, goCompound, NewMapping(), goR); got != rightAB {
+			t.Fatalf("findUnwrappedDstExpressionCandidate got %q, want %q", nodeText(goNew, got), nodeText(goNew, rightAB))
+		}
+
+		// Nested same-operator chain inside a different root operator: a && b inside (c && a && b && d) || e
+		nestNew := []byte("package p\nfunc f(a, b, c, d, e bool) bool { return (c && a && b && d) || e }\n")
+		nestDst := mustParse(t, nestNew, "test.go")
+		nestCompound := mustFind(t, nestDst, nestNew, "(c && a && b && d) || e")
+		nestCAB := mustFind(t, nestDst, nestNew, "c && a && b")
+		if got := findUnwrappedDstExpressionCandidate(goTarget, nestCompound, NewMapping(), goR); got != nestCAB {
+			t.Fatalf("nested chain unwrap got %q, want %q", nodeText(nestNew, got), nodeText(nestNew, nestCAB))
+		}
+
+		// Mapped nested same-op wrapper: even when the inner same-op node is skipped
+		// by hasFn(d), its overlap with target must seed childMin so descendants
+		// can't unwrap to c && a and drop b.
+		mappedNestNew := []byte("package p\nfunc f(a, b, c, d, e, f, g bool) bool { return ((c && a) && (d && e && f && b)) || g }\n")
+		mappedNestDst := mustParse(t, mappedNestNew, "test.go")
+		mappedNestCompound := mustFind(t, mappedNestDst, mappedNestNew, "((c && a) && (d && e && f && b)) || g")
+		mappedInner := mustFind(t, mappedNestDst, mappedNestNew, "(c && a) && (d && e && f && b)")
+		dummySrc := []byte("package p\nfunc g(x bool) bool { return x }\n")
+		dummyAST := mustParse(t, dummySrc, "dummy.go")
+		dummyNode := mustFind(t, dummyAST, dummySrc, "return x")
+		mMapped := NewMapping()
+		mMapped.Add(dummyNode, mappedInner)
+		if got := findUnwrappedDstExpressionCandidate(goTarget, mappedNestCompound, mMapped, goR); got != nil {
+			t.Fatalf("mapped nested same-op wrapper got %q, want nil", nodeText(mappedNestNew, got))
+		}
+
+		// Duplicate operands under a different root operator: (a && a) must not tie (a && a && a).
+		dupOld := []byte("package p\nfunc f(a bool) bool { return a && a && a }\n")
+		dupNew := []byte("package p\nfunc f(a bool) bool { return (a && a) || (a && a && a) }\n")
+		dupSrc := mustParse(t, dupOld, "test.go")
+		dupDst := mustParse(t, dupNew, "test.go")
+		dupTarget := mustFind(t, dupSrc, dupOld, "a && a && a")
+		dupCompound := mustFind(t, dupDst, dupNew, "(a && a) || (a && a && a)")
+		dupFull := mustFind(t, dupDst, dupNew, "a && a && a")
+		if got := findUnwrappedDstExpressionCandidate(dupTarget, dupCompound, NewMapping(), goR); got != dupFull {
+			t.Fatalf("duplicate operand unwrap got %q, want %q", nodeText(dupNew, got), nodeText(dupNew, dupFull))
+		}
+
+		// Right-associative chain: a ** b inside c ** a ** b ** d picks a ** b ** d,
+		// and keeps compound a ** b ** c over b ** c.
+		powOld := []byte("res = a ** b\n")
+		powNew := []byte("res = c ** a ** b ** d\n")
+		powSrc := mustParse(t, powOld, "pow.py")
+		powDst := mustParse(t, powNew, "pow.py")
+		powR := rulesFor(powSrc)
+		powTarget := mustFind(t, powSrc, powOld, "a ** b")
+		powCompound := mustFind(t, powDst, powNew, "c ** a ** b ** d")
+		powWant := mustFind(t, powDst, powNew, "a ** b ** d")
+		if got := findUnwrappedDstExpressionCandidate(powTarget, powCompound, NewMapping(), powR); got != powWant {
+			t.Fatalf("pow unwrap got %q, want %q", nodeText(powNew, got), nodeText(powNew, powWant))
+		}
+
+		powKeepSrc := []byte("res = a ** b ** c\n")
+		powKeepAST := mustParse(t, powKeepSrc, "pow.py")
+		powKeepCompound := mustFind(t, powKeepAST, powKeepSrc, "a ** b ** c")
+		if got := findUnwrappedDstExpressionCandidate(powTarget, powKeepCompound, NewMapping(), powR); got != nil {
+			t.Fatalf("pow keep compound got %q, want nil", nodeText(powKeepSrc, got))
+		}
+
+		// Asymmetric split: Dice alone would pick c and a (4/6 > 6/14), dropping b;
+		// minOverlap keeps compound mapped so both a and b survive.
+		asymNew := []byte("res = (c and a) and (d and e and f and b)\n")
+		asymDst := mustParse(t, asymNew, "test.py")
+		asymCompound := mustFind(t, asymDst, asymNew, "(c and a) and (d and e and f and b)")
+		if got := findUnwrappedDstExpressionCandidate(target, asymCompound, NewMapping(), r); got != nil {
+			t.Fatalf("asymmetric split got %q, want nil (keep compound)", nodeText(asymNew, got))
+		}
+
+		// Empty-label targetOp (3-child node whose middle child is non-leaf) must
+		// return nil early without traversing compound's children.
+		emptyOpSrc := []byte("def f():\n    a = 1\n    b = 2\n    c = 3\n")
+		emptyOpAST := mustParse(t, emptyOpSrc, "empty.py")
+		emptyOpTarget := mustFind(t, emptyOpAST, emptyOpSrc, "a = 1\n    b = 2\n    c = 3")
+		if op := getOperatorNode(emptyOpTarget, r); op == nil || op.Label != "" {
+			t.Fatalf("expected non-nil empty-label targetOp, got %v", op)
+		}
+		got := findBestExpressionMatch(
+			compound,
+			emptyOpTarget,
+			r,
+			func(*treesitter.ASTNode) bool { t.Fatal("unexpected traversal for empty targetOp"); return false },
+			func(*treesitter.ASTNode) bool { return true },
+			func(*treesitter.ASTNode) bool { return false },
+			nil,
+		)
+		if got != nil {
+			t.Fatalf("empty targetOp got %q, want nil", nodeText(pyNew, got))
+		}
+	})
+
+	t.Run("FullEngine", func(t *testing.T) {
+		type anchorPair struct{ src, dst string }
+		cases := []struct {
+			name    string
+			file    string
+			oldSrc  string
+			newSrc  string
+			oldExpr string
+			newExpr string
+			anchors []anchorPair
+		}{
+			{
+				name:    "PythonAnd",
+				file:    "test.py",
+				oldSrc:  "def check(a, b, c, d):\n    init = True\n    res = a and b\n    return init and res\n",
+				newSrc:  "def check(a, b, c, d):\n    init = True\n    res = c and a and b and d\n    return init and res\n",
+				oldExpr: "a and b",
+				newExpr: "c and a and b and d",
+				anchors: []anchorPair{
+					{"def check(a, b, c, d):", "def check(a, b, c, d):"},
+					{"init = True", "init = True"},
+					{"return init and res", "return init and res"},
+				},
+			},
+			{
+				name:    "PythonOr",
+				file:    "test.py",
+				oldSrc:  "def check(a, b, c, d):\n    init = True\n    res = a or b\n    return init and res\n",
+				newSrc:  "def check(a, b, c, d):\n    init = True\n    res = c or a or b or d\n    return init and res\n",
+				oldExpr: "a or b",
+				newExpr: "c or a or b or d",
+				anchors: []anchorPair{
+					{"def check(a, b, c, d):", "def check(a, b, c, d):"},
+					{"init = True", "init = True"},
+					{"return init and res", "return init and res"},
+				},
+			},
+			{
+				name:    "PythonBitAnd",
+				file:    "test.py",
+				oldSrc:  "def check(a, b, c, d):\n    init = True\n    res = a & b\n    return init and res\n",
+				newSrc:  "def check(a, b, c, d):\n    init = True\n    res = c & a & b & d\n    return init and res\n",
+				oldExpr: "a & b",
+				newExpr: "c & a & b & d",
+				anchors: []anchorPair{
+					{"def check(a, b, c, d):", "def check(a, b, c, d):"},
+					{"init = True", "init = True"},
+					{"return init and res", "return init and res"},
+				},
+			},
+			{
+				name:    "PythonBitOr",
+				file:    "test.py",
+				oldSrc:  "def check(a, b, c, d):\n    init = True\n    res = a | b\n    return init and res\n",
+				newSrc:  "def check(a, b, c, d):\n    init = True\n    res = c | a | b | d\n    return init and res\n",
+				oldExpr: "a | b",
+				newExpr: "c | a | b | d",
+				anchors: []anchorPair{
+					{"def check(a, b, c, d):", "def check(a, b, c, d):"},
+					{"init = True", "init = True"},
+					{"return init and res", "return init and res"},
+				},
+			},
+			{
+				name:    "PythonPow",
+				file:    "test.py",
+				oldSrc:  "def check(a, b, c, d):\n    init = True\n    res = a ** b\n    return init and res\n",
+				newSrc:  "def check(a, b, c, d):\n    init = True\n    res = c ** a ** b ** d\n    return init and res\n",
+				oldExpr: "a ** b",
+				newExpr: "c ** a ** b ** d",
+				anchors: []anchorPair{
+					{"def check(a, b, c, d):", "def check(a, b, c, d):"},
+					{"init = True", "init = True"},
+					{"return init and res", "return init and res"},
+				},
+			},
+			{
+				name:    "GoIfCondition",
+				file:    "test.go",
+				oldSrc:  "package p\n\nfunc check(a, b, c, d bool) bool {\n\tres := false\n\tif a && b {\n\t\tres = true\n\t}\n\treturn res\n}\n",
+				newSrc:  "package p\n\nfunc check(a, b, c, d bool) bool {\n\tres := false\n\tif c && a && b && d {\n\t\tres = true\n\t}\n\treturn res\n}\n",
+				oldExpr: "a && b",
+				newExpr: "c && a && b && d",
+				anchors: []anchorPair{
+					{"res := false", "res := false"},
+					{"return res", "return res"},
+				},
+			},
+			{
+				name:    "JSPowPlainAssign",
+				file:    "pow.js",
+				oldSrc:  "function pow_chain(a, b, c, d) {\n  let init = 1;\n  res = a ** b;\n  return init ** res;\n}\n",
+				newSrc:  "function pow_chain(a, b, c, d) {\n  let init = 1;\n  res = c ** a ** b ** d;\n  return init ** res;\n}\n",
+				oldExpr: "a ** b",
+				newExpr: "c ** a ** b ** d",
+				anchors: []anchorPair{
+					{"let init = 1;", "let init = 1;"},
+					{"return init ** res;", "return init ** res;"},
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				oldBytes := []byte(tc.oldSrc)
+				newBytes := []byte(tc.newSrc)
+				srcAST := mustParse(t, oldBytes, tc.file)
+				dstAST := mustParse(t, newBytes, tc.file)
+
+				r := rulesFor(srcAST)
+				if r == nil {
+					t.Fatal("rulesFor returned nil")
+				}
+				exprNode := mustFind(t, srcAST, oldBytes, tc.oldExpr)
+				if !r.IsExpression(exprNode.Type) {
+					t.Fatalf("expected expression node for %q, got %s", tc.oldExpr, exprNode.Type)
+				}
+				dstExpr := mustFind(t, dstAST, newBytes, tc.newExpr)
+
+				mr := Match(srcAST, dstAST, oldBytes, newBytes, NewLinePartition(oldBytes, newBytes))
+				if mr == nil || mr.Mappings == nil {
+					t.Fatal("Match returned nil mappings")
+				}
+				for _, a := range tc.anchors {
+					testutil.AssertMappedText(t, srcAST, dstAST, oldBytes, newBytes, mr.Mappings.Src(), a.src, a.dst)
+				}
+
+				// Target operands anchor inside dstExpr, not the prepended/appended operands or params.
+				foundOperands := 0
+				for _, d := range exprNode.Descendants() {
+					if !r.IsIdentifier(d.Type) {
+						continue
+					}
+					foundOperands++
+					mapped := mr.Mappings.Get(d)
+					if mapped == nil || mapped.Label != d.Label || !dstExpr.Contains(mapped) {
+						got := "<nil>"
+						if mapped != nil {
+							got = nodeText(newBytes, mapped) + " (" + mapped.Type + ")"
+						}
+						t.Errorf("operand %q mapped to %s, want %q inside %q", d.Label, got, d.Label, tc.newExpr)
+					}
+				}
+				if foundOperands == 0 {
+					t.Fatalf("no identifier operands found in %q", tc.oldExpr)
+				}
+			})
+		}
+	})
+}

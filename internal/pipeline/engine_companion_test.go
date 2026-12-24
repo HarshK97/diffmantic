@@ -6442,3 +6442,39 @@ func TestPipeline_TypeScriptLeadingPipeUnionType(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_SameOperatorChainMatch(t *testing.T) {
+	t.Run("PythonAnd", func(t *testing.T) {
+		src := "def check(a, b, c, d):\n    init = True\n    res = a and b\n    return init and res\n"
+		dst := "def check(a, b, c, d):\n    init = True\n    res = c and a and b and d\n    return init and res\n"
+
+		res, err := Run([]byte(src), []byte(dst), "old.py", "new.py", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights),
+			"def check(a, b, c, d):\n    init = True\n    res = <ins>c and</ins> a and b <ins>and d</ins>\n    return init and res\n",
+		)
+	})
+
+	t.Run("GoIfCondition", func(t *testing.T) {
+		src := "package p\n\nfunc check(a, b, c, d bool) bool {\n\tres := false\n\tif a && b {\n\t\tres = true\n\t}\n\treturn res\n}\n"
+		dst := "package p\n\nfunc check(a, b, c, d bool) bool {\n\tres := false\n\tif c && a && b && d {\n\t\tres = true\n\t}\n\treturn res\n}\n"
+
+		res, err := Run([]byte(src), []byte(dst), "old.go", "new.go", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights),
+			"package p\n\nfunc check(a, b, c, d bool) bool {\n\tres := false\n\tif <ins>c &&</ins> a && b <ins>&& d</ins> {\n\t\tres = true\n\t}\n\treturn res\n}\n",
+		)
+	})
+}
