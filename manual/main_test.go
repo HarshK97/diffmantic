@@ -58,8 +58,8 @@ func TestOGImageURL(t *testing.T) {
 		filename string
 		want     string
 	}{
-		{"https://diffmantic.pages.dev", "", "og-image.png", "https://diffmantic.pages.dev/static/og-image.png"},
-		{"https://diffmantic.pages.dev/ ", "../", "og-manual.png", "https://diffmantic.pages.dev/static/og-manual.png"},
+		{"https://diffmantic.harshkapse.me", "", "og-image.png", "https://diffmantic.harshkapse.me/static/og-image.png"},
+		{"https://diffmantic.harshkapse.me/ ", "../", "og-manual.png", "https://diffmantic.harshkapse.me/static/og-manual.png"},
 		{"", "", "og-image.png", "static/og-image.png"},
 		{"  ", "../", "og-manual.png", "../static/og-manual.png"},
 		{"", "../../", "og-manual.png", "../../static/og-manual.png"},
@@ -338,7 +338,7 @@ var rootCmd = &cobra.Command{
 	mustWrite(filepath.Join(inDir, "nav.json"), `{
 		"title": "diffm manual",
 		"repoUrl": "https://github.com/HarshK97/diffmantic",
-		"siteUrl": "https://diffmantic.pages.dev/",
+		"siteUrl": "https://diffmantic.harshkapse.me/",
 		"sections": [{"title": "Manual", "pages": ["index", "guides/git"]}]
 	}`)
 	mustWrite(filepath.Join(inDir, "templates", "landing.html"), `<link rel="canonical" href="{{.CanonicalURL}}"><meta name="application-name" content="{{.SiteName}}"><meta property="og:site_name" content="{{.SiteName}}">{{if .WebSiteSchema}}<script type="application/ld+json">{{.WebSiteSchema}}</script>{{end}}<meta property="og:image" content="{{.OGImageURL}}"><title>Landing</title><span class="v">{{.Version}}</span><code>{{.InstallCmd}}</code><a href="{{.ManualHref}}">Get started</a><a href="{{.RepoURL}}">Star</a>`)
@@ -359,11 +359,11 @@ var rootCmd = &cobra.Command{
 	}
 	landing := string(landingRaw)
 	for _, want := range []string{
-		`<link rel="canonical" href="https://diffmantic.pages.dev/">`,
+		`<link rel="canonical" href="https://diffmantic.harshkapse.me/">`,
 		`<meta name="application-name" content="Diffmantic">`,
 		`<meta property="og:site_name" content="Diffmantic">`,
-		`<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Diffmantic","alternateName":["diffmantic","diffm"],"url":"https://diffmantic.pages.dev/"}</script>`,
-		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-image.png">`,
+		`<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Diffmantic","alternateName":["diffmantic","diffm"],"url":"https://diffmantic.harshkapse.me/"}</script>`,
+		`<meta property="og:image" content="https://diffmantic.harshkapse.me/static/og-image.png">`,
 		`<span class="v">v0.18.0</span>`,
 		`<code>curl -fsSL https://raw.githubusercontent.com/HarshK97/diffmantic/main/install.sh | sh</code>`,
 		`href="manual/index.html"`,
@@ -379,10 +379,10 @@ var rootCmd = &cobra.Command{
 	}
 	manualHTML := string(manualRaw)
 	for _, want := range []string{
-		`<link rel="canonical" href="https://diffmantic.pages.dev/manual/index.html">`,
+		`<link rel="canonical" href="https://diffmantic.harshkapse.me/manual/index.html">`,
 		`<meta name="application-name" content="Diffmantic">`,
 		`<meta property="og:site_name" content="Diffmantic">`,
-		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og-manual.png">`,
+		`<meta property="og:image" content="https://diffmantic.harshkapse.me/static/og-manual.png">`,
 		`href="../static/style.css"`,
 		`href="../index.html"`,
 		`<span class="v">v0.18.0</span>`,
@@ -400,8 +400,8 @@ var rootCmd = &cobra.Command{
 	}
 	gitHTML := string(gitRaw)
 	for _, want := range []string{
-		`<link rel="canonical" href="https://diffmantic.pages.dev/manual/guides/git.html">`,
-		`<meta property="og:image" content="https://diffmantic.pages.dev/static/og/guides/git.png">`,
+		`<link rel="canonical" href="https://diffmantic.harshkapse.me/manual/guides/git.html">`,
+		`<meta property="og:image" content="https://diffmantic.harshkapse.me/static/og/guides/git.png">`,
 		`href="../../static/style.css"`,
 		`href="../../index.html"`,
 		`href="../index.html"`,
@@ -422,14 +422,14 @@ var rootCmd = &cobra.Command{
 		{
 			file: "sitemap.xml",
 			want: []string{
-				`<loc>https://diffmantic.pages.dev/</loc>`,
-				`<loc>https://diffmantic.pages.dev/manual/index.html</loc>`,
-				`<loc>https://diffmantic.pages.dev/manual/guides/git.html</loc>`,
+				`<loc>https://diffmantic.harshkapse.me/</loc>`,
+				`<loc>https://diffmantic.harshkapse.me/manual/index.html</loc>`,
+				`<loc>https://diffmantic.harshkapse.me/manual/guides/git.html</loc>`,
 			},
 		},
 		{
 			file: "robots.txt",
-			want: []string{`Allow: /`, `Sitemap: https://diffmantic.pages.dev/sitemap.xml`},
+			want: []string{`Allow: /`, `Sitemap: https://diffmantic.harshkapse.me/sitemap.xml`},
 		},
 		{
 			file: "_headers",
