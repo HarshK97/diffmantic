@@ -2842,3 +2842,44 @@ func TestPipeline_Postprocess_JSXAdjacentSiblingPropMove(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_Postprocess_StationaryLeadingOperatorAppend(t *testing.T) {
+	src := `export interface Header {
+  id: string;
+}
+
+type Foo = A | B;
+
+export interface Footer {
+  done: boolean;
+}
+`
+	dst := `export interface Header {
+  id: string;
+}
+
+type Foo = | A | B | C;
+
+export interface Footer {
+  done: boolean;
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "types.ts", "types.ts", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `export interface Header {
+  id: string;
+}
+
+type Foo = <ins>|</ins> A | B <ins>| C</ins>;
+
+export interface Footer {
+  done: boolean;
+}
+`)
+}
