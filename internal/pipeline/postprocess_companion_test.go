@@ -2883,3 +2883,84 @@ export interface Footer {
 }
 `)
 }
+
+func TestPipeline_Postprocess_RightAssocChainBothEnds(t *testing.T) {
+	cases := []struct {
+		name      string
+		filename  string
+		src       string
+		dst       string
+		wantLeft  string
+		wantRight string
+	}{
+		{
+			name:     "JS let **",
+			filename: "pow.js",
+			src: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = a ** b;
+  return init + res;
+}
+`,
+			dst: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = c ** a ** b ** d;
+  return init + res;
+}
+`,
+			wantLeft: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = a ** b;
+  return init + res;
+}
+`,
+			wantRight: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = <ins>c **</ins> a ** b <ins>** d</ins>;
+  return init + res;
+}
+`,
+		},
+		{
+			name:     "JS let ** reverse",
+			filename: "pow.js",
+			src: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = c ** a ** b ** d;
+  return init + res;
+}
+`,
+			dst: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = a ** b;
+  return init + res;
+}
+`,
+			wantLeft: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = <del>c **</del> a ** b <del>** d</del>;
+  return init + res;
+}
+`,
+			wantRight: `function pow_chain(a, b, c, d) {
+  let init = 1;
+  let res = a ** b;
+  return init + res;
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Run([]byte(tc.src), []byte(tc.dst), tc.filename, tc.filename, DiffOptions{
+				EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+			})
+			if err != nil {
+				t.Fatalf("Run failed: %v", err)
+			}
+			testutil.AssertTagged(t, tc.src, toTestSpans(res.Envelope.LeftHighlights), tc.wantLeft)
+			testutil.AssertTagged(t, tc.dst, toTestSpans(res.Envelope.RightHighlights), tc.wantRight)
+		})
+	}
+}
