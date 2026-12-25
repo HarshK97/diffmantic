@@ -355,8 +355,9 @@ func isReceiverMapped(n *treesitter.ASTNode, m map[*treesitter.ASTNode]*treesitt
 
 // suppressSurvivingContainers drops container delete/insert actions when direct children survived
 // and modified tokens already have their own actions, when all direct children are mapped with
-// moving/updated descendants, or when it's a 1:1 wrapper. Delimited containers and declarations
-// stay intact so delimiters and keywords remain highlighted.
+// moving/updated descendants, or when it's a transparent wrapper (including a 3-child operator
+// expression whose left, operator, and right children are all mapped). Delimited containers,
+// declarations, and selector-style nodes with stripped internal separators stay intact.
 func suppressSurvivingContainers(
 	actionMap, moved, updated map[*treesitter.ASTNode]*actions.Action,
 	targetMap map[*treesitter.ASTNode]*treesitter.ASTNode,
@@ -380,22 +381,32 @@ func suppressSurvivingContainers(
 		return false
 	}
 
-	for parent, act := range actionMap {
+	// Filter before sorting and visit containers top-down (start asc, end desc,
+	// pre-order ID asc) so suppressing an inner surviving container can't hide it
+	// from its outer parent's hasDescAction check via Go map iteration order.
+	parents := make([]*treesitter.ASTNode, 0, len(actionMap))
+	for parent := range actionMap {
 		r := rules.Get(parent.GetLanguage())
 		if len(parent.Children) == 0 || isDelimitedContainer(parent) || (r != nil && r.IsDeclaration(parent.Type) && !r.IsWrapper(parent.Type)) {
 			continue
 		}
+		parents = append(parents, parent)
+	}
+	slices.SortFunc(parents, func(a, b *treesitter.ASTNode) int {
+		return cmp.Or(
+			cmp.Compare(a.StartByte, b.StartByte),
+			cmp.Compare(b.EndByte, a.EndByte),
+			cmp.Compare(a.ID, b.ID),
+		)
+	})
+	for _, parent := range parents {
+		act := actionMap[parent]
+		r := rules.Get(parent.GetLanguage())
 		// If parent has leading or trailing syntax (e.g. keywords, semicolons, delimiters) outside its children, preserve it.
-		hasOuterSyntax := len(parent.Children) > 0 && (parent.StartByte < parent.Children[0].StartByte || parent.EndByte > parent.Children[len(parent.Children)-1].EndByte)
+		hasOuterSyntax := parent.StartByte < parent.Children[0].StartByte || parent.EndByte > parent.Children[len(parent.Children)-1].EndByte
 		if hasOuterSyntax {
 			continue
 		}
-		hasMapped := hasMappedChildOrWrapper(parent, targetMap, r) || isReceiverMapped(parent, targetMap)
-		desc := parent.Descendants()
-		hasDescAction := slices.ContainsFunc(desc, func(d *treesitter.ASTNode) bool {
-			childAct, ok := actionMap[d]
-			return ok && !suppressed[childAct]
-		})
 		allChildrenMapped := true
 		for _, child := range parent.Children {
 			if _, ok := targetMap[child]; !ok {
@@ -403,12 +414,29 @@ func suppressSurvivingContainers(
 				break
 			}
 		}
-		transparentWrapper := allChildrenMapped && (parent.IsScaffolding() || (len(parent.Children) == 1 &&
+		hasMappedOperatorChild := len(parent.Children) == 3 && r != nil && r.IsOperatorLiteral(parent.Children[1].Type)
+		transparentWrapper := allChildrenMapped && (parent.IsScaffolding() || hasMappedOperatorChild || (len(parent.Children) == 1 &&
 			parent.StartByte == parent.Children[0].StartByte &&
 			parent.EndByte == parent.Children[0].EndByte &&
 			parent.IsWrapper()))
-
-		if (hasMapped && hasDescAction) || transparentWrapper || (allChildrenMapped && slices.ContainsFunc(desc, hasMoveOrUpdate)) {
+		if transparentWrapper {
+			suppressed[act] = true
+			continue
+		}
+		hasMapped := hasMappedChildOrWrapper(parent, targetMap, r) || isReceiverMapped(parent, targetMap)
+		desc := parent.Descendants()
+		if allChildrenMapped && slices.ContainsFunc(desc, hasMoveOrUpdate) {
+			suppressed[act] = true
+			continue
+		}
+		if !hasMapped {
+			continue
+		}
+		hasDescAction := slices.ContainsFunc(desc, func(d *treesitter.ASTNode) bool {
+			childAct, ok := actionMap[d]
+			return ok && !suppressed[childAct]
+		})
+		if hasDescAction {
 			suppressed[act] = true
 		}
 	}

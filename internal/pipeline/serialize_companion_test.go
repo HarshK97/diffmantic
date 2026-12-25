@@ -3578,3 +3578,67 @@ func TestPipeline_RustTupleOrPatternLeadingPipe(t *testing.T) {
 		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.RightHighlights), oldSrc)
 	})
 }
+
+func TestPipeline_RustTriTupleOrPatternLeadingPipe(t *testing.T) {
+	// Adding or removing a leading '|' inside a 3-branch Rust tuple or_pattern must
+	// highlight only the '|', without false intra-line <mov> on Kind::B or Kind::C.
+	oldSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (Kind::A | Kind::B | Kind::C, n) = pair;
+    match pair {
+        (Kind::A | Kind::B | Kind::C, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+	newSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (| Kind::A | Kind::B | Kind::C, n) = pair;
+    match pair {
+        (| Kind::A | Kind::B | Kind::C, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+	opts := DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	}
+
+	t.Run("forward-add-leading-pipe", func(t *testing.T) {
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", opts)
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (<ins>|</ins> Kind::A | Kind::B | Kind::C, n) = pair;
+    match pair {
+        (<ins>|</ins> Kind::A | Kind::B | Kind::C, n) => n + tag,
+        _ => 0,
+    }
+}
+`)
+	})
+
+	t.Run("reverse-remove-leading-pipe", func(t *testing.T) {
+		res, err := Run([]byte(newSrc), []byte(oldSrc), "new.rs", "old.rs", opts)
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.LeftHighlights), `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (<del>|</del> Kind::A | Kind::B | Kind::C, n) = pair;
+    match pair {
+        (<del>|</del> Kind::A | Kind::B | Kind::C, n) => n + tag,
+        _ => 0,
+    }
+}
+`)
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.RightHighlights), oldSrc)
+	})
+}

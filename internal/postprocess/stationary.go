@@ -39,9 +39,17 @@ func findContainingStatement(n *treesitter.ASTNode, r *rules.Rules) *treesitter.
 	return nil
 }
 
+type subtreePair struct {
+	src, dst *treesitter.ASTNode
+}
+
+type mappedPayloadSpan struct {
+	src, dst *treesitter.ASTNode
+}
+
 // isStationaryMove reports whether a move stayed in place, accounting for transparent
 // wrappers, expression shifts, and container provenance.
-func isStationaryMove(node, dstNode *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules) bool {
+func isStationaryMove(node, dstNode *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, orderCache map[subtreePair][]mappedPayloadSpan) bool {
 	if node == nil || dstNode == nil || node.Parent == nil || dstNode.Parent == nil {
 		return false
 	}
@@ -103,7 +111,7 @@ func isStationaryMove(node, dstNode *treesitter.ASTNode, ms *engine.Mapping, r *
 		}
 	}
 
-	if isStationarySpineMove(node, dstNode, ms, r, sameLine) {
+	if isStationarySpineMove(node, dstNode, ms, r, sameLine, orderCache) {
 		return true
 	}
 
@@ -273,13 +281,14 @@ func normalizeStationaryWrapperMoves(es *actions.EditScript, ms *engine.Mapping)
 		return es
 	}
 
+	orderCache := make(map[subtreePair][]mappedPayloadSpan)
 	result := actions.NewEditScript()
 	for _, a := range es.Actions() {
 		if a.Type == actions.Move && a.Node != nil {
 			dstNode := cmp.Or(a.DestNode, ms.Src()[a.Node])
 			if dstNode != nil {
 				r := rules.Get(a.Node.GetLanguage())
-				if isStationaryMove(a.Node, dstNode, ms, r) {
+				if isStationaryMove(a.Node, dstNode, ms, r, orderCache) {
 					continue
 				}
 			}
@@ -1081,8 +1090,23 @@ func findNearestCommonMappedAncestor(src, dst *treesitter.ASTNode, ms *engine.Ma
 	if !sameScopeDeclaration(src, dst, ms, r) {
 		return nil, nil
 	}
-	srcDecl := src.EnclosingContainerDeclaration(r)
-	dstDecl := dst.EnclosingContainerDeclaration(r)
+	r = cmp.Or(r, rules.Get(src.GetLanguage()))
+	enclosingScopeBound := func(n *treesitter.ASTNode, isDst bool) *treesitter.ASTNode {
+		p := n.EnclosingContainerDeclaration(r)
+		for p != nil && r != nil && r.IsClosure(p.Type) {
+			mapped := ms.Has(p)
+			if isDst {
+				mapped = ms.HasDst(p)
+			}
+			if mapped {
+				break
+			}
+			p = p.EnclosingContainerDeclaration(r)
+		}
+		return p
+	}
+	srcDecl := enclosingScopeBound(src, false)
+	dstDecl := enclosingScopeBound(dst, true)
 
 	var srcMappedAncestorsBuf [16]*treesitter.ASTNode
 	srcMappedAncestors := srcMappedAncestorsBuf[:0]
@@ -1108,7 +1132,7 @@ func findNearestCommonMappedAncestor(src, dst *treesitter.ASTNode, ms *engine.Ma
 
 // isStationarySpineMove checks whether src and dst connect to a shared mapped ancestor
 // through wrappers or chained calls, without jumping across sibling branches.
-func isStationarySpineMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, sameLine bool) bool {
+func isStationarySpineMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, sameLine bool, orderCache map[subtreePair][]mappedPayloadSpan) bool {
 	if src == nil || dst == nil || ms == nil || src.Parent == nil || dst.Parent == nil {
 		return false
 	}
@@ -1181,7 +1205,7 @@ func isStationarySpineMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *
 		isMonotonicContainerChild(anchorSrc, anchorDst, childInAnchorSrc, childInAnchorDst, ms)
 
 	if isStationaryPos {
-		return true
+		return preservesMappedOrderInSubtree(src, dst, childInAnchorSrc, childInAnchorDst, ms, r, orderCache)
 	}
 
 	if !src.IsOpaque && (src.IsKeyword || (r != nil && r.IsKeyword(src.Type, src.Label))) && sameScopeDeclaration(anchorSrc, anchorDst, ms, r) {
@@ -1189,6 +1213,57 @@ func isStationarySpineMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *
 	}
 
 	return false
+}
+
+// preservesMappedOrderInSubtree reports whether (src, dst) kept its left-to-right
+// order relative to other surviving mapped nodes inside srcSubtree and dstSubtree.
+func preservesMappedOrderInSubtree(src, dst, srcSubtree, dstSubtree *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules, orderCache map[subtreePair][]mappedPayloadSpan) bool {
+	if src == nil || dst == nil || srcSubtree == nil || dstSubtree == nil || ms == nil {
+		return true
+	}
+	if srcSubtree == src && dstSubtree == dst {
+		return true
+	}
+	key := subtreePair{src: srcSubtree, dst: dstSubtree}
+	mapped, ok := orderCache[key]
+	if !ok {
+		r = cmp.Or(r, rules.Get(src.GetLanguage()))
+		var descendants []*treesitter.ASTNode
+		if srcSubtree.Index != nil && srcSubtree.PreSize > 0 {
+			descendants = srcSubtree.Index.Nodes[srcSubtree.ID+1 : srcSubtree.ID+srcSubtree.PreSize]
+		} else {
+			descendants = srcSubtree.Descendants()
+		}
+		for _, o := range descendants {
+			oDst, exists := ms.Src()[o]
+			if !exists || (oDst != dstSubtree && !dstSubtree.Contains(oDst)) {
+				continue
+			}
+			if len(o.Children) == 0 {
+				if !isPayloadLeaf(o, r) {
+					continue
+				}
+			} else if r != nil && (r.IsPunctuation(o.Type) || r.IsOperatorLiteral(o.Type) || r.IsComment(o.Type)) {
+				continue
+			}
+			mapped = append(mapped, mappedPayloadSpan{src: o, dst: oDst})
+		}
+		if orderCache != nil {
+			orderCache[key] = mapped
+		}
+	}
+	for _, m := range mapped {
+		if m.src == src || src.Contains(m.src) || m.src.Contains(src) {
+			continue
+		}
+		if m.dst == dst || dst.Contains(m.dst) || m.dst.Contains(dst) {
+			continue
+		}
+		if (src.StartByte < m.src.StartByte) != (dst.StartByte < m.dst.StartByte) {
+			return false
+		}
+	}
+	return true
 }
 
 // hasSpineControlChain checks whether any intermediate step on the spine is an if-else chain or clause.

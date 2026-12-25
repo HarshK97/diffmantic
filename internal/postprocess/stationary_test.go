@@ -6141,3 +6141,106 @@ func check(a, b, c, d bool) bool {
 		})
 	})
 }
+
+func TestRustTriTupleOrPatternStationary(t *testing.T) {
+	oldSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (Kind::A | Kind::B | Kind::C, n) = pair;
+    match pair {
+        (Kind::A | Kind::B | Kind::C, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+	newSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (| Kind::A | Kind::B | Kind::C, n) = pair;
+    match pair {
+        (| Kind::A | Kind::B | Kind::C, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+	swapNewSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (| Kind::A | Kind::C | Kind::B, n) = pair;
+    match pair {
+        (| Kind::A | Kind::C | Kind::B, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+
+	parseClean := func(t *testing.T, src, name string) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.Parse([]byte(src), name)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		if ast.HasError || ast.ParseErrorCount > 0 {
+			t.Fatalf("%s has parse errors: %d", name, ast.ParseErrorCount)
+		}
+		return ast
+	}
+
+	t.Run("FullEngine", func(t *testing.T) {
+		assertTriTupleOrPattern := func(t *testing.T, src, dst string, wantPipeAction actions.ActionType) {
+			t.Helper()
+			srcAST := parseClean(t, src, "src.rs")
+			dstAST := parseClean(t, dst, "dst.rs")
+
+			part := engine.NewLinePartition([]byte(src), []byte(dst))
+			mr := engine.Match(srcAST, dstAST, []byte(src), []byte(dst), part)
+			ms := mr.Mappings
+
+			testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), ms.Src(),
+				"fn classify", "fn classify", "function_item",
+			)
+			testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), ms.Src(),
+				"let tag = 0;", "let tag = 0;", "let_declaration",
+			)
+
+			es := actions.GenerateEditScript(srcAST, dstAST, ms)
+			postprocessed := Run(es, ms, srcAST, dstAST)
+
+			pipeCount := 0
+			for _, a := range postprocessed.Actions() {
+				if a.Type == actions.Move {
+					t.Errorf("got unexpected Move action for stationary 3-branch tuple or_pattern: %+v", a)
+				}
+				if a.Type == wantPipeAction && a.Node != nil && a.Node.Label == "|" {
+					pipeCount++
+				}
+			}
+			if pipeCount != 2 {
+				t.Errorf("got %d %v '|' actions, want 2 (actions=%+v)", pipeCount, wantPipeAction, postprocessed.Actions())
+			}
+		}
+
+		t.Run("forward-add-leading-pipe", func(t *testing.T) {
+			assertTriTupleOrPattern(t, oldSrc, newSrc, actions.Insert)
+		})
+		t.Run("reverse-remove-leading-pipe", func(t *testing.T) {
+			assertTriTupleOrPattern(t, newSrc, oldSrc, actions.Delete)
+		})
+		t.Run("swap-with-leading-pipe-preserves-moves", func(t *testing.T) {
+			srcAST := parseClean(t, oldSrc, "src.rs")
+			dstAST := parseClean(t, swapNewSrc, "dst.rs")
+
+			part := engine.NewLinePartition([]byte(oldSrc), []byte(swapNewSrc))
+			mr := engine.Match(srcAST, dstAST, []byte(oldSrc), []byte(swapNewSrc), part)
+			postprocessed := Run(actions.GenerateEditScript(srcAST, dstAST, mr.Mappings), mr.Mappings, srcAST, dstAST)
+
+			foundSwapMove := slices.ContainsFunc(postprocessed.Actions(), func(a actions.Action) bool {
+				if a.Type != actions.Move || a.Node == nil {
+					return false
+				}
+				txt := oldSrc[a.Node.StartByte:a.Node.EndByte]
+				return txt == "Kind::B" || txt == "Kind::C"
+			})
+			if !foundSwapMove {
+				t.Fatalf("expected Move action when Kind::B and Kind::C swap order, got actions=%+v", postprocessed.Actions())
+			}
+		})
+	})
+}
