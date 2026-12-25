@@ -85,6 +85,7 @@ var rustRules = &Rules{
 		"field_initializer_list",
 		"match_block",
 		"match_arm",
+		"or_pattern",
 		"if_expression",
 		"else_clause",
 		"while_expression",

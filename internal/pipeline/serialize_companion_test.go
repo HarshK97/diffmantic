@@ -3514,3 +3514,67 @@ func TestRustStructLiteralOfClosures_AssertTagged(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_RustTupleOrPatternLeadingPipe(t *testing.T) {
+	// tree-sitter-rust parses (| A | B, n) inside a tuple_pattern as a closure_expression,
+	// so the unmapped or_pattern must drop its delete/insert and leave only '|' highlighted.
+	oldSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (Kind::A | Kind::B, n) = pair;
+    match pair {
+        (Kind::A | Kind::B, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+	newSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (| Kind::A | Kind::B, n) = pair;
+    match pair {
+        (| Kind::A | Kind::B, n) => n + tag,
+        _ => 0,
+    }
+}
+`
+	opts := DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+			IncludeAlignment:  true,
+		},
+	}
+
+	t.Run("forward-add-leading-pipe", func(t *testing.T) {
+		res, err := Run([]byte(oldSrc), []byte(newSrc), "old.rs", "new.rs", opts)
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (<ins>|</ins> Kind::A | Kind::B, n) = pair;
+    match pair {
+        (<ins>|</ins> Kind::A | Kind::B, n) => n + tag,
+        _ => 0,
+    }
+}
+`)
+	})
+
+	t.Run("reverse-remove-leading-pipe", func(t *testing.T) {
+		res, err := Run([]byte(newSrc), []byte(oldSrc), "new.rs", "old.rs", opts)
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.LeftHighlights), `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (<del>|</del> Kind::A | Kind::B, n) = pair;
+    match pair {
+        (<del>|</del> Kind::A | Kind::B, n) => n + tag,
+        _ => 0,
+    }
+}
+`)
+		testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.RightHighlights), oldSrc)
+	})
+}
