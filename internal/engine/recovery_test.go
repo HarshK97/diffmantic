@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/HarshK97/diffmantic/internal/testutil"
@@ -5311,6 +5312,51 @@ func TestSameOperatorChainMatch(t *testing.T) {
 			t.Fatalf("pow keep compound got %q, want nil", nodeText(powKeepSrc, got))
 		}
 
+		// Rename+insert: keep the compound so Dice doesn't pick the shorter prefix c and a and drop b_renamed.
+		renameNew := []byte("res = c and a and b_renamed\n")
+		renameDst := mustParse(t, renameNew, "rename.py")
+		renameCompound := mustFind(t, renameDst, renameNew, "c and a and b_renamed")
+		if got := findUnwrappedDstExpressionCandidate(target, renameCompound, NewMapping(), r); got != nil {
+			t.Fatalf("rename+insert unwrap got %q, want nil (keep compound)", nodeText(renameNew, got))
+		}
+
+		// Parens don't have an operator, so the partial-chain block should still hold inside them.
+		parenNew := []byte("res = (c and a) and b_renamed\n")
+		parenDst := mustParse(t, parenNew, "paren.py")
+		parenCompound := mustFind(t, parenDst, parenNew, "(c and a) and b_renamed")
+		if got := findUnwrappedDstExpressionCandidate(target, parenCompound, NewMapping(), r); got != nil {
+			t.Fatalf("parenthesized rename+insert unwrap got %q, want nil", nodeText(parenNew, got))
+		}
+
+		// Unary negation under a partial same-op chain must not reset the block.
+		negNew := []byte("package p\nfunc f(a, b, c bool) bool { return !(c && a) && b_renamed }\n")
+		negDst := mustParse(t, negNew, "neg.go")
+		negCompound := mustFind(t, negDst, negNew, "!(c && a) && b_renamed")
+		if got := findUnwrappedDstExpressionCandidate(goTarget, negCompound, NewMapping(), goR); got != nil {
+			t.Fatalf("negated partial chain unwrap got %q, want nil", nodeText(negNew, got))
+		}
+
+		// Under ||, pick the whole partial && chain instead of trimming to c && a.
+		partialNestNew := []byte("package p\nfunc f(a, b, c, e bool) bool { return (c && a && b_renamed) || e }\n")
+		partialNestDst := mustParse(t, partialNestNew, "nest.go")
+		partialNestCompound := mustFind(t, partialNestDst, partialNestNew, "(c && a && b_renamed) || e")
+		partialNestFull := mustFind(t, partialNestDst, partialNestNew, "c && a && b_renamed")
+		if got := findUnwrappedDstExpressionCandidate(goTarget, partialNestCompound, NewMapping(), goR); got != partialNestFull {
+			t.Fatalf("nested partial chain unwrap got %q, want %q", nodeText(partialNestNew, got), nodeText(partialNestNew, partialNestFull))
+		}
+
+		// Exact sibling under a different root operator still beats a partial sibling.
+		exactSibNew := []byte("package p\nfunc f(a, b, c bool) bool { return (c && a && b_renamed) || (a && b) }\n")
+		exactSibDst := mustParse(t, exactSibNew, "exact.go")
+		exactSibCompound := mustFind(t, exactSibDst, exactSibNew, "(c && a && b_renamed) || (a && b)")
+		exactSibWant, err := testutil.FindNodeByTextQuery(exactSibDst, exactSibNew, testutil.TextQuery{Text: "a && b", Occurrence: 2})
+		if err != nil {
+			t.Fatalf("find exact sibling %q: %v", "a && b", err)
+		}
+		if got := findUnwrappedDstExpressionCandidate(goTarget, exactSibCompound, NewMapping(), goR); got != exactSibWant {
+			t.Fatalf("exact sibling unwrap got %q, want %q", nodeText(exactSibNew, got), nodeText(exactSibNew, exactSibWant))
+		}
+
 		// Asymmetric split: Dice alone would pick c and a (4/6 > 6/14), dropping b;
 		// minOverlap keeps compound mapped so both a and b survive.
 		asymNew := []byte("res = (c and a) and (d and e and f and b)\n")
@@ -5345,13 +5391,14 @@ func TestSameOperatorChainMatch(t *testing.T) {
 	t.Run("FullEngine", func(t *testing.T) {
 		type anchorPair struct{ src, dst string }
 		cases := []struct {
-			name    string
-			file    string
-			oldSrc  string
-			newSrc  string
-			oldExpr string
-			newExpr string
-			anchors []anchorPair
+			name         string
+			file         string
+			oldSrc       string
+			newSrc       string
+			oldExpr      string
+			newExpr      string
+			keepOperands []string
+			anchors      []anchorPair
 		}{
 			{
 				name:    "PythonAnd",
@@ -5442,6 +5489,33 @@ func TestSameOperatorChainMatch(t *testing.T) {
 					{"return init ** res;", "return init ** res;"},
 				},
 			},
+			{
+				name:         "PythonRenameInsert",
+				file:         "test.py",
+				oldSrc:       "def check(a, b, c):\n    init = True\n    res = a and b\n    return init and res\n",
+				newSrc:       "def check(a, b, c):\n    init = True\n    res = c and a and b_renamed\n    return init and res\n",
+				oldExpr:      "a and b",
+				newExpr:      "c and a and b_renamed",
+				keepOperands: []string{"a"},
+				anchors: []anchorPair{
+					{"def check(a, b, c):", "def check(a, b, c):"},
+					{"init = True", "init = True"},
+					{"return init and res", "return init and res"},
+				},
+			},
+			{
+				name:         "GoIfRenameInsert",
+				file:         "test.go",
+				oldSrc:       "package p\n\nfunc check(a, b, c bool) bool {\n\tres := false\n\tif a && b {\n\t\tres = true\n\t}\n\treturn res\n}\n",
+				newSrc:       "package p\n\nfunc check(a, b, c bool) bool {\n\tres := false\n\tif c && a && b_renamed {\n\t\tres = true\n\t}\n\treturn res\n}\n",
+				oldExpr:      "a && b",
+				newExpr:      "c && a && b_renamed",
+				keepOperands: []string{"a"},
+				anchors: []anchorPair{
+					{"res := false", "res := false"},
+					{"return res", "return res"},
+				},
+			},
 		}
 
 		for _, tc := range cases {
@@ -5473,6 +5547,9 @@ func TestSameOperatorChainMatch(t *testing.T) {
 				foundOperands := 0
 				for _, d := range exprNode.Descendants() {
 					if !r.IsIdentifier(d.Type) {
+						continue
+					}
+					if len(tc.keepOperands) > 0 && !slices.Contains(tc.keepOperands, d.Label) {
 						continue
 					}
 					foundOperands++

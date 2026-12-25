@@ -1799,9 +1799,9 @@ func findUnwrappedDstExpressionCandidate(
 
 // findBestExpressionMatch picks the descendant in compound that best matches
 // target by same-operator multiset Dice overlap. It skips mapped nodes,
-// rejects structural mismatches, enforces a per-chain minOverlap floor so
-// unwrapping doesn't drop shared leaves, and boosts candidates that already
-// share mapped nodes with target.
+// rejects structural mismatches, enforces a per-chain minOverlap floor, stops
+// descending into same-operator descendants of a partial chain that doesn't
+// cover all target leaves, and boosts candidates sharing mapped nodes.
 func findBestExpressionMatch(
 	compound, target *treesitter.ASTNode,
 	r *rules.Rules,
@@ -1841,11 +1841,13 @@ func findBestExpressionMatch(
 	// compound shares with target (e.g. don't pick c && a over (c && a) && b
 	// inside ((c && a) && b) && d).
 	rootMinOverlap := 0
+	rootBlockSameOp := false
 	var bestCandidate *treesitter.ASTNode
 	bestScore := 0.0
 	if targetOp.Label == compoundOp.Label {
 		compoundLabels := compound.LeafLabels()
 		rootMinOverlap = leafOverlap(compoundLabels, targetLabels)
+		rootBlockSameOp = rootMinOverlap < totalTarget
 		if rootMinOverlap > 0 {
 			if totalC := sumLeafCounts(compoundLabels); totalC+totalTarget > 0 {
 				bestScore = scoreNode(compound, rootMinOverlap, totalC)
@@ -1853,42 +1855,44 @@ func findBestExpressionMatch(
 		}
 	}
 
-	var search func(curr *treesitter.ASTNode, minOverlap int)
-	search = func(curr *treesitter.ASTNode, minOverlap int) {
+	var search func(curr *treesitter.ASTNode, minOverlap int, blockSameOp bool)
+	search = func(curr *treesitter.ASTNode, minOverlap int, blockSameOp bool) {
 		for _, d := range curr.Children {
 			if isExpressionUnwrapBoundary(d, r) {
 				continue
 			}
 			dOp := getOperatorNode(d, r)
 			isSameOp := dOp != nil && dOp.Label == targetOp.Label
+			if isSameOp && blockSameOp {
+				continue
+			}
+			eligible := !hasFn(d) && typesMatchFn(d)
+			if eligible && mismatchFn != nil && mismatchFn(d) {
+				continue
+			}
 			childMin := minOverlap
-			if !hasFn(d) && typesMatchFn(d) {
-				if mismatchFn != nil && mismatchFn(d) {
-					continue
+			childBlock := blockSameOp
+			if isSameOp {
+				dLabels := d.LeafLabels()
+				overlap := leafOverlap(dLabels, targetLabels)
+				if childMin == 0 {
+					childMin = overlap
 				}
-				if isSameOp {
-					dLabels := d.LeafLabels()
-					overlap := leafOverlap(dLabels, targetLabels)
-					if childMin == 0 {
-						childMin = overlap
-					}
-					if overlap > 0 && overlap >= minOverlap {
-						if totalD := sumLeafCounts(dLabels); totalD+totalTarget > 0 {
-							score := scoreNode(d, overlap, totalD)
-							if score > bestScore {
-								bestScore = score
-								bestCandidate = d
-							}
+				childBlock = overlap < totalTarget
+				if eligible && overlap > 0 && overlap >= minOverlap {
+					if totalD := sumLeafCounts(dLabels); totalD+totalTarget > 0 {
+						score := scoreNode(d, overlap, totalD)
+						if score > bestScore {
+							bestScore = score
+							bestCandidate = d
 						}
 					}
 				}
-			} else if isSameOp && childMin == 0 {
-				childMin = leafOverlap(d.LeafLabels(), targetLabels)
 			}
-			search(d, childMin)
+			search(d, childMin, childBlock)
 		}
 	}
-	search(compound, rootMinOverlap)
+	search(compound, rootMinOverlap, rootBlockSameOp)
 
 	return bestCandidate
 }

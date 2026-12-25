@@ -6477,4 +6477,23 @@ func TestPipeline_SameOperatorChainMatch(t *testing.T) {
 			"package p\n\nfunc check(a, b, c, d bool) bool {\n\tres := false\n\tif <ins>c &&</ins> a && b <ins>&& d</ins> {\n\t\tres = true\n\t}\n\treturn res\n}\n",
 		)
 	})
+
+	t.Run("PythonRenameInsert", func(t *testing.T) {
+		src := "def check(a, b, c):\n    init = True\n    res = a and b\n    return init and res\n"
+		dst := "def check(a, b, c):\n    init = True\n    res = c and a and b_renamed\n    return init and res\n"
+
+		res, err := Run([]byte(src), []byte(dst), "old.py", "new.py", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights),
+			"def check(a, b, c):\n    init = True\n    res = a and <upd>b</upd>\n    return init and res\n",
+		)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights),
+			"def check(a, b, c):\n    init = True\n    res = <ins>c and</ins> a and <upd>b_renamed</upd>\n    return init and res\n",
+		)
+	})
 }
