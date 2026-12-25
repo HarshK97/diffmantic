@@ -129,6 +129,193 @@ func TestGetChangedFiles(t *testing.T) {
 	if refFiles[0].Path != "hello.go" {
 		t.Errorf("expected changed file 'hello.go', got %q", refFiles[0].Path)
 	}
+	if !IsNullOID(refFiles[0].OldOID) {
+		t.Errorf("expected null OldOID for added file, got %q", refFiles[0].OldOID)
+	}
+	if refFiles[0].NewOID == "" || IsNullOID(refFiles[0].NewOID) {
+		t.Errorf("expected non-null NewOID for added file, got %q", refFiles[0].NewOID)
+	}
+}
+
+func TestGetChangedFiles_RenameBinaryAndBatchByOID(t *testing.T) {
+	tempDir := t.TempDir()
+	execGit := func(args ...string) {
+		t.Helper()
+		if _, err := RunGit(tempDir, args...); err != nil {
+			t.Fatalf("git %v failed: %v", args, err)
+		}
+	}
+	execGit("init", "-b", "main")
+	execGit("config", "user.email", "t@test.com")
+	execGit("config", "user.name", "test")
+	execGit("config", "commit.gpgsign", "false")
+
+	if err := os.WriteFile(filepath.Join(tempDir, "old name.txt"), []byte("line1\nline2\nline3\nline4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "bin_old.dat"), []byte{0x00, 0x01, 0x02, 0x03, 0x04, 0x05}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "keep.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit("add", ".")
+	execGit("commit", "-m", "c1")
+
+	renamedName := "new \"name\".txt"
+	if runtime.GOOS == "windows" {
+		renamedName = "new café.txt"
+	}
+	if err := os.Rename(filepath.Join(tempDir, "old name.txt"), filepath.Join(tempDir, renamedName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(tempDir, "bin_old.dat"), filepath.Join(tempDir, "bin_new.dat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "keep.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "added.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execGit("add", "-A")
+	execGit("commit", "-m", "c2")
+
+	files, err := GetChangedFiles(tempDir, "HEAD~1", "HEAD", "")
+	if err != nil {
+		t.Fatalf("GetChangedFiles failed: %v", err)
+	}
+	byPath := make(map[string]GitFile, len(files))
+	for _, f := range files {
+		byPath[f.Path] = f
+	}
+
+	renamed, ok := byPath[renamedName]
+	if !ok || renamed.OldPath != "old name.txt" || renamed.IsBinary {
+		t.Fatalf("unexpected renamed text entry: %+v (found=%v)", renamed, ok)
+	}
+	binRenamed, ok := byPath["bin_new.dat"]
+	if !ok || binRenamed.OldPath != "bin_old.dat" || !binRenamed.IsBinary {
+		t.Fatalf("unexpected renamed binary entry: %+v (found=%v)", binRenamed, ok)
+	}
+	added, ok := byPath["added.txt"]
+	if !ok || !IsNullOID(added.OldOID) || IsNullOID(added.NewOID) {
+		t.Fatalf("unexpected added entry: %+v (found=%v)", added, ok)
+	}
+	kept, ok := byPath["keep.txt"]
+	if !ok || kept.OldOID == "" || kept.NewOID == "" || kept.OldOID == kept.NewOID {
+		t.Fatalf("unexpected modified entry: %+v (found=%v)", kept, ok)
+	}
+
+	filtered, err := GetChangedFiles(tempDir, "HEAD~1", "HEAD", "keep.txt")
+	if err != nil {
+		t.Fatalf("GetChangedFiles with pathFilter failed: %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].Path != "keep.txt" {
+		t.Fatalf("expected only keep.txt from pathFilter, got %+v", filtered)
+	}
+
+	// Fetch by OID directly (including null OID for added file's old side).
+	reqs := []BlobRequest{
+		{Path: kept.Path, Revision: "HEAD~1", OID: kept.OldOID},
+		{Path: kept.Path, Revision: "HEAD", OID: kept.NewOID},
+		{Path: added.Path, Revision: "HEAD~1", OID: added.OldOID},
+		{Path: added.Path, Revision: "HEAD", OID: added.NewOID},
+	}
+	batch, err := GetBatchContent(tempDir, reqs)
+	if err != nil {
+		t.Fatalf("GetBatchContent by OID failed: %v", err)
+	}
+	if string(batch[reqs[0]]) != "v1\n" || string(batch[reqs[1]]) != "v2\n" {
+		t.Errorf("unexpected keep.txt blobs: old=%q new=%q", string(batch[reqs[0]]), string(batch[reqs[1]]))
+	}
+	if batch[reqs[2]] != nil || string(batch[reqs[3]]) != "new\n" {
+		t.Errorf("unexpected added.txt blobs: old=%v new=%q", batch[reqs[2]], string(batch[reqs[3]]))
+	}
+
+	// Single-ref working tree diff should report null NewOID and read working tree from disk.
+	if err := os.WriteFile(filepath.Join(tempDir, "keep.txt"), []byte("v3-worktree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtFiles, err := GetChangedFiles(tempDir, "HEAD", "", "")
+	if err != nil {
+		t.Fatalf("GetChangedFiles(HEAD, '') failed: %v", err)
+	}
+	if len(wtFiles) != 1 || wtFiles[0].Path != "keep.txt" || IsNullOID(wtFiles[0].OldOID) || !IsNullOID(wtFiles[0].NewOID) {
+		t.Fatalf("unexpected worktree diff entry: %+v", wtFiles)
+	}
+	wtReqs := []BlobRequest{
+		{Path: wtFiles[0].Path, Revision: "HEAD", OID: wtFiles[0].OldOID},
+		{Path: wtFiles[0].Path, Revision: "", OID: wtFiles[0].NewOID},
+	}
+	wtBatch, err := GetBatchContent(tempDir, wtReqs)
+	if err != nil {
+		t.Fatalf("GetBatchContent worktree failed: %v", err)
+	}
+	if string(wtBatch[wtReqs[0]]) != "v2\n" || string(wtBatch[wtReqs[1]]) != "v3-worktree\n" {
+		t.Errorf("unexpected worktree blobs: old=%q new=%q", string(wtBatch[wtReqs[0]]), string(wtBatch[wtReqs[1]]))
+	}
+
+	// Subdirectory calls with diff.relative=true should still resolve OIDs and worktree files cleanly.
+	execGit("config", "diff.relative", "true")
+	subDir := filepath.Join(tempDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	subFiles, err := GetChangedFiles(subDir, "HEAD~1", "HEAD", "")
+	if err != nil {
+		t.Fatalf("GetChangedFiles from subdir failed: %v", err)
+	}
+	if len(subFiles) != 4 {
+		t.Fatalf("expected 4 repo-root files from subdir with diff.relative=true, got %d: %+v", len(subFiles), subFiles)
+	}
+	subWtFiles, err := GetChangedFiles(subDir, "HEAD", "", "")
+	if err != nil {
+		t.Fatalf("GetChangedFiles(HEAD, '') from subdir failed: %v", err)
+	}
+	subWtReqs := []BlobRequest{
+		{Path: subWtFiles[0].Path, Revision: "HEAD", OID: subWtFiles[0].OldOID},
+		{Path: subWtFiles[0].Path, Revision: "", OID: subWtFiles[0].NewOID},
+	}
+	subWtBatch, err := GetBatchContent(subDir, subWtReqs)
+	if err != nil {
+		t.Fatalf("GetBatchContent worktree from subdir failed: %v", err)
+	}
+	if string(subWtBatch[subWtReqs[0]]) != "v2\n" || string(subWtBatch[subWtReqs[1]]) != "v3-worktree\n" {
+		t.Errorf("unexpected subdir worktree blobs: old=%q new=%q", string(subWtBatch[subWtReqs[0]]), string(subWtBatch[subWtReqs[1]]))
+	}
+
+	if _, err := GetChangedFiles(tempDir, "--output=/dev/null", "HEAD", ""); err == nil {
+		t.Errorf("expected GetChangedFiles to reject flag-like revision arg")
+	}
+	if _, err := GetBatchContent(tempDir, []BlobRequest{{Path: "keep.txt", Revision: "HEAD", OID: "abc\ndef"}}); err == nil {
+		t.Errorf("expected GetBatchContent to reject OID containing newline")
+	}
+}
+
+func TestParseRawNumstatZ_SubmoduleAndSpecialNames(t *testing.T) {
+	if got := parseRawNumstatZ(nil); got != nil {
+		t.Fatalf("expected nil for empty input, got %+v", got)
+	}
+	raw := ":100644 100644 aaa bbb M\x00:colon.txt\x00" +
+		":160000 160000 111 222 M\x00submod\x00" +
+		":100644 100644 ccc ddd C100\x00src.txt\x00new \"name\".txt\x00" +
+		"1\t1\t:colon.txt\x00" +
+		"1\t1\tsubmod\x00" +
+		"0\t0\t\x00src.txt\x00new \"name\".txt\x00"
+	files := parseRawNumstatZ([]byte(raw))
+	if len(files) != 3 {
+		t.Fatalf("expected 3 files, got %d: %+v", len(files), files)
+	}
+	if files[0].Path != ":colon.txt" || files[0].OldOID != "aaa" || files[0].NewOID != "bbb" {
+		t.Errorf("unexpected colon file: %+v", files[0])
+	}
+	if files[1].Path != "submod" || files[1].OldOID != "" || files[1].NewOID != "" {
+		t.Errorf("expected empty OIDs for submodule, got %+v", files[1])
+	}
+	if files[2].OldPath != "src.txt" || files[2].Path != "new \"name\".txt" || files[2].OldOID != "ccc" || files[2].NewOID != "ddd" {
+		t.Errorf("unexpected copied file: %+v", files[2])
+	}
 }
 
 func TestIsTrackedFile(t *testing.T) {

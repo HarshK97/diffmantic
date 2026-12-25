@@ -1687,3 +1687,54 @@ func TestE2E_ExtraPositionalArgsAndCompletion(t *testing.T) {
 		t.Errorf("expected 'unsupported color mode' error, got:\n%s", string(outBadColor))
 	}
 }
+
+func TestE2E_TwoArgGitFastPathGuards(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = isolatedEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-b", "main")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "test")
+	runGit("config", "commit.gpgsign", "false")
+	writeTestFile(t, filepath.Join(repo, "a.txt"), "hello\n")
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "init")
+
+	runInRepo := func(args ...string) (string, error) {
+		t.Helper()
+		cmd := exec.Command(binaryPath, args...)
+		cmd.Dir = repo
+		cmd.Env = isolatedEnv()
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	// Identical refs take the fast path with a prefetched empty slice and exit 0.
+	if out, err := runInRepo("--no-pager", "HEAD", "HEAD"); err != nil || out != "" {
+		t.Errorf("expected empty 0-exit diff for HEAD HEAD, got err=%v out=%q", err, out)
+	}
+
+	// Multi-revision shorthands must fall through to revision validation and fail.
+	for _, ref := range []string{"HEAD^!", "HEAD^-", "HEAD^@"} {
+		if out, err := runInRepo("--no-pager", ref, "HEAD"); err == nil {
+			t.Errorf("expected non-zero exit for %s HEAD, got success:\n%s", ref, out)
+		}
+	}
+
+	// Flag-like revision args must not be passed to git diff before "--".
+	injOut := filepath.Join(repo, "should_not_exist")
+	if out, err := runInRepo("--no-pager", "--", "--output="+injOut, "HEAD"); err == nil {
+		t.Errorf("expected non-zero exit for flag-like arg, got success:\n%s", out)
+	}
+	if _, err := os.Stat(injOut); !os.IsNotExist(err) {
+		t.Errorf("git diff flag injection created %s", injOut)
+	}
+}

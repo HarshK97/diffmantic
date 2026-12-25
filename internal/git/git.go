@@ -3,6 +3,8 @@ package git
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,10 +20,12 @@ import (
 type GitFile struct {
 	Path     string
 	OldPath  string // Non-empty if the file was renamed
-	Status   string // 2-character porcelain status code (e.g. " M", "M ", "??")
+	Status   string // 2-character porcelain status code (e.g. " M", "M ", "??") or raw status code (e.g. "M", "R100")
 	Staged   bool   // True if there are staged changes
 	Unstaged bool   // True if there are unstaged changes or untracked
 	IsBinary bool   // True if the file was identified as binary
+	OldOID   string // Full object ID for the source side, when known from git diff --raw
+	NewOID   string // Full object ID for the target side, when known from git diff --raw
 }
 
 var (
@@ -183,20 +187,100 @@ func IsTrackedFile(cwd, path string) bool {
 	return isTracked
 }
 
-func getBinaryFiles(cwd string, args ...string) map[string]bool {
-	numstatArgs := append([]string{"diff", "--numstat"}, args...)
-	out, err := RunGit(cwd, numstatArgs...)
-	if err != nil {
+// parseRawNumstatZ parses combined `git diff --raw --numstat --no-abbrev -M -z` output.
+func parseRawNumstatZ(out []byte) []GitFile {
+	if len(out) == 0 {
 		return nil
 	}
-	binaryMap := make(map[string]bool)
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if rawPath, ok := strings.CutPrefix(line, "-\t-\t"); ok {
-			rawPath = strings.Trim(strings.TrimSpace(rawPath), "\"")
-			binaryMap[rawPath] = true
+
+	tokens := bytes.Split(out, []byte{0})
+	var files []GitFile
+	var binMap map[string]bool
+
+	for i := 0; i < len(tokens); {
+		tok := string(tokens[i])
+		if tok == "" {
+			i++
+			continue
+		}
+
+		if tok[0] == ':' {
+			fields := strings.Fields(tok[1:])
+			if len(fields) < 5 {
+				i++
+				continue
+			}
+			oldMode, newMode := fields[0], fields[1]
+			oldOID, newOID := fields[2], fields[3]
+			status := fields[4]
+
+			gitFile := GitFile{
+				Status: status,
+			}
+			if oldMode != "160000" {
+				gitFile.OldOID = oldOID
+			}
+			if newMode != "160000" {
+				gitFile.NewOID = newOID
+			}
+
+			if strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C") {
+				if i+2 >= len(tokens) {
+					break
+				}
+				gitFile.OldPath = string(tokens[i+1])
+				gitFile.Path = string(tokens[i+2])
+				i += 3
+			} else {
+				if i+1 >= len(tokens) {
+					break
+				}
+				gitFile.Path = string(tokens[i+1])
+				i += 2
+			}
+			files = append(files, gitFile)
+			continue
+		}
+
+		// Numstat record: "<ins>\t<del>\t<path>" or "<ins>\t<del>\t\x00<old>\x00<new>".
+		ins, rest, ok1 := strings.Cut(tok, "\t")
+		del, pathPart, ok2 := strings.Cut(rest, "\t")
+		if !ok1 || !ok2 {
+			i++
+			continue
+		}
+		isBinary := ins == "-" && del == "-"
+		if pathPart == "" {
+			if i+2 >= len(tokens) {
+				break
+			}
+			if isBinary {
+				if binMap == nil {
+					binMap = make(map[string]bool)
+				}
+				binMap[string(tokens[i+2])] = true
+			}
+			i += 3
+		} else {
+			if isBinary {
+				if binMap == nil {
+					binMap = make(map[string]bool)
+				}
+				binMap[pathPart] = true
+			}
+			i++
 		}
 	}
-	return binaryMap
+
+	if len(binMap) > 0 {
+		for i := range files {
+			if binMap[files[i].Path] {
+				files[i].IsBinary = true
+			}
+		}
+	}
+
+	return files
 }
 
 // GetStatus returns the Git status of the repository.
@@ -292,75 +376,24 @@ func GetChangedFiles(cwd, refA, refB string, pathFilter string) ([]GitFile, erro
 	if refA == "" {
 		return GetStatus(cwd, pathFilter)
 	}
+	if strings.HasPrefix(refA, "-") || strings.HasPrefix(refB, "-") {
+		return nil, errors.New("invalid revision argument")
+	}
 
-	var args []string
-	args = append(args, "diff", "--name-status", "-M")
-	args = append(args, refA)
+	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--raw", "--numstat", "--no-abbrev", "-M", "-z", refA}
 	if refB != "" {
 		args = append(args, refB)
 	}
+	args = append(args, "--")
 	if pathFilter != "" {
-		args = append(args, "--", pathFilter)
+		args = append(args, pathFilter)
 	}
 
 	out, err := RunGit(cwd, args...)
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return nil, nil
-	}
-
-	numstatArgs := []string{"-M", refA}
-	if refB != "" {
-		numstatArgs = append(numstatArgs, refB)
-	}
-	if pathFilter != "" {
-		numstatArgs = append(numstatArgs, "--", pathFilter)
-	}
-	binMap := getBinaryFiles(cwd, numstatArgs...)
-
-	lines := strings.Split(string(out), "\n")
-	var files []GitFile
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		parts := strings.Split(line, "\t")
-		if len(parts) < 2 {
-			continue
-		}
-
-		for i := range parts {
-			parts[i] = strings.Trim(parts[i], "\"")
-		}
-
-		status := parts[0]
-		pathPart := parts[1]
-
-		gitFile := GitFile{
-			Status:   status,
-			Staged:   false,
-			Unstaged: false,
-		}
-
-		if strings.HasPrefix(status, "R") && len(parts) >= 3 {
-			gitFile.OldPath = parts[1]
-			gitFile.Path = parts[2]
-		} else {
-			gitFile.Path = pathPart
-		}
-
-		if binMap != nil {
-			gitFile.IsBinary = binMap[gitFile.Path] || binMap[pathPart]
-		}
-
-		files = append(files, gitFile)
-	}
-
-	return files, nil
+	return parseRawNumstatZ(out), nil
 }
 
 // GetRepoPrefix returns the path prefix of cwd relative to the Git repository worktree root.
@@ -671,9 +704,12 @@ func cleanRevisionPath(cwd, path string) string {
 }
 
 // BlobRequest pairs a repository-relative path with a Git revision.
+// When Revision is non-empty and OID is set (e.g. from git diff --raw --no-abbrev),
+// GetBatchContent fetches the object directly without resolving repo prefixes or paths.
 type BlobRequest struct {
 	Path     string
 	Revision string
+	OID      string
 }
 
 // GetBatchContent fetches blobs in one git cat-file --batch pass.
@@ -689,7 +725,8 @@ func GetBatchContent(cwd string, reqs []BlobRequest) (map[BlobRequest][]byte, er
 
 	for _, req := range reqs {
 		if req.Revision == "" {
-			fullPath := filepath.Join(cwd, req.Path)
+			baseDir := cmp.Or(FindRepoRoot(cwd), cwd)
+			fullPath := filepath.Join(baseDir, req.Path)
 			if fi, err := os.Stat(fullPath); err == nil && fi.IsDir() {
 				result[req] = nil
 				continue
@@ -706,12 +743,24 @@ func GetBatchContent(cwd string, reqs []BlobRequest) (map[BlobRequest][]byte, er
 			continue
 		}
 
-		cleanPath := cleanRevisionPath(cwd, req.Path)
+		if IsNullOID(req.OID) {
+			result[req] = nil
+			continue
+		}
+		if strings.ContainsAny(req.OID, "\r\n") {
+			return nil, errors.New("invalid oid containing newline")
+		}
+
 		var spec string
-		if req.Revision == ":" {
-			spec = ":" + cleanPath
+		if req.OID != "" {
+			spec = req.OID
 		} else {
-			spec = req.Revision + ":" + cleanPath
+			cleanPath := cleanRevisionPath(cwd, req.Path)
+			if req.Revision == ":" {
+				spec = ":" + cleanPath
+			} else {
+				spec = req.Revision + ":" + cleanPath
+			}
 		}
 
 		if existing, ok := specToReqs[spec]; ok {
