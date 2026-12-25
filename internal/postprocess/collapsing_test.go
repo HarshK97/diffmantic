@@ -2076,3 +2076,56 @@ func getBinaryOperatorLabel(n *ASTNode, r *Rules) string {
 		}
 	})
 }
+
+func TestRustTupleOrPatternCollapse(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("match-without-tuple-unchanged", func(t *testing.T) {
+			matchOld := `fn classify(kind: Kind) -> i32 {
+    let tag = 0;
+    match kind {
+        Kind::A | Kind::B => 1 + tag,
+        _ => 0,
+    }
+}
+`
+			matchNew := `fn classify(kind: Kind) -> i32 {
+    let tag = 0;
+    match kind {
+        | Kind::A | Kind::B => 1 + tag,
+        _ => 0,
+    }
+}
+`
+			for _, tc := range []struct {
+				name       string
+				src, dst   string
+				wantAction actions.ActionType
+			}{
+				{"forward", matchOld, matchNew, actions.Insert},
+				{"reverse", matchNew, matchOld, actions.Delete},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					srcAST, err := treesitter.Parse([]byte(tc.src), "src.rs")
+					if err != nil {
+						t.Fatalf("parse src: %v", err)
+					}
+					dstAST, err := treesitter.Parse([]byte(tc.dst), "dst.rs")
+					if err != nil {
+						t.Fatalf("parse dst: %v", err)
+					}
+					if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+						t.Fatalf("unexpected parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+					}
+					part := engine.NewLinePartition([]byte(tc.src), []byte(tc.dst))
+					mr := engine.Match(srcAST, dstAST, []byte(tc.src), []byte(tc.dst), part)
+					postprocessed := Run(actions.GenerateEditScript(srcAST, dstAST, mr.Mappings), mr.Mappings, srcAST, dstAST)
+
+					got := postprocessed.Actions()
+					if len(got) != 1 || got[0].Type != tc.wantAction || got[0].Node == nil || got[0].Node.Label != "|" {
+						t.Fatalf("got actions %+v, want single %v '|' action", got, tc.wantAction)
+					}
+				})
+			}
+		})
+	})
+}
