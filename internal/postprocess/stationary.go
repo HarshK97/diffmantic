@@ -907,9 +907,12 @@ func collectChainOperands(n *treesitter.ASTNode, chainType, op string, r *rules.
 }
 
 // isStationarySameOperatorChainMove reports whether src and dst kept their
-// child slot and relative operand order inside a mapped same-type,
-// same-operator chain (like a union type, intersection type, or_pattern, or
-// binary expression gaining or losing a leading operator or extra members).
+// relative operand order inside a mapped same-type, same-operator chain (like a
+// union type, intersection type, or_pattern, or binary expression gaining or
+// losing a leading operator or extra members). When an operand shifts across a
+// binary split (changing its local child index), it must keep its top-level
+// child slot under the mapped chain anchor and preserve order against at least
+// one other surviving operand.
 func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.Mapping, r *rules.Rules) bool {
 	if src == nil || dst == nil || src.Parent == nil || dst.Parent == nil || ms == nil {
 		return false
@@ -918,9 +921,7 @@ func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.
 	if r == nil || r.IsOperatorLiteral(src.Type) || r.IsOperatorLiteral(dst.Type) {
 		return false
 	}
-	if src.ChildIndex() != dst.ChildIndex() {
-		return false
-	}
+	sameLocalSlot := src.ChildIndex() == dst.ChildIndex()
 	anchorSrc, anchorDst := findNearestCommonMappedAncestor(src, dst, ms, r)
 	if anchorSrc == nil || anchorDst == nil || anchorSrc.Type != anchorDst.Type {
 		return false
@@ -934,6 +935,7 @@ func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.
 		return false
 	}
 
+	srcTop := src
 	for curr := src.Parent; curr != nil && curr != anchorSrc; curr = curr.Parent {
 		if curr.Type != chainType || chainNodeOperator(curr, r) != op {
 			return false
@@ -941,7 +943,9 @@ func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.
 		if mapped := ms.Src()[curr]; mapped != nil && !mapped.Contains(dst) {
 			return false
 		}
+		srcTop = curr
 	}
+	dstTop := dst
 	for curr := dst.Parent; curr != nil && curr != anchorDst; curr = curr.Parent {
 		if curr.Type != chainType || chainNodeOperator(curr, r) != op {
 			return false
@@ -949,10 +953,15 @@ func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.
 		if mapped := ms.Dst()[curr]; mapped != nil && !mapped.Contains(src) {
 			return false
 		}
+		dstTop = curr
+	}
+	if !sameLocalSlot && srcTop.ChildIndex() != dstTop.ChildIndex() {
+		return false
 	}
 
 	var srcOps []*treesitter.ASTNode
 	collectChainOperands(anchorSrc, chainType, op, r, &srcOps)
+	checkedSurviving := 0
 	for _, other := range srcOps {
 		if other == src || src.Contains(other) || other.Contains(src) {
 			continue
@@ -961,26 +970,26 @@ func isStationarySameOperatorChainMove(src, dst *treesitter.ASTNode, ms *engine.
 			if (other.StartByte < src.StartByte) != (otherDst.StartByte < dst.StartByte) {
 				return false
 			}
+			checkedSurviving++
 			continue
 		}
+		var descendants []*treesitter.ASTNode
 		if other.Index != nil && other.PreSize > 0 {
-			for i := other.ID + 1; i < other.ID+other.PreSize; i++ {
-				d := other.Index.Nodes[i]
-				if dDst := ms.Src()[d]; dDst != nil && anchorDst.Contains(dDst) {
-					if (d.StartByte < src.StartByte) != (dDst.StartByte < dst.StartByte) {
-						return false
-					}
-				}
-			}
-			continue
+			descendants = other.Index.Nodes[other.ID+1 : other.ID+other.PreSize]
+		} else {
+			descendants = other.Descendants()
 		}
-		for _, d := range other.Descendants() {
+		for _, d := range descendants {
 			if dDst := ms.Src()[d]; dDst != nil && anchorDst.Contains(dDst) {
 				if (d.StartByte < src.StartByte) != (dDst.StartByte < dst.StartByte) {
 					return false
 				}
+				checkedSurviving++
 			}
 		}
+	}
+	if !sameLocalSlot && checkedSurviving == 0 {
+		return false
 	}
 	return true
 }

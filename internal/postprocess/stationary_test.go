@@ -5788,6 +5788,79 @@ func TestStationarySameOperatorChainMove(t *testing.T) {
 				moveType: "type_identifier",
 				wantKeep: true,
 			},
+			{
+				name:     "drops move for JS right-assoc ** chain extended on both ends",
+				filename: "pow.js",
+				src:      "let res = a ** b;\n",
+				dst:      "let res = c ** a ** b ** d;\n",
+				pairs: []pairSpec{
+					{"let res = a ** b;", "lexical_declaration", "let res = c ** a ** b ** d;", "lexical_declaration"},
+					{"a ** b", "binary_expression", "c ** a ** b ** d", "binary_expression"},
+					{"a", "identifier", "a", "identifier"},
+					{"b", "identifier", "b", "identifier"},
+				},
+				moveText: "b",
+				moveType: "identifier",
+			},
+			{
+				name:     "drops move for JS reverse right-assoc ** chain trimmed on both ends",
+				filename: "pow.js",
+				src:      "let res = c ** a ** b ** d;\n",
+				dst:      "let res = a ** b;\n",
+				pairs: []pairSpec{
+					{"let res = c ** a ** b ** d;", "lexical_declaration", "let res = a ** b;", "lexical_declaration"},
+					{"c ** a ** b ** d", "binary_expression", "a ** b", "binary_expression"},
+					{"a", "identifier", "a", "identifier"},
+					{"b", "identifier", "b", "identifier"},
+				},
+				moveText: "b",
+				moveType: "identifier",
+			},
+			{
+				name:     "preserves move for JS right-assoc ** chain when operands swap",
+				filename: "pow.js",
+				src:      "let res = a ** b;\n",
+				dst:      "let res = c ** d ** b ** a ** e;\n",
+				pairs: []pairSpec{
+					{"let res = a ** b;", "lexical_declaration", "let res = c ** d ** b ** a ** e;", "lexical_declaration"},
+					{"a ** b", "binary_expression", "c ** d ** b ** a ** e", "binary_expression"},
+					{"a", "identifier", "a", "identifier"},
+					{"b", "identifier", "b", "identifier"},
+				},
+				moveText: "b",
+				moveType: "identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move for JS right-assoc ** chain without surviving sibling operand",
+				filename: "pow.js",
+				src:      "let res = a ** b;\n",
+				dst:      "let res = c ** d ** b ** e;\n",
+				pairs: []pairSpec{
+					{"let res = a ** b;", "lexical_declaration", "let res = c ** d ** b ** e;", "lexical_declaration"},
+					{"a ** b", "binary_expression", "c ** d ** b ** e", "binary_expression"},
+					{"b", "identifier", "b", "identifier"},
+				},
+				moveText: "b",
+				moveType: "identifier",
+				wantKeep: true,
+			},
+			{
+				name:     "preserves move for Lua right-assoc concat rotation",
+				filename: "join.lua",
+				src:      "local res = foo .. bar .. baz\n",
+				dst:      "local res = bar .. baz .. foo\n",
+				pairs: []pairSpec{
+					{"local res = foo .. bar .. baz", "variable_declaration", "local res = bar .. baz .. foo", "variable_declaration"},
+					{"foo .. bar .. baz", "binary_expression", "bar .. baz .. foo", "binary_expression"},
+					{"foo", "identifier", "foo", "identifier"},
+					{"bar", "identifier", "bar", "identifier"},
+					{"baz", "identifier", "baz", "identifier"},
+				},
+				moveText: "foo",
+				moveType: "identifier",
+				wantKeep: true,
+			},
 		}
 
 		for _, tc := range cases {
@@ -5974,6 +6047,96 @@ func check(a, b, c, d bool) bool {
 			res := Run(es, mr.Mappings, srcAST, dstAST)
 			if hasMoveForNode(res, srcB) {
 				t.Fatalf("unexpected Move action for stationary operand b: %+v", res.Actions())
+			}
+		})
+
+		t.Run("right-associative operator chains extended on both ends drop spurious move", func(t *testing.T) {
+			cases := []struct {
+				name     string
+				filename string
+				src      string
+				dst      string
+				anchor   string
+				initStmt string
+				retStmt  string
+				bOccSrc  int
+				bOccDst  int
+			}{
+				{
+					name:     "JS let **",
+					filename: "pow.js",
+					src:      "function pow_chain(a, b, c, d) {\n  let init = 1;\n  let res = a ** b;\n  return init + res;\n}\n",
+					dst:      "function pow_chain(a, b, c, d) {\n  let init = 1;\n  let res = c ** a ** b ** d;\n  return init + res;\n}\n",
+					anchor:   "pow_chain",
+					initStmt: "let init = 1;",
+					retStmt:  "return init + res;",
+					bOccSrc:  2,
+					bOccDst:  2,
+				},
+				{
+					name:     "JS let ** reverse",
+					filename: "pow.js",
+					src:      "function pow_chain(a, b, c, d) {\n  let init = 1;\n  let res = c ** a ** b ** d;\n  return init + res;\n}\n",
+					dst:      "function pow_chain(a, b, c, d) {\n  let init = 1;\n  let res = a ** b;\n  return init + res;\n}\n",
+					anchor:   "pow_chain",
+					initStmt: "let init = 1;",
+					retStmt:  "return init + res;",
+					bOccSrc:  2,
+					bOccDst:  2,
+				},
+				{
+					name:     "Lua local ..",
+					filename: "concat.lua",
+					src:      "local function concat_chain(a, b, c, d)\n  local init = \"\"\n  local res = a .. b\n  return init .. res\nend\n",
+					dst:      "local function concat_chain(a, b, c, d)\n  local init = \"\"\n  local res = c .. a .. b .. d\n  return init .. res\nend\n",
+					anchor:   "concat_chain",
+					initStmt: "local init = \"\"",
+					retStmt:  "return init .. res",
+					bOccSrc:  2,
+					bOccDst:  2,
+				},
+				{
+					name:     "Python return **",
+					filename: "pow.py",
+					src:      "def pow_chain(a, b, c, d):\n    init = 1\n    return a ** b\n",
+					dst:      "def pow_chain(a, b, c, d):\n    init = 1\n    return c ** a ** b ** d\n",
+					anchor:   "pow_chain",
+					initStmt: "init = 1",
+					retStmt:  "return",
+					bOccSrc:  2,
+					bOccDst:  2,
+				},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					src := []byte(tc.src)
+					dst := []byte(tc.dst)
+					srcAST := mustParse(t, "src", src, tc.filename)
+					dstAST := mustParse(t, "dst", dst, tc.filename)
+
+					part := engine.NewLinePartition(src, dst)
+					mr := engine.Match(srcAST, dstAST, src, dst, part)
+					if mr == nil || mr.Mappings == nil {
+						t.Fatal("Match returned nil")
+					}
+
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), tc.anchor, tc.anchor)
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), tc.initStmt, tc.initStmt)
+					testutil.AssertMappedText(t, srcAST, dstAST, src, dst, mr.Mappings.Src(), tc.retStmt, tc.retStmt)
+					testutil.AssertMappedTextQuery(t, srcAST, dstAST, src, dst, mr.Mappings.Src(),
+						testutil.TextQuery{Text: "b", Occurrence: tc.bOccSrc},
+						testutil.TextQuery{Text: "b", Occurrence: tc.bOccDst})
+
+					srcB, err := testutil.FindNodeByTextQuery(srcAST, src, testutil.TextQuery{Text: "b", Occurrence: tc.bOccSrc})
+					if err != nil {
+						t.Fatalf("find operand b: %v", err)
+					}
+					es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+					res := Run(es, mr.Mappings, srcAST, dstAST)
+					if hasMoveForNode(res, srcB) {
+						t.Fatalf("unexpected Move action for stationary operand b in %s: %+v", tc.name, res.Actions())
+					}
+				})
 			}
 		})
 	})
