@@ -2129,3 +2129,157 @@ func TestRustTupleOrPatternCollapse(t *testing.T) {
 		})
 	})
 }
+
+func TestSuppressSurvivingContainers_DeterministicNestedOrder(t *testing.T) {
+	oldSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (Kind::A | Kind::B | Kind::C | Kind::D, n) = pair;
+    n + tag
+}
+`
+	newSrc := `fn classify(pair: (Kind, i32)) -> i32 {
+    let tag = 0;
+    let (| Kind::A | Kind::B | Kind::C | Kind::D, n) = pair;
+    n + tag
+}
+`
+	srcAST, err := treesitter.Parse([]byte(oldSrc), "src.rs")
+	if err != nil {
+		t.Fatalf("parse src: %v", err)
+	}
+	dstAST, err := treesitter.Parse([]byte(newSrc), "dst.rs")
+	if err != nil {
+		t.Fatalf("parse dst: %v", err)
+	}
+	if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+		t.Fatalf("unexpected parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+	}
+
+	outerBin, err := testutil.FindNodeByTextQuery(dstAST, []byte(newSrc), testutil.TextQuery{
+		Text:       "Kind::B | Kind::C | Kind::D",
+		Occurrence: 1,
+		Type:       "binary_expression",
+	})
+	if err != nil {
+		t.Fatalf("find outer binary_expression: %v", err)
+	}
+	innerBin, err := testutil.FindNodeByTextQuery(dstAST, []byte(newSrc), testutil.TextQuery{
+		Text:       "Kind::B | Kind::C",
+		Occurrence: 1,
+		Type:       "binary_expression",
+	})
+	if err != nil {
+		t.Fatalf("find inner binary_expression: %v", err)
+	}
+
+	findScoped := func(ast *treesitter.ASTNode, src, text string) *treesitter.ASTNode {
+		n, err := testutil.FindNodeByTextQuery(ast, []byte(src), testutil.TextQuery{
+			Text:       text,
+			Occurrence: 1,
+			Type:       "scoped_identifier",
+		})
+		if err != nil {
+			t.Fatalf("find %s: %v", text, err)
+		}
+		return n
+	}
+
+	ms := engine.NewMapping()
+	for _, variant := range []string{"Kind::B", "Kind::C", "Kind::D"} {
+		ms.Add(findScoped(srcAST, oldSrc, variant), findScoped(dstAST, newSrc, variant))
+	}
+	srcOuterOr, err := testutil.FindNodeByTextQuery(srcAST, []byte(oldSrc), testutil.TextQuery{
+		Text:       "Kind::A | Kind::B | Kind::C | Kind::D",
+		Occurrence: 1,
+		Type:       "or_pattern",
+	})
+	if err != nil {
+		t.Fatalf("find src outer or_pattern: %v", err)
+	}
+	srcMidOr, err := testutil.FindNodeByTextQuery(srcAST, []byte(oldSrc), testutil.TextQuery{
+		Text:       "Kind::A | Kind::B | Kind::C",
+		Occurrence: 1,
+		Type:       "or_pattern",
+	})
+	if err != nil {
+		t.Fatalf("find src mid or_pattern: %v", err)
+	}
+	if len(srcOuterOr.Children) < 2 || len(outerBin.Children) < 2 || len(srcMidOr.Children) < 2 || len(innerBin.Children) < 2 {
+		t.Fatalf("unexpected binary/or_pattern child counts: srcOuter=%d outerBin=%d srcMid=%d innerBin=%d",
+			len(srcOuterOr.Children), len(outerBin.Children), len(srcMidOr.Children), len(innerBin.Children))
+	}
+	ms.Add(srcOuterOr.Children[1], outerBin.Children[1])
+	ms.Add(srcMidOr.Children[1], innerBin.Children[1])
+
+	// Repeated runs guard against random Go map iteration suppressing innerBin before outerBin.
+	for i := range 50 {
+		outerAct := &actions.Action{Type: actions.Insert, Node: outerBin}
+		innerAct := &actions.Action{Type: actions.Insert, Node: innerBin}
+		actionMap := map[*treesitter.ASTNode]*actions.Action{
+			outerBin: outerAct,
+			innerBin: innerAct,
+		}
+		suppressed := make(map[*actions.Action]bool)
+
+		suppressSurvivingContainers(actionMap, nil, nil, ms.Dst(), false /* isSrc */, suppressed)
+
+		if !suppressed[outerAct] || !suppressed[innerAct] {
+			t.Fatalf("iter %d: expected both outer and inner binary_expression suppressed, got outer=%v inner=%v",
+				i, suppressed[outerAct], suppressed[innerAct])
+		}
+	}
+}
+
+func TestSuppressSurvivingContainers_PreservesInternalSeparators(t *testing.T) {
+	// Nodes whose internal separator ('.', ':', '::') is ignored during ingestion
+	// must keep their delete/insert actions even when all direct children are mapped.
+	cases := []struct {
+		name     string
+		file     string
+		src, dst string
+		wantActs int
+	}{
+		{
+			name:     "lua-dot-to-method",
+			file:     "a.lua",
+			src:      "obj.foo(x)\n",
+			dst:      "obj:foo(x)\n",
+			wantActs: 2,
+		},
+		{
+			name:     "java-method-ref-to-field",
+			file:     "A.java",
+			src:      "class A { void f() { var x = Foo::bar; } }\n",
+			dst:      "class A { void f() { var x = Foo.bar; } }\n",
+			wantActs: 2,
+		},
+		{
+			name:     "zig-field-to-ptrcast",
+			file:     "a.zig",
+			src:      "fn f(a: anytype) void { _ = a.b; }\n",
+			dst:      "fn f(a: anytype) void { _ = @ptrCast(a, b); }\n",
+			wantActs: 3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srcAST, err := treesitter.Parse([]byte(tc.src), tc.file)
+			if err != nil {
+				t.Fatalf("parse src: %v", err)
+			}
+			dstAST, err := treesitter.Parse([]byte(tc.dst), tc.file)
+			if err != nil {
+				t.Fatalf("parse dst: %v", err)
+			}
+			if srcAST.HasError || srcAST.ParseErrorCount > 0 || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("unexpected parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+			}
+			part := engine.NewLinePartition([]byte(tc.src), []byte(tc.dst))
+			mr := engine.Match(srcAST, dstAST, []byte(tc.src), []byte(tc.dst), part)
+			got := Run(actions.GenerateEditScript(srcAST, dstAST, mr.Mappings), mr.Mappings, srcAST, dstAST).Actions()
+			if len(got) < tc.wantActs {
+				t.Fatalf("got %d actions (%+v), want at least %d", len(got), got, tc.wantActs)
+			}
+		})
+	}
+}
