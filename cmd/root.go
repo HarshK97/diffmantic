@@ -213,6 +213,24 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 				return
 			}
 
+			// Fast path for two Git revisions (e.g. diffm 6fae1cf~ 6fae1cf):
+			// skip separate rev-parse calls by probing git diff directly.
+			isFastPathRev := func(arg string) bool {
+				return arg != "" && arg != os.DevNull && !strings.HasPrefix(arg, "-") &&
+					!strings.Contains(arg, "..") && !strings.Contains(arg, "^!") &&
+					!strings.Contains(arg, "^@") && !strings.Contains(arg, "^-") &&
+					!git.IsNullOID(arg)
+			}
+			if errA != nil && errB != nil && isFastPathRev(argA) && isFastPathRev(argB) &&
+				(git.FindRepoRoot(".") != "" || os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "") {
+				if files, err := git.GetChangedFiles(".", argA, argB, ""); err == nil {
+					if runGitMode(cmd, []string{argA, argB}, files, true, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
+						os.Exit(1)
+					}
+					return
+				}
+			}
+
 			// Git repository inspection
 			if git.IsGitRepository(".") {
 				isRevA := git.IsValidRevision(".", argA)
@@ -220,7 +238,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 
 				// Case 2: Two Git revisions (e.g. diffm main feature-branch)
 				if isRevA && isRevB {
-					if runGitMode(cmd, []string{argA, argB}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
+					if runGitMode(cmd, []string{argA, argB}, nil, false, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 						os.Exit(1)
 					}
 					return
@@ -230,13 +248,13 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 
 				// Case 3: One revision and one tracked/existing file path (e.g. diffm main internal/git/git.go)
 				if isRevA && isTrackedOrFileB {
-					if runGitMode(cmd, []string{argA, argB}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
+					if runGitMode(cmd, []string{argA, argB}, nil, false, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 						os.Exit(1)
 					}
 					return
 				}
 				if isRevB && isTrackedOrFileA {
-					if runGitMode(cmd, []string{argB, argA}, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
+					if runGitMode(cmd, []string{argB, argA}, nil, false, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 						os.Exit(1)
 					}
 					return
@@ -284,7 +302,7 @@ editor plugins (Neovim, VS Code) via JSON output.`,
 		}
 		// In a git repo, launch git mode (optionally filtered by ref or path)
 		if git.IsGitRepository(".") {
-			if runGitMode(cmd, args, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
+			if runGitMode(cmd, args, nil, false, normFormat, ignoreComments, parseErrorLimit, sizeLimitKB, noPager) {
 				os.Exit(1)
 			}
 			return
@@ -533,37 +551,47 @@ func renderBinaryDiff(srcFile, dstFile string, rc renderConfig) error {
 }
 
 // runGitMode diffs Git revisions or working tree changes, returning true if any file had errors.
-func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, noPager bool) (hadErrors bool) {
+func runGitMode(cmd *cobra.Command, args []string, prefetchedFiles []git.GitFile, prefetched bool, format string, ignoreComments bool, parseErrorLimit int, sizeLimitKB int, noPager bool) (hadErrors bool) {
 	stagedOnly, _ := cmd.Flags().GetBool("cached")
 
-	var refs, paths []string
-	for _, arg := range args {
-		if git.IsValidRevision(".", arg) {
-			refs = append(refs, arg)
-		} else {
-			paths = append(paths, arg)
-		}
-	}
-
 	var refA, refB, pathFilter string
-	if len(refs) > 0 {
-		refA = refs[0]
-	}
-	if len(refs) > 1 {
-		refB = refs[1]
-	}
-	if len(paths) > 0 {
-		pathFilter = paths[0]
+	var files []git.GitFile
+	var err error
+	if prefetched {
+		if len(args) > 0 {
+			refA = args[0]
+		}
+		if len(args) > 1 {
+			refB = args[1]
+		}
+		files = prefetchedFiles
+	} else {
+		var refs, paths []string
+		for _, arg := range args {
+			if git.IsValidRevision(".", arg) {
+				refs = append(refs, arg)
+			} else {
+				paths = append(paths, arg)
+			}
+		}
+		if len(refs) > 0 {
+			refA = refs[0]
+		}
+		if len(refs) > 1 {
+			refB = refs[1]
+		}
+		if len(paths) > 0 {
+			pathFilter = paths[0]
+		}
+		files, err = git.GetChangedFiles(".", refA, refB, pathFilter)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: retrieving git status: %v\n", err)
+			return true
+		}
 	}
 
 	if format == "" {
 		format = "side-by-side"
-	}
-
-	files, err := git.GetChangedFiles(".", refA, refB, pathFilter)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: retrieving git status: %v\n", err)
-		return true
 	}
 
 	opts := resolveEnvelopeOptions(cmd, format)
@@ -653,8 +681,8 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 					continue
 				}
 
-				reqs = append(reqs, git.BlobRequest{Path: srcFile, Revision: refA})
-				reqs = append(reqs, git.BlobRequest{Path: dstFile, Revision: refB})
+				reqs = append(reqs, git.BlobRequest{Path: srcFile, Revision: refA, OID: f.OldOID})
+				reqs = append(reqs, git.BlobRequest{Path: dstFile, Revision: refB, OID: f.NewOID})
 			}
 		}
 		if len(reqs) > 0 {
@@ -667,15 +695,15 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 	// before the worker pool starts. That lets us free blob buffers file-by-file
 	// as diffs finish, instead of holding everything in memory for the whole run.
 	// Anything not in the batch is loaded on demand by the worker.
-	newContentJob := func(srcFile, dstFile, srcRev, dstRev string) diffJob {
+	newContentJob := func(srcFile, dstFile, srcRev, dstRev, srcOID, dstOID string) diffJob {
 		job := diffJob{
 			displayA: srcFile,
 			displayB: dstFile,
 			relPathA: srcFile,
 			relPathB: dstFile,
 		}
-		srcData, srcOK := batchMap[git.BlobRequest{Path: srcFile, Revision: srcRev}]
-		dstData, dstOK := batchMap[git.BlobRequest{Path: dstFile, Revision: dstRev}]
+		srcData, srcOK := batchMap[git.BlobRequest{Path: srcFile, Revision: srcRev, OID: srcOID}]
+		dstData, dstOK := batchMap[git.BlobRequest{Path: dstFile, Revision: dstRev, OID: dstOID}]
 		if srcOK && dstOK {
 			job.srcBytes, job.dstBytes = srcData, dstData
 			return job
@@ -724,7 +752,7 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 			}
 
 			if f.Staged {
-				jobs = append(jobs, newContentJob(srcFile, dstFile, "HEAD", ":"))
+				jobs = append(jobs, newContentJob(srcFile, dstFile, "HEAD", ":", "", ""))
 			}
 
 			if f.Unstaged && !stagedOnly {
@@ -732,7 +760,7 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 				if !f.Staged {
 					revA = "HEAD"
 				}
-				jobs = append(jobs, newContentJob(srcFile, dstFile, revA, ""))
+				jobs = append(jobs, newContentJob(srcFile, dstFile, revA, "", "", ""))
 			}
 		}
 	} else {
@@ -756,7 +784,7 @@ func runGitMode(cmd *cobra.Command, args []string, format string, ignoreComments
 				continue
 			}
 
-			jobs = append(jobs, newContentJob(srcFile, dstFile, refA, refB))
+			jobs = append(jobs, newContentJob(srcFile, dstFile, refA, refB, f.OldOID, f.NewOID))
 		}
 	}
 	batchMap = nil
