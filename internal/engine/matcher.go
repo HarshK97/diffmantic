@@ -581,12 +581,12 @@ func isSingleArgCallChild(leaf, anc *treesitter.ASTNode, r *rules.Rules) bool {
 
 // substantiveChild returns n's sole expression child if n is a transparent
 // wrapper (e.g. `try_expression`, `await_expression`, or parens). Returns nil if n has
-// multiple children, is a statement/block/call, or sits under one.
+// multiple children, is a statement/block/call/tag, or sits under one.
 func substantiveChild(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
 	if n == nil {
 		return nil
 	}
-	if (r != nil && (r.IsDeclaration(n.Type) || r.IsBlock(n.Type) || r.IsStatement(n.Type) || r.IsJumpStatement(n.Type) || r.IsCall(n.Type))) ||
+	if (r != nil && (r.IsDeclaration(n.Type) || r.IsBlock(n.Type) || r.IsStatement(n.Type) || r.IsJumpStatement(n.Type) || r.IsCall(n.Type) || r.IsTag(n.Type))) ||
 		(r == nil && (rules.IsDeclaration(n.Type) || rules.IsBlock(n.Type) || rules.IsStatement(n.Type) || rules.IsJumpStatement(n.Type) || rules.IsCall(n.Type))) {
 		return nil
 	}
