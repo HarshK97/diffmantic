@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -174,6 +175,94 @@ func ensureAllRepos(bridgeDir, grammarsDir string, manifest map[string]RepoInfo)
 			repoCache[repoDir] = info.Version
 		}
 	}
+
+	jsRepo := filepath.Join(grammarsDir, "javascript_repo")
+	if err := patchJavaScriptJSXReservedWords(jsRepo); err != nil {
+		return fmt.Errorf("patching javascript parser: %w", err)
+	}
+	return nil
+}
+
+// Work around tree-sitter/tree-sitter-javascript#387 and #392 in v0.25.0.
+// _jsx_attribute_name and JSX tag names aren't wrapped in reserved('properties', ...),
+// so reserved.global rejects valid JSX names like class=, for=, if=, and <class>.
+// Flip reserved_word_set_id from 1 to 0 on:
+//   - the 62 lex_state=31 states (all accept sym_jsx_identifier; none are general JS states)
+//   - state 1848 (the sole nested_identifier property state for <UI.class>; all 16
+//     predecessors are JSX tag states, matched by index because 130 other lex_state=125
+//     states are non-JSX)
+//
+// Drop this once grammars.json moves to a release that fixes #387/#392.
+func patchJavaScriptJSXReservedWords(repoDir string) error {
+	parserPath := filepath.Join(repoDir, "src", "parser.c")
+	data, err := os.ReadFile(parserPath)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", parserPath, err)
+	}
+
+	patches := []struct {
+		unpatched []byte
+		patched   []byte
+		count     int
+		label     string
+	}{
+		{
+			unpatched: []byte("{.lex_state = 31, .external_lex_state = 2, .reserved_word_set_id = 1}"),
+			patched:   []byte("{.lex_state = 31, .external_lex_state = 2, .reserved_word_set_id = 0}"),
+			count:     62,
+			label:     "JSX identifier states",
+		},
+		{
+			unpatched: []byte("[1848] = {.lex_state = 125, .external_lex_state = 2, .reserved_word_set_id = 1}"),
+			patched:   []byte("[1848] = {.lex_state = 125, .external_lex_state = 2, .reserved_word_set_id = 0}"),
+			count:     1,
+			label:     "JSX nested_identifier property state",
+		},
+	}
+
+	isCleanlyPatched := func(buf []byte) bool {
+		for _, p := range patches {
+			if bytes.Count(buf, p.unpatched) != 0 || bytes.Count(buf, p.patched) != p.count {
+				return false
+			}
+		}
+		return true
+	}
+	isCleanlyUnpatched := func(buf []byte) bool {
+		for _, p := range patches {
+			if bytes.Count(buf, p.unpatched) != p.count {
+				return false
+			}
+		}
+		return true
+	}
+
+	if isCleanlyPatched(data) {
+		return nil
+	}
+
+	if !isCleanlyUnpatched(data) {
+		if err := runCmd("git", "-C", repoDir, "checkout", "HEAD", "--", "src/parser.c"); err != nil {
+			return fmt.Errorf("resetting %s: %w", parserPath, err)
+		}
+		data, err = os.ReadFile(parserPath)
+		if err != nil {
+			return fmt.Errorf("re-reading %s: %w", parserPath, err)
+		}
+	}
+
+	updated := data
+	for _, p := range patches {
+		if count := bytes.Count(updated, p.unpatched); count != p.count {
+			return fmt.Errorf("unexpected %s contents (found %d unpatched %s, want %d); check if upstream tree-sitter-javascript#387/#392 is fixed and remove patchJavaScriptJSXReservedWords", parserPath, count, p.label, p.count)
+		}
+		updated = bytes.ReplaceAll(updated, p.unpatched, p.patched)
+	}
+
+	if err := os.WriteFile(parserPath, updated, 0o644); err != nil {
+		return fmt.Errorf("writing %s: %w", parserPath, err)
+	}
+	fmt.Printf("  --> Patched javascript_repo/src/parser.c (63 JSX states) for tree-sitter-javascript#387/#392\n")
 	return nil
 }
 
