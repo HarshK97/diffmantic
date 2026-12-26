@@ -1087,3 +1087,50 @@ func has[T comparable](s Set[T], k T) bool {
 `)
 	})
 }
+
+// Regression test for tree-sitter/tree-sitter-javascript#387 and #392:
+// JSX files using reserved-word attributes like class= and for= must take the
+// AST diff path without parse_error fallback and highlight only the real edits.
+func TestPipeline_JSXReservedWordAttributes(t *testing.T) {
+	oldSrc := `function Greeting(props) {
+  const Component = props => <p class="hi">hello {props.foo}</p>;
+  const label = <label for="email">Email</label>;
+  return <section>{label}<Component foo="bar" /></section>;
+}
+`
+	newSrc := `function Greeting(props) {
+  const Component = props => <p class="hi">hello {props.name}</p>;
+  const label = <label for="email">Email</label>;
+  return <section>{label}<Component name="baz" /></section>;
+}
+`
+
+	res, err := Run([]byte(oldSrc), []byte(newSrc), "old.jsx", "new.jsx", DiffOptions{
+		ParseErrorLimit: 0,
+		EnvelopeOpts: serialize.EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+		t.Fatalf("expected AST diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+	}
+	if res.SrcAST == nil || res.DstAST == nil || res.SrcAST.HasError || res.DstAST.HasError {
+		t.Fatalf("expected clean AST parses on both sides")
+	}
+	testutil.AssertTagged(t, oldSrc, toTestSpans(res.Envelope.LeftHighlights), `function Greeting(props) {
+  const Component = props => <p class="hi">hello {props.<upd>foo</upd>}</p>;
+  const label = <label for="email">Email</label>;
+  return <section>{label}<Component <upd>foo</upd>="<upd>bar</upd>" /></section>;
+}
+`)
+	testutil.AssertTagged(t, newSrc, toTestSpans(res.Envelope.RightHighlights), `function Greeting(props) {
+  const Component = props => <p class="hi">hello {props.<upd>name</upd>}</p>;
+  const label = <label for="email">Email</label>;
+  return <section>{label}<Component <upd>name</upd>="<upd>baz</upd>" /></section>;
+}
+`)
+}

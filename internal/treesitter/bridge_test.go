@@ -1115,3 +1115,87 @@ func TestJSXSelfClosingElement_ClosingDelimAndOpaqueError(t *testing.T) {
 		t.Fatal("jsx_self_closing_element not found")
 	}
 }
+
+// Regression test for tree-sitter/tree-sitter-javascript#387 and #392:
+// JSX identifiers allow ECMAScript reserved words per the JSX spec.
+// Reserved words outside JSX must stay rejected.
+func TestJavaScriptJSXReservedWordAttributes(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		wantAttrs []string
+		wantErr   bool
+	}{
+		{
+			name:      "StringAndExpressionAttributes",
+			src:       "const View = ({ active }) => <p class=\"hi\" for=\"email\" default={active ? 'on' : 'off'}>ok</p>;\n",
+			wantAttrs: []string{"class", "for", "default"},
+		},
+		{
+			name:      "BooleanReservedAttribute",
+			src:       "const El = () => <div class />;\n",
+			wantAttrs: []string{"class"},
+		},
+		{
+			name:      "NamespacedReservedAttribute",
+			src:       "const El = ({ ok }) => <div class:active={ok} />;\n",
+			wantAttrs: []string{"class:active"},
+		},
+		{
+			name:      "MemberTagWithReservedAttribute",
+			src:       "const El = () => <Foo.Bar class=\"x\" />;\n",
+			wantAttrs: []string{"class"},
+		},
+		{
+			name: "MemberTagWithReservedProperty",
+			src:  "const El = () => <UI.class foo=\"a\">hi</UI.class>;\n",
+		},
+		{
+			name:      "SpreadWithReservedAttribute",
+			src:       "const El = (props) => <div {...props} class=\"a\" />;\n",
+			wantAttrs: []string{"class"},
+		},
+		{
+			name: "ReservedWordTagName",
+			src:  "const El = () => <class>hi</class>;\n",
+		},
+		{
+			name:    "ReservedWordStillRejectedOutsideJSX",
+			src:     "const class = 1;\n",
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := treesitter.Parse([]byte(tc.src), "component.jsx")
+			if err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
+			if tc.wantErr {
+				if !root.HasError && root.ParseErrorCount == 0 {
+					t.Fatalf("expected parse error for %q, got clean parse", tc.src)
+				}
+				return
+			}
+			if root.HasError || root.ParseErrorCount != 0 {
+				t.Fatalf("unexpected parse error: HasError=%v count=%d", root.HasError, root.ParseErrorCount)
+			}
+			seen := make(map[string]bool, len(tc.wantAttrs))
+			for _, n := range root.Descendants() {
+				if n.Type == "ERROR" || n.Type == "MISSING" || n.IsOpaque {
+					t.Errorf("unexpected error/opaque node: type=%q label=%q opaque=%v", n.Type, n.Label, n.IsOpaque)
+				}
+				if n.Type == "jsx_attribute" && len(n.Children) > 0 {
+					nameNode := n.Children[0]
+					seen[tc.src[nameNode.StartByte:nameNode.EndByte]] = true
+				}
+			}
+			for _, attr := range tc.wantAttrs {
+				if !seen[attr] {
+					t.Errorf("expected jsx_attribute %q not found in parsed AST", attr)
+				}
+			}
+		})
+	}
+}
