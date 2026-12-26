@@ -1608,24 +1608,27 @@ func TestJSXTagDelimitersAndRulesParity(t *testing.T) {
 				"<Icon className={className} size={16} />",
 				"<Icon className={className} size={16}>\n        <Dot />\n      </Icon>")
 
-			// /> delete and </ insert remain present in edit script so highlight spans survive.
-			var sawDeleteSlashGt, sawInsertLtSlash bool
+			// Keep /> delete and collapsed </Icon> insert so delimiter highlights survive without stealing Icon.
+			var sawDeleteSlashGt, sawInsertClosingTag bool
 			for _, a := range normalized.Actions() {
 				if a.Node == nil {
 					continue
 				}
+				if a.Type == actions.Move && a.Node == iconName {
+					t.Errorf("unexpected Move action for Icon name (%s %q): %+v", a.Node.Type, a.Node.Label, a)
+				}
 				if a.Type == actions.Delete && a.Node.Label == "/>" && r.IsOperatorLiteral(a.Node.Type) {
 					sawDeleteSlashGt = true
 				}
-				if a.Type == actions.Insert && a.Node.Label == "</" && r.IsOperatorLiteral(a.Node.Type) {
-					sawInsertLtSlash = true
+				if a.Type == actions.Insert && a.Subtree && r.IsTag(a.Node.Type) && a.Node.Contains(dstLtSlash) {
+					sawInsertClosingTag = true
 				}
 			}
 			if !sawDeleteSlashGt {
 				t.Errorf("expected Delete action for /> with operator literal type")
 			}
-			if !sawInsertLtSlash {
-				t.Errorf("expected Insert action for </ with operator literal type")
+			if !sawInsertClosingTag {
+				t.Errorf("expected atomic Insert action for closing tag containing </")
 			}
 		})
 	})

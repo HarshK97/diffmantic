@@ -5569,3 +5569,84 @@ func TestSameOperatorChainMatch(t *testing.T) {
 		}
 	})
 }
+
+func TestJSXClosingTagNameNotStolen(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldBytes := []byte(`function Card({ title, subtitle, children }) {
+  return (
+    <section className="card">
+      <Panel title={title} subtitle={subtitle} />
+    </section>
+  );
+}
+`)
+		newBytes := []byte(`function Card({ title, subtitle, children }) {
+  return (
+    <section className="card">
+      <Panel title={title} subtitle={subtitle}>
+        <p>{children}</p>
+      </Panel>
+    </section>
+  );
+}
+`)
+		srcAST, err := treesitter.Parse(oldBytes, "card.tsx")
+		if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+			t.Fatalf("parse old: %v (err=%d)", err, srcAST.ParseErrorCount)
+		}
+		dstAST, err := treesitter.Parse(newBytes, "card.tsx")
+		if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+			t.Fatalf("parse new: %v (err=%d)", err, dstAST.ParseErrorCount)
+		}
+
+		r := rules.Get(srcAST.GetLanguage())
+		if r == nil {
+			t.Fatal("expected tsx rules")
+		}
+		part := NewLinePartition(oldBytes, newBytes)
+		mr := Match(srcAST, dstAST, oldBytes, newBytes, part)
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+
+		testutil.AssertMappedText(t, srcAST, dstAST, oldBytes, newBytes, mr.Mappings.Src(), `title={title}`, `title={title}`)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldBytes, newBytes, mr.Mappings.Src(), `</section>`, `</section>`)
+		testutil.AssertUnmappedText(t, dstAST, newBytes, mr.Mappings.Dst(), `<p>{children}</p>`)
+
+		srcPanel, err := testutil.FindNodeByTextQuery(srcAST, oldBytes, testutil.TextQuery{Text: "Panel", Occurrence: 1})
+		if err != nil {
+			t.Fatalf("find src Panel: %v", err)
+		}
+		dstOpenPanel, err := testutil.FindNodeByTextQuery(dstAST, newBytes, testutil.TextQuery{Text: "Panel", Occurrence: 1})
+		if err != nil {
+			t.Fatalf("find dst opening Panel: %v", err)
+		}
+		if got := mr.Mappings.Src()[srcPanel]; got != dstOpenPanel {
+			t.Errorf("expected src Panel [%d..%d] to map to opening Panel [%d..%d], got %v",
+				srcPanel.StartByte, srcPanel.EndByte, dstOpenPanel.StartByte, dstOpenPanel.EndByte, got)
+		}
+
+		// Locate the sibling closing tag under the enclosing element without counting text occurrences.
+		var dstClosePanel *treesitter.ASTNode
+		if openTag := dstOpenPanel.Parent; openTag != nil && openTag.Parent != nil {
+			for _, sib := range openTag.Parent.Children {
+				if sib == openTag || !r.IsTag(sib.Type) {
+					continue
+				}
+				for _, ch := range sib.Children {
+					if r.IsIdentifier(ch.Type) && ch.Label == "Panel" {
+						dstClosePanel = ch
+						break
+					}
+				}
+			}
+		}
+		if dstClosePanel == nil {
+			t.Fatal("expected closing Panel identifier under enclosing element")
+		}
+		if mr.Mappings.HasDst(dstClosePanel) {
+			t.Errorf("expected closing Panel [%d..%d] to be unmapped, got mapped from %v",
+				dstClosePanel.StartByte, dstClosePanel.EndByte, mr.Mappings.Dst()[dstClosePanel])
+		}
+	})
+}
