@@ -159,8 +159,8 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 		checkField("Separators", r.Separators)
 
 		for _, item := range r.Ignored {
-			// "\n" is a whitespace token and "?." in JS is matched as the label of optional_chain.
-			if item == "\n" || (l.name == "javascript" && item == "?.") {
+			// "\n" is a whitespace token.
+			if item == "\n" {
 				continue
 			}
 			if !grammarSymbols[item] {

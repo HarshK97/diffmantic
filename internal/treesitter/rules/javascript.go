@@ -4,9 +4,11 @@ var javascriptRules = &Rules{
 	Flattened: []string{
 		"string",
 		"template_string",
+		"regex",
 	},
 	Strings: []string{
 		"string",
+		"regex",
 	},
 	Ignored: []string{
 		"\n",
@@ -23,7 +25,6 @@ var javascriptRules = &Rules{
 		":",
 		".",
 		"...",
-		"?.",
 		"@",
 		"comment",
 		"html_comment",
@@ -166,6 +167,9 @@ var javascriptRules = &Rules{
 		"delete",
 		"in",
 		"of",
+		"static",
+		"get",
+		"set",
 	},
 	Declarations: []string{
 		"function_declaration",

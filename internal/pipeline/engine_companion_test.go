@@ -6497,3 +6497,146 @@ func TestPipeline_SameOperatorChainMatch(t *testing.T) {
 		)
 	})
 }
+
+func TestPipeline_JSTSTSX_OptionalChainInterfaceRegexModifiers(t *testing.T) {
+	t.Run("FullEngine_OptionalChainJS", func(t *testing.T) {
+		src := `function getSerializer(ctx, status, contentType) {
+  const header = "ok"
+  const cached = ctx[kSchemaResponse][status][contentType]
+  return cached.compile()
+}
+`
+		dst := `function getSerializer(ctx, status, contentType) {
+  const header = "ok"
+  const cached = ctx[kSchemaResponse]?.[status]?.[contentType]
+  return cached?.compile?.()
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.js", "test.js", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `function getSerializer(ctx, status, contentType) {
+  const header = "ok"
+  const cached = ctx[kSchemaResponse]<ins>?.</ins>[status]<ins>?.</ins>[contentType]
+  return cached<ins>?.</ins>compile<ins>?.</ins>()
+}
+`)
+	})
+
+	t.Run("FullEngine_OptionalChainTS", func(t *testing.T) {
+		src := `function getSerializer(ctx: Record<string, any>, status: string, contentType: string) {
+  const header = "ok";
+  const cached = ctx[kSchemaResponse][status][contentType];
+  return cached.compile();
+}
+`
+		dst := `function getSerializer(ctx: Record<string, any>, status: string, contentType: string) {
+  const header = "ok";
+  const cached = ctx[kSchemaResponse]?.[status]?.[contentType];
+  return cached?.compile?.();
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.ts", "test.ts", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `function getSerializer(ctx: Record<string, any>, status: string, contentType: string) {
+  const header = "ok";
+  const cached = ctx[kSchemaResponse]<ins>?.</ins>[status]<ins>?.</ins>[contentType];
+  return cached<ins>?.</ins>compile<ins>?.</ins>();
+}
+`)
+	})
+
+	t.Run("FullEngine_TSInterfaceBodyReorder", func(t *testing.T) {
+		src := `export interface Config {
+  host: string;
+  port: number;
+  debug: boolean;
+  timeout: number;
+}
+`
+		dst := `export interface Config {
+  timeout: number;
+  host: string;
+  port: number;
+  debug: boolean;
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "config.ts", "config.ts", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if len(res.Envelope.Actions) != 0 {
+			t.Fatalf("expected zero actions for unordered interface_body reorder, got %+v", res.Envelope.Actions)
+		}
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), src)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), dst)
+	})
+
+	t.Run("FullEngine_JSRegexAndModifiers", func(t *testing.T) {
+		src := `const re = /foo\d+/gi
+const ratio = total / count
+const labels = { get: 1, set: 2, static: 3 }
+class Foo {
+  static bar () {
+    return 1
+  }
+  get baz () {
+    return this._baz
+  }
+}
+`
+		dst := `const re = /bar\d+/gi
+const ratio = total / count
+const labels = { get: 1, set: 2, static: 3 }
+class Foo {
+  bar () {
+    return 1
+  }
+  set baz (v) {
+    this._baz = v
+  }
+}
+`
+		res, err := Run([]byte(src), []byte(dst), "test.js", "test.js", DiffOptions{
+			EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), `const re = /<upd>foo</upd>\d+/gi
+const ratio = total / count
+const labels = { get: 1, set: 2, static: 3 }
+class Foo {
+  <del>static</del> bar () {
+    return 1
+  }
+  <del>get</del> baz () {
+    <del>return</del> <mov>this._baz</mov>
+  }
+}
+`)
+		testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), `const re = /<upd>bar</upd>\d+/gi
+const ratio = total / count
+const labels = { get: 1, set: 2, static: 3 }
+class Foo {
+  bar () {
+    return 1
+  }
+  <ins>set</ins> baz (<ins>v</ins>) {
+    <mov>this._baz</mov> <ins>= v</ins>
+  }
+}
+`)
+	})
+}
