@@ -1166,3 +1166,51 @@ func TestJavaScriptJSXRulesParity(t *testing.T) {
 		}
 	}
 }
+
+func TestJSTSTSXRules_OptionalChainInterfaceRegexModifiers(t *testing.T) {
+	t.Run("TSInterfaceBodyNotDeclaration", func(t *testing.T) {
+		for _, lang := range []string{"typescript", "tsx"} {
+			r := Get(lang)
+			if r.IsDeclaration("interface_body") {
+				t.Errorf("[%s] IsDeclaration(\"interface_body\") = true, want false", lang)
+			}
+			if !r.IsScaffolding("interface_body") || !r.IsDelimitedContainer("interface_body") || !r.IsUnordered("interface_body") {
+				t.Errorf("[%s] interface_body must be scaffolding, delimited container, and unordered", lang)
+			}
+			if !r.AreTypesEquivalent("interface_body", "object_type") {
+				t.Errorf("[%s] AreTypesEquivalent(\"interface_body\", \"object_type\") = false, want true", lang)
+			}
+		}
+	})
+
+	t.Run("RegexAndModifierKeywords", func(t *testing.T) {
+		for _, lang := range []string{"javascript", "typescript", "tsx"} {
+			r := Get(lang)
+			if !r.IsFlattened("regex") || !r.IsString("regex") {
+				t.Errorf("[%s] regex must be flattened and in Strings", lang)
+			}
+			for _, kw := range []string{"static", "get", "set"} {
+				if !r.IsKeyword(kw, kw) {
+					t.Errorf("[%s] IsKeyword(%q, %q) = false, want true", lang, kw, kw)
+				}
+				if r.IsKeyword("property_identifier", kw) || r.IsKeyword("identifier", kw) {
+					t.Errorf("[%s] identifier/property_identifier %q must not be a keyword", lang, kw)
+				}
+			}
+		}
+	})
+
+	t.Run("OptionalChainNotIgnored", func(t *testing.T) {
+		for _, lang := range []string{"javascript", "typescript", "tsx"} {
+			r := Get(lang)
+			if r.IsIgnored("?.", "?.") || r.IsIgnored("optional_chain", "?.") {
+				t.Errorf("[%s] optional chain must not be ignored", lang)
+			}
+		}
+		for _, lang := range []string{"typescript", "tsx"} {
+			if !Get(lang).IsFlattened("optional_chain") {
+				t.Errorf("[%s] IsFlattened(\"optional_chain\") = false, want true", lang)
+			}
+		}
+	})
+}
