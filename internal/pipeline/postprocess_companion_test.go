@@ -2983,3 +2983,48 @@ func TestPipeline_Postprocess_RightAssocChainBothEnds(t *testing.T) {
 		})
 	}
 }
+
+func TestPipeline_Postprocess_JSXSelfClosingToPaired(t *testing.T) {
+	selfClosing := `function Card({ title, children }) {
+  return (
+    <section className="card">
+      <Panel title={title} />
+    </section>
+  );
+}
+`
+	paired := `function Card({ title, children }) {
+  return (
+    <section className="card">
+      <Panel title={title}>
+        <p>{children}</p>
+      </Panel>
+    </section>
+  );
+}
+`
+	res, err := Run([]byte(selfClosing), []byte(paired), "card.tsx", "card.tsx", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run expand failed: %v", err)
+	}
+	testutil.AssertTagged(t, selfClosing, toTestSpans(res.Envelope.LeftHighlights), `function Card({ title, children }) {
+  return (
+    <section className="card">
+      <del><</del>Panel title={title} <del>/></del>
+    </section>
+  );
+}
+`)
+	testutil.AssertTagged(t, paired, toTestSpans(res.Envelope.RightHighlights), `function Card({ title, children }) {
+  return (
+    <section className="card">
+      <ins><</ins>Panel title={title}<ins>></ins>
+        <ins><p>{children}</p></ins>
+      <ins></Panel></ins>
+    </section>
+  );
+}
+`)
+}

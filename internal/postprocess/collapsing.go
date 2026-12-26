@@ -312,9 +312,8 @@ func isDelimitedContainer(n *treesitter.ASTNode) bool {
 	return false
 }
 
-// hasMappedChildOrWrapper checks if n or any nested expression/wrapper inside it has a mapped node.
-// If an inner operand survived, we drop the container action so only the removed
-// pieces get deleted, leaving the surviving expression untouched.
+// hasMappedChildOrWrapper checks if n or any nested expression, wrapper, or child tag has a mapped node.
+// When an inner node survived, dropping the container action keeps it intact so only removed pieces change.
 func hasMappedChildOrWrapper(n *treesitter.ASTNode, m map[*treesitter.ASTNode]*treesitter.ASTNode, r *rules.Rules) bool {
 	if n == nil {
 		return false
@@ -323,7 +322,7 @@ func hasMappedChildOrWrapper(n *treesitter.ASTNode, m map[*treesitter.ASTNode]*t
 		if _, ok := m[child]; ok {
 			return true
 		}
-		if r != nil && (r.IsWrapper(child.Type) || r.IsExpression(child.Type)) {
+		if r != nil && (r.IsWrapper(child.Type) || r.IsExpression(child.Type) || (r.IsTag(n.Type) && r.IsTag(child.Type))) {
 			if hasMappedChildOrWrapper(child, m, r) {
 				return true
 			}

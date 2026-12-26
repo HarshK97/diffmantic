@@ -2283,3 +2283,108 @@ func TestSuppressSurvivingContainers_PreservesInternalSeparators(t *testing.T) {
 		})
 	}
 }
+
+func TestJSXSelfClosingToPaired_SuppressesRedundantContainer(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`function Card({ title, children }) {
+  return (
+    <section className="card">
+      <Panel title={title} />
+    </section>
+  );
+}
+`)
+		newSrc := []byte(`function Card({ title, children }) {
+  return (
+    <section className="card">
+      <Panel title={title}>
+        <p>{children}</p>
+      </Panel>
+    </section>
+  );
+}
+`)
+		wrapOldSrc := []byte(`function Card({ title, children }) {
+  return (
+    <section className="card">
+      <p>{children}</p>
+    </section>
+  );
+}
+`)
+		parseClean := func(src []byte) *treesitter.ASTNode {
+			t.Helper()
+			ast, err := treesitter.Parse(src, "card.tsx")
+			if err != nil {
+				t.Fatalf("parse card.tsx: %v", err)
+			}
+			if ast.HasError || ast.ParseErrorCount > 0 {
+				t.Fatalf("unexpected parse errors: %d", ast.ParseErrorCount)
+			}
+			return ast
+		}
+		hasAction := func(es *actions.EditScript, typ actions.ActionType, node *treesitter.ASTNode) bool {
+			for _, a := range es.Actions() {
+				if a.Type == typ && a.Node == node {
+					return true
+				}
+			}
+			return false
+		}
+
+		oldAST, newAST := parseClean(oldSrc), parseClean(newSrc)
+		mr := engine.Match(oldAST, newAST, oldSrc, newSrc, engine.NewLinePartition(oldSrc, newSrc))
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"title={title}", "title={title}", "jsx_attribute",
+		)
+
+		dstPanel, err := testutil.FindNodeByText(newAST, newSrc, "<Panel title={title}>\n        <p>{children}</p>\n      </Panel>", "jsx_element")
+		if err != nil {
+			t.Fatalf("find dstPanel: %v", err)
+		}
+		dstChildP, err := testutil.FindNodeByText(newAST, newSrc, "<p>{children}</p>", "jsx_element")
+		if err != nil {
+			t.Fatalf("find dstChildP: %v", err)
+		}
+		dstClose, err := testutil.FindNodeByText(newAST, newSrc, "</Panel>", "jsx_closing_element")
+		if err != nil {
+			t.Fatalf("find dstClose: %v", err)
+		}
+
+		// Expand: outer jsx_element insert must be dropped so surviving Panel/title={title} stay context.
+		es := Run(actions.GenerateEditScript(oldAST, newAST, mr.Mappings), mr.Mappings, oldAST, newAST)
+		if hasAction(es, actions.Insert, dstPanel) {
+			t.Fatalf("expected outer jsx_element Insert to be suppressed")
+		}
+		if !hasAction(es, actions.Insert, dstChildP) || !hasAction(es, actions.Insert, dstClose) {
+			t.Fatalf("expected child and closing tag Insert actions to remain")
+		}
+
+		// Collapse (reverse): outer jsx_element delete must be dropped while child and closing deletes remain.
+		srcPanel := dstPanel
+		revMR := engine.Match(newAST, oldAST, newSrc, oldSrc, engine.NewLinePartition(newSrc, oldSrc))
+		revES := Run(actions.GenerateEditScript(newAST, oldAST, revMR.Mappings), revMR.Mappings, newAST, oldAST)
+		if hasAction(revES, actions.Delete, srcPanel) {
+			t.Fatalf("expected outer jsx_element Delete to be suppressed")
+		}
+		if !hasAction(revES, actions.Delete, dstChildP) || !hasAction(revES, actions.Delete, dstClose) {
+			t.Fatalf("expected child and closing tag Delete actions to remain")
+		}
+
+		// Wrap: inserting a new Panel around an existing child must keep opening and closing inserts.
+		wrapOldAST, wrapNewAST := parseClean(wrapOldSrc), parseClean(newSrc)
+		wrapMR := engine.Match(wrapOldAST, wrapNewAST, wrapOldSrc, newSrc, engine.NewLinePartition(wrapOldSrc, newSrc))
+		wrapES := Run(actions.GenerateEditScript(wrapOldAST, wrapNewAST, wrapMR.Mappings), wrapMR.Mappings, wrapOldAST, wrapNewAST)
+		wrapOpen, err := testutil.FindNodeByText(wrapNewAST, newSrc, "<Panel title={title}>", "jsx_opening_element")
+		if err != nil {
+			t.Fatalf("find wrapOpen: %v", err)
+		}
+		wrapClose, err := testutil.FindNodeByText(wrapNewAST, newSrc, "</Panel>", "jsx_closing_element")
+		if err != nil {
+			t.Fatalf("find wrapClose: %v", err)
+		}
+		if !hasAction(wrapES, actions.Insert, wrapOpen) || !hasAction(wrapES, actions.Insert, wrapClose) {
+			t.Fatalf("expected wrap case to insert opening and closing tags")
+		}
+	})
+}
