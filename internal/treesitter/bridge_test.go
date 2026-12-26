@@ -1089,3 +1089,29 @@ func TestElided_ParentFieldNotDuplicatedAcrossSplicedChildren(t *testing.T) {
 		}
 	}
 }
+
+func TestJSXSelfClosingElement_ClosingDelimAndOpaqueError(t *testing.T) {
+	src := []byte("export function F() {\n  return <Icon size={a b} />;\n}\n")
+	root, err := treesitter.Parse(src, "icon.jsx")
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if root.HasError || root.ParseErrorCount != 0 {
+		t.Fatalf("expected error inside self-closing JSX element to stay opaque, got HasError=%v ParseErrorCount=%d",
+			root.HasError, root.ParseErrorCount)
+	}
+	var found bool
+	for _, n := range root.Descendants() {
+		if n.Type != "jsx_self_closing_element" {
+			continue
+		}
+		found = true
+		tr := n.SyntaxTrivia()
+		if tr == nil || tr.ClosingEnd <= tr.ClosingStart || string(src[tr.ClosingStart:tr.ClosingEnd]) != "/>" {
+			t.Fatalf("expected closing delimiter trivia %q, got %+v", "/>", tr)
+		}
+	}
+	if !found {
+		t.Fatal("jsx_self_closing_element not found")
+	}
+}

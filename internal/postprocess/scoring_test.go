@@ -1492,3 +1492,141 @@ func TestOpaqueLeafHygiene(t *testing.T) {
 		}
 	}
 }
+
+func TestJSXTagDelimitersAndRulesParity(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		t.Run("ReorderedAttributes", func(t *testing.T) {
+			oldSrc := []byte(`export function Card({ title, href, active }) {
+  return (
+    <section className="card">
+      <a href={href} className="link" data-active={active} target="_blank">
+        {title}
+      </a>
+    </section>
+  );
+}
+`)
+			newSrc := []byte(`export function Card({ title, href, active }) {
+  return (
+    <section className="card">
+      <a target="_blank" data-active={active} className="link" href={href}>
+        {title}
+      </a>
+    </section>
+  );
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "card.jsx")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse old.jsx: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "card.jsx")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse new.jsx: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(srcAST, dstAST, oldSrc, newSrc, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"export function Card({ title, href, active })", "export function Card({ title, href, active })")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"{title}", "{title}", "jsx_expression")
+
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move && a.Node != nil {
+					t.Errorf("unexpected Move action for reordered attributes (%s %q): %+v", a.Node.Type, a.Node.Label, a)
+				}
+			}
+		})
+
+		t.Run("SelfClosingToPairedAndDelimiters", func(t *testing.T) {
+			oldSrc := []byte(`export function Badge({ label, className }) {
+  return (
+    <div className="wrap">
+      <Icon className={className} size={16} />
+      <span>{label}</span>
+    </div>
+  );
+}
+`)
+			newSrc := []byte(`export function Badge({ label, className }) {
+  return (
+    <div className="wrap">
+      <Icon className={className} size={16}>
+        <Dot />
+      </Icon>
+      <span>{label}</span>
+    </div>
+  );
+}
+`)
+			srcAST, err := treesitter.Parse(oldSrc, "badge.jsx")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse old.jsx: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(newSrc, "badge.jsx")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse new.jsx: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			r := rules.Get(srcAST.GetLanguage())
+
+			// Delimiter tokens must stay in the AST and must not count as payload leaves.
+			srcSlashGt, err := testutil.FindNodeByText(srcAST, oldSrc, "/>")
+			if err != nil {
+				t.Fatalf("expected /> token in AST: %v", err)
+			}
+			if isPayloadLeaf(srcSlashGt, r) {
+				t.Errorf("expected /> (%s) not to be a payload leaf", srcSlashGt.Type)
+			}
+			dstLtSlash, err := testutil.FindNodeByTextQuery(dstAST, newSrc, testutil.TextQuery{Text: "</", Occurrence: 1})
+			if err != nil {
+				t.Fatalf("expected </ token in AST: %v", err)
+			}
+			if isPayloadLeaf(dstLtSlash, r) {
+				t.Errorf("expected </ (%s) not to be a payload leaf", dstLtSlash.Type)
+			}
+			iconName, err := testutil.FindNodeByText(srcAST, oldSrc, "Icon")
+			if err != nil {
+				t.Fatalf("expected Icon identifier in AST: %v", err)
+			}
+			if !isPayloadLeaf(iconName, r) {
+				t.Errorf("expected Icon (%s) to be a payload leaf", iconName.Type)
+			}
+
+			part := engine.NewLinePartition(oldSrc, newSrc)
+			mr := engine.Match(srcAST, dstAST, oldSrc, newSrc, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"<span>{label}</span>", "<span>{label}</span>", "jsx_element")
+			testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+				"<Icon className={className} size={16} />",
+				"<Icon className={className} size={16}>\n        <Dot />\n      </Icon>")
+
+			// /> delete and </ insert remain present in edit script so highlight spans survive.
+			var sawDeleteSlashGt, sawInsertLtSlash bool
+			for _, a := range normalized.Actions() {
+				if a.Node == nil {
+					continue
+				}
+				if a.Type == actions.Delete && a.Node.Label == "/>" && r.IsOperatorLiteral(a.Node.Type) {
+					sawDeleteSlashGt = true
+				}
+				if a.Type == actions.Insert && a.Node.Label == "</" && r.IsOperatorLiteral(a.Node.Type) {
+					sawInsertLtSlash = true
+				}
+			}
+			if !sawDeleteSlashGt {
+				t.Errorf("expected Delete action for /> with operator literal type")
+			}
+			if !sawInsertLtSlash {
+				t.Errorf("expected Insert action for </ with operator literal type")
+			}
+		})
+	})
+}
