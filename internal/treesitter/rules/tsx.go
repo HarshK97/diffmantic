@@ -27,6 +27,7 @@ var tsxRules = &Rules{
 		"comment",
 		"html_comment",
 	},
+	// JSX tag delimiters (/>, </) use *_operator_literal so IsOperatorLiteral treats them as non-payload tokens.
 	Aliased: map[string]string{
 		"!":    "unary_operator_literal",
 		"!=":   "comparison_operator_literal",
@@ -49,9 +50,9 @@ var tsxRules = &Rules{
 		"-=":   "assignment_operator_literal",
 		"/":    "arithmetic_operator_literal",
 		"/=":   "assignment_operator_literal",
-		"/>":   "jsx_self_closing_tag_slash_gt",
+		"/>":   "jsx_self_closing_operator_literal",
 		"<":    "comparison_operator_literal",
-		"</":   "jsx_closing_tag_lt_slash",
+		"</":   "jsx_closing_operator_literal",
 		"<<":   "bitwise_operator_literal",
 		"<<=":  "assignment_operator_literal",
 		"<=":   "comparison_operator_literal",
@@ -417,6 +418,7 @@ var tsxRules = &Rules{
 		")",
 		"]",
 		">",
+		"/>",
 	},
 	Separators: []string{
 		",",

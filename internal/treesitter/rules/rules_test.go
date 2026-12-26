@@ -43,6 +43,7 @@ func TestRulesAliased(t *testing.T) {
 				"&", "|", "^", "<<", ">>", ">>>",
 				"!", "~", "++", "--", "?",
 				"=>",
+				"/>", "</",
 			},
 		},
 		{
@@ -1114,5 +1115,54 @@ func TestPythonAndLuaRules_TypeParamReturnTypeAndGoto(t *testing.T) {
 	lua := Get("lua")
 	if !lua.IsJumpStatement("goto_statement") {
 		t.Errorf("expected lua IsJumpStatement(\"goto_statement\") to be true")
+	}
+}
+
+func TestJavaScriptJSXRulesParity(t *testing.T) {
+	js := Get("javascript")
+	tsx := Get("tsx")
+
+	if !js.IsPair("jsx_attribute") || js.IsPair("jsx_attribute") != tsx.IsPair("jsx_attribute") {
+		t.Errorf("expected javascript IsPair(jsx_attribute) == tsx == true, got js=%v tsx=%v",
+			js.IsPair("jsx_attribute"), tsx.IsPair("jsx_attribute"))
+	}
+	for _, nodeType := range []string{"jsx_opening_element", "jsx_self_closing_element"} {
+		if !js.IsUnordered(nodeType) || js.IsUnordered(nodeType) != tsx.IsUnordered(nodeType) {
+			t.Errorf("expected javascript IsUnordered(%q) == tsx == true, got js=%v tsx=%v",
+				nodeType, js.IsUnordered(nodeType), tsx.IsUnordered(nodeType))
+		}
+	}
+	if !js.AreTypesEquivalent("jsx_element", "jsx_self_closing_element") ||
+		js.AreTypesEquivalent("jsx_element", "jsx_self_closing_element") != tsx.AreTypesEquivalent("jsx_element", "jsx_self_closing_element") {
+		t.Errorf("expected javascript AreTypesEquivalent(jsx_element, jsx_self_closing_element) == tsx == true")
+	}
+	if !js.IsOpeningDelimiter("<") || !js.IsClosingDelimiter(">") || !js.IsClosingDelimiter("/>") || !tsx.IsClosingDelimiter("/>") {
+		t.Errorf("expected OpeningDelimiters/ClosingDelimiters to include <, >, and /> (open=%v closeGt=%v jsCloseSelf=%v tsxCloseSelf=%v)",
+			js.IsOpeningDelimiter("<"), js.IsClosingDelimiter(">"), js.IsClosingDelimiter("/>"), tsx.IsClosingDelimiter("/>"))
+	}
+
+	aliasCases := []struct {
+		tok  string
+		want string
+	}{
+		{"/>", "jsx_self_closing_operator_literal"},
+		{"</", "jsx_closing_operator_literal"},
+	}
+	for _, tc := range aliasCases {
+		for _, lang := range []struct {
+			name string
+			r    *Rules
+		}{
+			{"javascript", js},
+			{"tsx", tsx},
+		} {
+			got, ok := lang.r.Alias(tc.tok, tc.tok)
+			if !ok || got != tc.want {
+				t.Errorf("[%s] Alias(%q, %q) = (%q, %v), want (%q, true)", lang.name, tc.tok, tc.tok, got, ok, tc.want)
+			}
+			if !lang.r.IsOperatorLiteral(got) {
+				t.Errorf("[%s] IsOperatorLiteral(%q) = false, want true", lang.name, got)
+			}
+		}
 	}
 }

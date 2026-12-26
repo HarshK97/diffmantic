@@ -110,6 +110,25 @@ export function Header() {
 `)
 }
 
+// TestPipeline_Postprocess_TSXSelfClosingDelimiterNotMoved ensures /> stays
+// plain context instead of moving across replaced JSX elements.
+func TestPipeline_Postprocess_TSXSelfClosingDelimiterNotMoved(t *testing.T) {
+	src := []byte("export function View() {\n\treturn <Alpha />;\n}\n")
+	dst := []byte("export function View() {\n\treturn <Beta><Gamma /></Beta>;\n}\n")
+
+	res, err := Run(src, dst, "view.tsx", "view.tsx", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("unexpected pipeline error: %v", err)
+	}
+
+	testutil.AssertTagged(t, string(src), toTestSpans(res.Envelope.LeftHighlights),
+		"export function View() {\n\treturn <<mUpd>Alpha</mUpd> />;\n}\n")
+	testutil.AssertTagged(t, string(dst), toTestSpans(res.Envelope.RightHighlights),
+		"export function View() {\n\treturn <ins><Beta></ins><<mUpd>Gamma</mUpd> /><ins></Beta></ins>;\n}\n")
+}
+
 // TestPipeline_Postprocess_LISMoveGrouping verifies that monotonic cohorts moving
 // together receive cohesive move group tagging while reordered elements receive distinct move styling.
 func TestPipeline_Postprocess_LISMoveGrouping(t *testing.T) {
