@@ -1,15 +1,18 @@
 name: Deploy Docs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'manual/**'
-      - '.github/workflows/docs.yml'
-  release:
-    types: [published]
   workflow_call:
+    inputs:
+      version:
+        description: 'Release version tag to build diffm from (e.g. v0.20.0)'
+        required: false
+        type: string
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag to build diffm from (e.g. v0.20.0)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -39,26 +42,35 @@ jobs:
 
       - name: Resolve diffm source ref
         id: ref
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "workdir=." >> "$GITHUB_OUTPUT"
+          if [ -n "$INPUT_VERSION" ]; then
+            TAG="$INPUT_VERSION"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
           else
-            LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
-            if [ -n "$LATEST_TAG" ]; then
-              echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
-              echo "workdir=_release" >> "$GITHUB_OUTPUT"
-            else
-              echo "tag=HEAD" >> "$GITHUB_OUTPUT"
-              echo "workdir=." >> "$GITHUB_OUTPUT"
-            fi
+            echo "::error::A version tag (e.g. v0.20.0) is required to build and deploy the manual."
+            exit 1
           fi
 
-      - name: Checkout latest release tag for diffm binary
+          if ! git show-ref --verify --quiet "refs/tags/${TAG}"; then
+            echo "::error::Tag '${TAG}' does not exist."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == "refs/tags/${TAG}" ]]; then
+            echo "workdir=." >> "$GITHUB_OUTPUT"
+          else
+            echo "workdir=_release" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout release tag for diffm binary
         if: steps.ref.outputs.workdir != '.'
         uses: actions/checkout@v7
         with:
-          ref: ${{ steps.ref.outputs.tag }}
+          ref: refs/tags/${{ steps.ref.outputs.tag }}
           path: _release
           persist-credentials: false
 
