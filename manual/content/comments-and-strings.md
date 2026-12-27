@@ -90,4 +90,4 @@ func endpoint() string {
 }
 ```
 
-Interpolated strings (like template literals with `${...}`) are diffed structurally as expressions instead of plain text. Very long lines (over 120 tokens) fall back to a whole-line highlight.
+Python f-strings and t-strings are word-diffed as strings, while moved expressions inside them keep their move highlights. Other interpolated strings (like JavaScript/TypeScript template literals and Java string templates) aren't word-diffed as plain text: their interpolated expressions are diffed structurally, and static literal changes highlight the whole literal. Very long lines (over 120 tokens) fall back to a whole-line (or whole-string) highlight.

@@ -29,7 +29,7 @@ description: Complete reference for diffm command-line flags, environment variab
 | `--show-style-changes` | `false` | Show whitespace-only or formatting shifts |
 | `--size-limit <kb>` | `1024` | Max file size in KB before line-diff fallback (`0` disables) |
 | `--node-limit <n>` | `100000` | Max CST node count before line-diff fallback (`0` disables) |
-| `-e`, `--parse-error-limit <n>` | `0` | Max Tree-sitter parse errors allowed before fallback |
+| `-e`, `--parse-error-limit <n>` | `0` | Max non-opaque Tree-sitter parse errors allowed before fallback |
 
 ## Git and JSON
 
@@ -44,10 +44,12 @@ description: Complete reference for diffm command-line flags, environment variab
 
 | Flag | Description |
 | :--- | :--- |
-| `--parse-tree` | Dump the simplified Diffmantic AST with node IDs and trivia (pass positional `<file>...` args) |
-| `--cst` | Dump the raw Tree-sitter concrete syntax tree (pass positional `<file>...` args) |
+| `--parse-tree` | Dump the simplified Diffmantic AST with node positions and `[ERROR]` / `[OPAQUE]` markers |
+| `--cst` | Dump the raw Tree-sitter concrete syntax tree |
 | `-h`, `--help` | `-h` for short summary, `--help` for full reference manual |
 | `-v`, `--version` | Print the `diffm` version |
+
+Both debug flags take positional `<file>...` args.
 
 ## Environment variables
 

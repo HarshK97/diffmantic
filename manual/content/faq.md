@@ -16,15 +16,21 @@ No. `diffm` is built for reading diffs, not generating POSIX patches. Use `git d
 - Either file contains merge conflict markers
 - The file extension isn't supported, or the two files use different languages
 - A file exceeds `--size-limit` (default `1024` KB) or `--node-limit` (default `100000` CST nodes)
-- Tree-sitter hits more syntax errors than `--parse-error-limit` allows (default `0`)
+- Tree-sitter hits more non-opaque syntax errors than `--parse-error-limit` allows (default `0`; see below)
 
 Binary files short-circuit with a `Binary files ... differ` notice instead of diffing lines. Run `diffm -f json <old> <new>` and check `fallback_reason` if you want to see which fallback triggered.
 
 ## What about parse errors?
 
-By default, `diffm` falls back to a line diff whenever Tree-sitter encounters any syntax errors (`--parse-error-limit 0`). This is a conservative default so `diffm` never misaligns or misrepresents broken syntax.
+By default, `--parse-error-limit` is `0`, so broken files fall back to a line diff instead of misaligning syntax. Small, contained `ERROR` nodes stay as **opaque error leaves** (single unparsed chunks that don't count toward the limit), so one unsupported token won't drop the whole file. An `ERROR` node qualifies as opaque when it is:
 
-Parse errors can happen if a file uses C/C++ preprocessor macros, brand-new language syntax not yet supported by the bundled grammar, or genuine syntax mistakes in work-in-progress code. In practice, `diffm` still produces good structural diffs when there are only a few minor parse errors. You can allow a small number of parse errors with `--parse-error-limit` or `DIFFM_PARSE_ERROR_LIMIT`:
+- Not top-level and spans at most two lines
+- Inside closed delimited containers or indentation-based blocks (like Python)
+- Free of nested statements, declarations, blocks, `ERROR` nodes, `MISSING` nodes, and braces (`{` or `}`), with at most one `;`
+
+Standalone `MISSING` nodes don't count toward `--parse-error-limit` either.
+
+Parse errors that count toward the limit can still happen with C/C++ preprocessor macros, brand-new syntax not yet supported by the bundled grammar, or genuine syntax mistakes in work-in-progress code. In practice, `diffm` still produces good structural diffs when there are only a few minor parse errors. You can allow more non-opaque parse errors with `--parse-error-limit` or `DIFFM_PARSE_ERROR_LIMIT`:
 
 ```shell
 export DIFFM_PARSE_ERROR_LIMIT=20

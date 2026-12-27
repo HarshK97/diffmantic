@@ -29,7 +29,7 @@ Before running AST matching, `diffm` checks if structural diffing makes sense fo
 | Merge conflict markers | Any | Falls back to line diff |
 | Unsupported or mismatched languages | `.go` vs `.txt`, etc. | Falls back to line diff |
 | File size or CST node count | Over 1 MB or 100,000 CST nodes | Falls back to line diff |
-| Too many syntax errors | Exceeds parse-error limit (`0` default) | Falls back to line diff |
+| Too many syntax errors | Over `0` non-opaque errors ([details](faq.html#what-about-parse-errors)) | Falls back to line diff |
 
 ## 2. Parse and lock untouched code
 
