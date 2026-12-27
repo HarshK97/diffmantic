@@ -5,6 +5,28 @@ All notable changes to Diffmantic will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-27
+
+### Parsing
+- `.h` headers now parse as C++ first and fall back to C only when C produces fewer parse errors.
+- Small, contained syntax errors now stay as opaque leaves instead of dropping the whole file back to a line diff.
+- Upgraded the Tree-sitter runtime to `v0.27.3` and the Go, JavaScript, and Python grammars to `v0.25.0`, fixing Go generic type aliases and 2D slice indexing, JS `using`/`await using`, and Python `t-strings` and PEP 758 `except` clauses.
+- Patched the JavaScript grammar so valid JSX reserved-word names (such as `class=`, `for=`, `default=`, `<class>`, and `<UI.class>`) parse cleanly instead of falling back to a line diff.
+- Improved grammar rules for JS/JSX/TS/TSX (optional chaining `?.`, regex literals, `static`/`get`/`set`, `interface_body`), Go type conversions, and Rust tuple `or_pattern` wrappers.
+
+### Diffing
+- Fixed JSX/TSX tag-name theft, hollow tag moves, outer-tag highlights on self-closing/paired expansions, and dropped moves between surviving adjacent siblings.
+- Reduced spurious moves and lost matches in operator chains (including leading-operator type unions/intersections and right-associative chains) and multi-branch Rust tuple patterns.
+- Preserved matches on large literals when a single-argument wrapper (such as C++ `static_cast`) is added or removed.
+
+### Display
+- Added word-level diffing for Python f-strings and t-strings while keeping move highlights on inner expressions.
+
+### Performance
+- Cut commit-to-commit Git process calls from 7 to 2 by combining diff metadata and reading blobs by OID.
+- Fixed a matching hang on deeply nested `if` statements across all supported languages.
+- Removed the default `GOGC=200` override, cutting peak memory usage on large multi-file diffs.
+
 ## [0.20.0] - 2026-12-14
 
 ### Diffing

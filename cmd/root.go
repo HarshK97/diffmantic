@@ -58,7 +58,7 @@ func isPipedInput(f *os.File) bool {
 
 var rootCmd = &cobra.Command{
 	Use:     "diffm [refA] [refB]",
-	Version: "0.20.0",
+	Version: "0.21.0",
 	Short:   "Structural diff engine powered by Tree-sitter",
 	Long: `diffmantic is a structural source code diff engine.
 
