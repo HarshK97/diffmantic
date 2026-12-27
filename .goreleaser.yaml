@@ -11,6 +11,8 @@ builds:
     binary: diffm
     flags:
       - -trimpath
+    tags:
+      - cross
     ldflags:
       - -s -w
       - -X github.com/HarshK97/diffmantic/cmd.buildVersion={{.Version}}
