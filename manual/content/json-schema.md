@@ -63,7 +63,7 @@ Each entry in `left_highlights` and `right_highlights` is serialized as a 4-elem
 
 | Value | Cause |
 | :--- | :--- |
-| `"parse_error"` | Tree-sitter parse errors exceeded `--parse-error-limit` |
+| `"parse_error"` | Non-opaque Tree-sitter parse errors exceeded `--parse-error-limit` ([details](faq.html#what-about-parse-errors)) |
 | `"file_size_limit"` | File exceeded `--size-limit` |
 | `"node_limit"` | File exceeded `--node-limit` |
 | `"merge_conflict"` | Unresolved Git merge conflict markers detected |
