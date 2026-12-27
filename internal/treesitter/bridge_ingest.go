@@ -468,6 +468,88 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		return rules.IsExplicitDocDeclaration(nodeType)
 	}
 
+	type commentSiblingInfo struct {
+		prevCode         uint32
+		nextCode         uint32
+		separatedByBlank bool
+	}
+
+	var (
+		lastCodeByParent map[uint32]uint32
+		siblingTrivia    map[uint32]commentSiblingInfo
+		commentRun       []uint32
+	)
+	scanParentSiblings := func(pIdx uint32) {
+		// Scan each parent's effective children once so trailing and leading
+		// comment lookups stay O(N) on comment-heavy blocks.
+		if _, scanned := lastCodeByParent[pIdx]; scanned {
+			return
+		}
+		if lastCodeByParent == nil {
+			lastCodeByParent = make(map[uint32]uint32)
+			siblingTrivia = make(map[uint32]commentSiblingInfo)
+		}
+		flushRun := func(nextCode uint32, separated bool) {
+			for _, cIdx := range commentRun {
+				info := siblingTrivia[cIdx]
+				info.nextCode = nextCode
+				info.separatedByBlank = separated
+				siblingTrivia[cIdx] = info
+			}
+			commentRun = commentRun[:0]
+		}
+
+		lastCode := FlatNodeNone
+		var runEndRow uint32
+		sIdx := firstEffectiveChild(pIdx, nodes, symbols, r)
+		for sIdx != FlatNodeNone && int(sIdx) < len(nodes) {
+			sType := ""
+			if int(nodes[sIdx].TypeID) < len(symbols) {
+				sType = symbols[nodes[sIdx].TypeID]
+			}
+			if isComment(sType) {
+				if len(commentRun) > 0 && nodes[sIdx].StartRow > runEndRow+1 {
+					flushRun(FlatNodeNone, true)
+				}
+				siblingTrivia[sIdx] = commentSiblingInfo{prevCode: lastCode, nextCode: FlatNodeNone}
+				commentRun = append(commentRun, sIdx)
+				if len(commentRun) == 1 {
+					runEndRow = effectiveEndRow(&nodes[sIdx])
+				} else {
+					runEndRow = max(runEndRow, effectiveEndRow(&nodes[sIdx]))
+				}
+			} else if sType != "\n" {
+				if r == nil || (!r.IsDelimiter(sType, sType) && !r.IsPunctuation(sType)) {
+					if len(commentRun) > 0 {
+						if nodes[sIdx].StartRow > runEndRow+1 {
+							flushRun(FlatNodeNone, true)
+						} else {
+							flushRun(sIdx, false)
+						}
+					}
+					lastCode = sIdx
+				}
+			}
+			sIdx = nextEffectiveSibling(sIdx, nodes, symbols, r)
+		}
+		if len(commentRun) > 0 {
+			flushRun(FlatNodeNone, false)
+		}
+		lastCodeByParent[pIdx] = lastCode
+	}
+	lookupSiblingTrivia := func(pIdx, commentIdx uint32) (commentSiblingInfo, bool) {
+		if pIdx == FlatNodeNone || int(pIdx) >= len(nodes) {
+			return commentSiblingInfo{prevCode: FlatNodeNone, nextCode: FlatNodeNone}, false
+		}
+		scanParentSiblings(pIdx)
+		if info, ok := siblingTrivia[commentIdx]; ok {
+			return info, true
+		}
+		// Fall back to the parent's last code sibling for comments nested under
+		// ignored or opaque nodes.
+		return commentSiblingInfo{prevCode: lastCodeByParent[pIdx], nextCode: FlatNodeNone}, false
+	}
+
 	for idx := range nodes {
 		fn := &nodes[idx]
 		var rawType string
@@ -522,22 +604,8 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 		cb.ContainerNode = parentAST
 
 		// Trailing trivia: attach to the preceding code node on the same line.
-		lastPrevIdx := FlatNodeNone
-		if pIdx != FlatNodeNone && int(pIdx) < len(nodes) {
-			sIdx := firstEffectiveChild(pIdx, nodes, symbols, r)
-			for sIdx != FlatNodeNone && sIdx != uint32(idx) && int(sIdx) < len(nodes) {
-				sType := ""
-				if int(nodes[sIdx].TypeID) < len(symbols) {
-					sType = symbols[nodes[sIdx].TypeID]
-				}
-				if !isComment(sType) && sType != "\n" {
-					if r == nil || (!r.IsDelimiter(sType, sType) && !r.IsPunctuation(sType)) {
-						lastPrevIdx = sIdx
-					}
-				}
-				sIdx = nextEffectiveSibling(sIdx, nodes, symbols, r)
-			}
-		}
+		sibInfo, sibCached := lookupSiblingTrivia(pIdx, uint32(idx))
+		lastPrevIdx := sibInfo.prevCode
 
 		if lastPrevIdx != FlatNodeNone {
 			prev := &nodes[lastPrevIdx]
@@ -568,32 +636,36 @@ func attachTrivia(root *ASTNode, nodes []FlatNode, symbols []string, src []byte,
 
 		// Leading trivia: attach to the next non-comment node in the same CST parent
 		// unless separated by a blank line or marked as an inner doc comment.
-		nextCodeIdx := FlatNodeNone
-		separatedByBlank := false
-		lastEndRow := effectiveEndRow(fn)
-		nextIdx := nextEffectiveSibling(uint32(idx), nodes, symbols, r)
-		for nextIdx != FlatNodeNone && int(nextIdx) < len(nodes) {
-			nType := ""
-			if int(nodes[nextIdx].TypeID) < len(symbols) {
-				nType = symbols[nodes[nextIdx].TypeID]
-			}
-			if isComment(nType) {
-				if nodes[nextIdx].StartRow > lastEndRow+1 {
-					separatedByBlank = true
-					break
+		nextCodeIdx := sibInfo.nextCode
+		separatedByBlank := sibInfo.separatedByBlank
+		if !sibCached {
+			nextCodeIdx = FlatNodeNone
+			separatedByBlank = false
+			lastEndRow := effectiveEndRow(fn)
+			nextIdx := nextEffectiveSibling(uint32(idx), nodes, symbols, r)
+			for nextIdx != FlatNodeNone && int(nextIdx) < len(nodes) {
+				nType := ""
+				if int(nodes[nextIdx].TypeID) < len(symbols) {
+					nType = symbols[nodes[nextIdx].TypeID]
 				}
-				lastEndRow = max(lastEndRow, effectiveEndRow(&nodes[nextIdx]))
-			} else if nType != "\n" {
-				if r == nil || (!r.IsDelimiter(nType, nType) && !r.IsPunctuation(nType)) {
+				if isComment(nType) {
 					if nodes[nextIdx].StartRow > lastEndRow+1 {
 						separatedByBlank = true
-					} else {
-						nextCodeIdx = nextIdx
+						break
 					}
-					break
+					lastEndRow = max(lastEndRow, effectiveEndRow(&nodes[nextIdx]))
+				} else if nType != "\n" {
+					if r == nil || (!r.IsDelimiter(nType, nType) && !r.IsPunctuation(nType)) {
+						if nodes[nextIdx].StartRow > lastEndRow+1 {
+							separatedByBlank = true
+						} else {
+							nextCodeIdx = nextIdx
+						}
+						break
+					}
 				}
+				nextIdx = nextEffectiveSibling(nextIdx, nodes, symbols, r)
 			}
-			nextIdx = nextEffectiveSibling(nextIdx, nodes, symbols, r)
 		}
 
 		if !isInnerDoc && nextCodeIdx != FlatNodeNone {
