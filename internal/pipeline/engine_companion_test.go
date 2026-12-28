@@ -6640,3 +6640,55 @@ class Foo {
 `)
 	})
 }
+
+func TestUnmatchedCallWrapperMismatch_Visual_Go(t *testing.T) {
+	src := `package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineMerged = dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]:])
+	}
+	return lineMerged
+}
+`
+	dst := `package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineBytes := fileBytes[lineIndex[line]:]
+		lineMerged = dropBlankMoveSpans(lineMerged, lineBytes)
+		lineMerged = mergeWhitespaceGaps(lineMerged, lineBytes)
+	}
+	return lineMerged
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineMerged = dropBlankMoveSpans(lineMerged<del>,</del> <mov>fileBytes[lineIndex[line]:]</mov>)
+	}
+	return lineMerged
+}
+`
+	expectedRight := `package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		<ins>lineBytes :=</ins> <mov>fileBytes[lineIndex[line]:]</mov>
+		lineMerged = dropBlankMoveSpans(lineMerged<ins>, lineBytes</ins>)
+		<ins>lineMerged = mergeWhitespaceGaps(lineMerged, lineBytes)</ins>
+	}
+	return lineMerged
+}
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}
