@@ -7292,3 +7292,139 @@ func TestBottomUp_NestedIfStatementsPerformance(t *testing.T) {
 		}
 	})
 }
+
+func TestBottomUp_UnmatchedCallWrapperMismatch(t *testing.T) {
+	parseGo := func(t *testing.T, src []byte) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.ParseWithLanguage(src, "go")
+		if err != nil {
+			t.Fatalf("parse go source: %v", err)
+		}
+		if ast.HasError || ast.ParseErrorCount > 0 {
+			t.Fatalf("parse errors: %d", ast.ParseErrorCount)
+		}
+		return ast
+	}
+
+	t.Run("FullEngine", func(t *testing.T) {
+		oldSrc := []byte(`package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineMerged = dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]:])
+	}
+	return lineMerged
+}
+`)
+		newSrc := []byte(`package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineBytes := fileBytes[lineIndex[line]:]
+		lineMerged = dropBlankMoveSpans(lineMerged, lineBytes)
+		lineMerged = mergeWhitespaceGaps(lineMerged, lineBytes)
+	}
+	return lineMerged
+}
+`)
+		srcAST := parseGo(t, oldSrc)
+		dstAST := parseGo(t, newSrc)
+
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+		m := mr.Mappings
+
+		// The call's RHS expression_list must map to the call assignment, not the extracted short_var_declaration.
+		srcExpr, err := testutil.FindNodeByText(srcAST, oldSrc, "dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]:])", "expression_list")
+		if err != nil {
+			t.Fatalf("find srcExpr: %v", err)
+		}
+		dstExpr, err := testutil.FindNodeByText(dstAST, newSrc, "dropBlankMoveSpans(lineMerged, lineBytes)", "expression_list")
+		if err != nil {
+			t.Fatalf("find dstExpr: %v", err)
+		}
+		if got := m.Get(srcExpr); got != dstExpr {
+			gotText := "<nil>"
+			if got != nil {
+				gotText = string(newSrc[got.StartByte:got.EndByte])
+			}
+			t.Fatalf("expected RHS expression_list to map to %q, got %q",
+				string(newSrc[dstExpr.StartByte:dstExpr.EndByte]), gotText)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"dropBlankMoveSpans", "dropBlankMoveSpans")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"fileBytes[lineIndex[line]:]", "fileBytes[lineIndex[line]:]")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"return lineMerged", "return lineMerged")
+	})
+
+	// Reverse direction (temp inlined into parenthesized call) exercises !m.HasDst(ch2) and nested unwrapping.
+	t.Run("FullEngine_ReverseNestedWrapper", func(t *testing.T) {
+		oldSrc := []byte(`package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineBytes := fileBytes[lineIndex[line]:]
+		lineMerged = (dropBlankMoveSpans(lineMerged, lineBytes))
+		lineMerged = mergeWhitespaceGaps(lineMerged, lineBytes)
+	}
+	return lineMerged
+}
+`)
+		newSrc := []byte(`package p
+
+func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line int) []int {
+	if side == "right" {
+		lineMerged = (dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]:]))
+	}
+	return lineMerged
+}
+`)
+		srcAST := parseGo(t, oldSrc)
+		dstAST := parseGo(t, newSrc)
+
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+		m := mr.Mappings
+
+		srcExpr, err := testutil.FindNodeByText(srcAST, oldSrc, "(dropBlankMoveSpans(lineMerged, lineBytes))", "expression_list")
+		if err != nil {
+			t.Fatalf("find srcExpr: %v", err)
+		}
+		dstExpr, err := testutil.FindNodeByText(dstAST, newSrc, "(dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]:]))", "expression_list")
+		if err != nil {
+			t.Fatalf("find dstExpr: %v", err)
+		}
+		if got := m.Get(srcExpr); got != dstExpr {
+			gotText := "<nil>"
+			if got != nil {
+				gotText = string(newSrc[got.StartByte:got.EndByte])
+			}
+			t.Fatalf("expected RHS expression_list to map to %q, got %q",
+				string(newSrc[dstExpr.StartByte:dstExpr.EndByte]), gotText)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"dropBlankMoveSpans", "dropBlankMoveSpans")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(),
+			"fileBytes[lineIndex[line]:]", "fileBytes[lineIndex[line]:]")
+	})
+
+	t.Run("AllowsMatchingCallsInsideWrappers", func(t *testing.T) {
+		oldSrc := []byte("package p\nfunc f() {\n\tx = g(a[i:])\n}\n")
+		newSrc := []byte("package p\nfunc f() {\n\tx = g(b)\n}\n")
+		srcAST := parseGo(t, oldSrc)
+		dstAST := parseGo(t, newSrc)
+		goRules := rules.Get("go")
+
+		w1, err := testutil.FindNodeByText(srcAST, oldSrc, "g(a[i:])", "expression_list")
+		if err != nil {
+			t.Fatalf("find w1: %v", err)
+		}
+		w2, err := testutil.FindNodeByText(dstAST, newSrc, "g(b)", "expression_list")
+		if err != nil {
+			t.Fatalf("find w2: %v", err)
+		}
+		if hasUnmatchedCallWrapperMismatch(w1, w2, NewMapping(), goRules) {
+			t.Errorf("expected wrapper pair around calls on both sides not to be rejected")
+		}
+	})
+}

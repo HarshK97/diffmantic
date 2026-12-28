@@ -396,6 +396,12 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 		return -1.0
 	}
 
+	// Don't let a single-child wrapper around an unmapped call match a wrapper
+	// around a non-call purely via a descendant extracted from the call's arguments.
+	if hasUnmatchedCallWrapperMismatch(t1, c, m, r) {
+		return -1.0
+	}
+
 	// Don't pair across constructs if either side's header or body already belongs to a different block.
 	if hasForeignBodyOwner(t1, c, m, r) || hasForeignHeaderOwner(t1, c, m, r) || hasForeignClosureBindingOwner(t1, c, m, r) {
 		return -1.0
@@ -1903,6 +1909,34 @@ func hasMatchingOperatorCandidateInScope(t1, c *treesitter.ASTNode, opLabel stri
 		}
 	}
 	return false
+}
+
+// hasUnmatchedCallWrapperMismatch reports whether two single-child wrappers pair an
+// unmapped call against a non-call (for example, Go's RHS expression_list around a call
+// matching an extracted short_var_declaration's expression_list via a moved argument).
+func hasUnmatchedCallWrapperMismatch(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if t1 == nil || c == nil || m == nil {
+		return false
+	}
+	r = cmp.Or(r, rules.Get(t1.GetLanguage()))
+	rl := ruleLookup{r: r}
+	if !rl.isWrapper(t1.Type) || !rl.isWrapper(c.Type) {
+		return false
+	}
+	ch1 := unwrapTransparentWrapper(t1, r)
+	ch2 := unwrapTransparentWrapper(c, r)
+	if ch1 == t1 || ch2 == c {
+		return false
+	}
+	call1 := isCallNode(ch1, r)
+	call2 := isCallNode(ch2, r)
+	if call1 == call2 {
+		return false
+	}
+	if call1 {
+		return !m.Has(ch1)
+	}
+	return !m.HasDst(ch2)
 }
 
 // hasIncompatibleCallParents reports whether n1 and n2 are children of call nodes
