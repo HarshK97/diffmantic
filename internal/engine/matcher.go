@@ -582,7 +582,9 @@ func isSingleArgCallChild(leaf, anc *treesitter.ASTNode, r *rules.Rules) bool {
 // substantiveChild returns n's sole expression child if n is a transparent
 // wrapper (e.g. `try_expression`, `await_expression`, or parens). Returns nil if n has
 // multiple children, is a statement/block/call/tag, or sits under one.
-func substantiveChild(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+// When allowLocalVarParent is true, wrappers directly under a LocalVarDeclaration are peeled.
+// When skipTypeChildren is true, type children (such as C cast type_descriptor) are ignored.
+func substantiveChild(n *treesitter.ASTNode, r *rules.Rules, allowLocalVarParent, skipTypeChildren bool) *treesitter.ASTNode {
 	if n == nil {
 		return nil
 	}
@@ -590,9 +592,13 @@ func substantiveChild(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode
 		(r == nil && (rules.IsDeclaration(n.Type) || rules.IsBlock(n.Type) || rules.IsStatement(n.Type) || rules.IsJumpStatement(n.Type) || rules.IsCall(n.Type))) {
 		return nil
 	}
-	if n.Parent != nil && ((r != nil && (r.IsCall(n.Parent.Type) || r.IsDeclaration(n.Parent.Type))) ||
-		(r == nil && (rules.IsCall(n.Parent.Type) || rules.IsDeclaration(n.Parent.Type)))) {
-		return nil
+	if n.Parent != nil {
+		parentIsCall := (r != nil && r.IsCall(n.Parent.Type)) || (r == nil && rules.IsCall(n.Parent.Type))
+		parentIsDecl := (r != nil && r.IsDeclaration(n.Parent.Type)) || (r == nil && rules.IsDeclaration(n.Parent.Type))
+		parentIsLocalVar := allowLocalVarParent && ((r != nil && r.IsLocalVarDeclaration(n.Parent.Type)) || (r == nil && rules.IsLocalVarDeclaration(n.Parent.Type)))
+		if parentIsCall || (parentIsDecl && !parentIsLocalVar) {
+			return nil
+		}
 	}
 	isWrap := (r != nil && (r.IsWrapper(n.Type) || r.IsScaffolding(n.Type))) ||
 		(r == nil && (rules.IsWrapper(n.Type) || rules.IsScaffolding(n.Type)))
@@ -602,6 +608,9 @@ func substantiveChild(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode
 	var substantive *treesitter.ASTNode
 	count := 0
 	for _, c := range n.Children {
+		if skipTypeChildren && ((r != nil && r.IsType(c.Type)) || (r == nil && rules.IsType(c.Type))) {
+			continue
+		}
 		if isSubstantiveChild(c, r) {
 			substantive = c
 			count++
@@ -619,7 +628,7 @@ func substantiveChild(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode
 // isTransparentWrapper reports whether n wraps a single expression inside
 // punctuation (like parens) or operators (like `?`, `try`, or `await`).
 func isTransparentWrapper(n *treesitter.ASTNode, r *rules.Rules) bool {
-	return substantiveChild(n, r) != nil
+	return substantiveChild(n, r, false, false) != nil
 }
 
 // unwrapTransparentWrapper peels off single-child wrappers (like try_expression,
@@ -627,7 +636,7 @@ func isTransparentWrapper(n *treesitter.ASTNode, r *rules.Rules) bool {
 func unwrapTransparentWrapper(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
 	curr := n
 	for {
-		sub := substantiveChild(curr, r)
+		sub := substantiveChild(curr, r, false, false)
 		if sub == nil {
 			break
 		}

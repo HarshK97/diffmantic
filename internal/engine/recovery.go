@@ -628,7 +628,7 @@ func isSubstantiveChild(c *treesitter.ASTNode, r *rules.Rules) bool {
 	}
 	isPunct := (r != nil && (r.IsPunctuation(c.Type) || r.IsPunctuation(c.Label) || r.IsOperatorLiteral(c.Type) || r.IsIgnored(c.Type, c.Label))) ||
 		(r == nil && (rules.IsPunctuation(c.Type) || rules.IsPunctuation(c.Label) || rules.IsOperatorLiteral(c.Type)))
-	isKw := c.IsKeyword || (r != nil && r.IsKeyword(c.Type, c.Label)) || (r == nil && rules.IsKeyword(c.Type, c.Label))
+	isKw := len(c.Children) == 0 && (c.IsKeyword || (r != nil && r.IsKeyword(c.Type, c.Label)) || (r == nil && rules.IsKeyword(c.Type, c.Label)))
 	return !isKw && !isGlueToken(c, r) && !isPunct
 }
 

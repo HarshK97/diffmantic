@@ -396,9 +396,9 @@ func computeAffinity(t1, c *treesitter.ASTNode, m *Mapping, w AffinityWeights, a
 		return -1.0
 	}
 
-	// Don't let a single-child wrapper around an unmapped call match a wrapper
-	// around a non-call purely via a descendant extracted from the call's arguments.
-	if hasUnmatchedCallWrapperMismatch(t1, c, m, r) {
+	// Reject pairing an unmapped call against a non-call via a moved argument,
+	// whether wrapped in single-child expressions or assigned to disjoint targets.
+	if hasUnmatchedCallWrapperMismatch(t1, c, m, r) || hasUnmatchedCallAssignmentMismatch(t1, c, m, r) {
 		return -1.0
 	}
 
@@ -1911,6 +1911,49 @@ func hasMatchingOperatorCandidateInScope(t1, c *treesitter.ASTNode, opLabel stri
 	return false
 }
 
+// isUnmatchedCallPair reports whether exactly one of ch1/ch2 is a call node and that
+// call node is unmapped in m.
+func isUnmatchedCallPair(ch1, ch2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	call1 := isCallNode(ch1, r)
+	call2 := isCallNode(ch2, r)
+	if call1 == call2 {
+		return false
+	}
+	if call1 {
+		return !m.Has(ch1)
+	}
+	return !m.HasDst(ch2)
+}
+
+// unwrapCallOperand peels expression wrappers (including under LocalVarDeclarations
+// and ignoring cast type children) down to the inner operand.
+func unwrapCallOperand(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	curr := n
+	for {
+		sub := substantiveChild(curr, r, true, true)
+		if sub == nil {
+			return curr
+		}
+		curr = sub
+	}
+}
+
+// singleSubstantiveRHS returns the unwrapped RHS expression when nodes contains
+// exactly one substantive node, or nil otherwise.
+func singleSubstantiveRHS(nodes []*treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	var rhs *treesitter.ASTNode
+	for _, ch := range nodes {
+		if !isSubstantiveChild(ch, r) {
+			continue
+		}
+		if rhs != nil {
+			return nil
+		}
+		rhs = ch
+	}
+	return unwrapCallOperand(rhs, r)
+}
+
 // hasUnmatchedCallWrapperMismatch reports whether two single-child wrappers pair an
 // unmapped call against a non-call (for example, Go's RHS expression_list around a call
 // matching an extracted short_var_declaration's expression_list via a moved argument).
@@ -1923,20 +1966,32 @@ func hasUnmatchedCallWrapperMismatch(t1, c *treesitter.ASTNode, m *Mapping, r *r
 	if !rl.isWrapper(t1.Type) || !rl.isWrapper(c.Type) {
 		return false
 	}
-	ch1 := unwrapTransparentWrapper(t1, r)
-	ch2 := unwrapTransparentWrapper(c, r)
+	ch1 := unwrapCallOperand(t1, r)
+	ch2 := unwrapCallOperand(c, r)
 	if ch1 == t1 || ch2 == c {
 		return false
 	}
-	call1 := isCallNode(ch1, r)
-	call2 := isCallNode(ch2, r)
-	if call1 == call2 {
+	return isUnmatchedCallPair(ch1, ch2, m, r)
+}
+
+// hasUnmatchedCallAssignmentMismatch keeps an extracted var assignment from stealing
+// a call assignment with a different target name via a moved argument.
+func hasUnmatchedCallAssignmentMismatch(t1, c *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
+	if t1 == nil || c == nil || m == nil {
 		return false
 	}
-	if call1 {
-		return !m.Has(ch1)
+	r = cmp.Or(r, rules.Get(t1.GetLanguage()))
+	_, rhsNodes1 := getAssignmentSides(t1, r)
+	_, rhsNodes2 := getAssignmentSides(c, r)
+	if len(rhsNodes1) == 0 || len(rhsNodes2) == 0 {
+		return false
 	}
-	return !m.HasDst(ch2)
+	rhs1 := singleSubstantiveRHS(rhsNodes1, r)
+	rhs2 := singleSubstantiveRHS(rhsNodes2, r)
+	if rhs1 == nil || rhs2 == nil || !hasDisjointAssignmentTargets(t1, c, r) {
+		return false
+	}
+	return isUnmatchedCallPair(rhs1, rhs2, m, r)
 }
 
 // hasIncompatibleCallParents reports whether n1 and n2 are children of call nodes
