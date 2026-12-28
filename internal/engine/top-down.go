@@ -1158,7 +1158,8 @@ func getAssignmentSides(n *treesitter.ASTNode, r *rules.Rules) (lhs, rhs []*tree
 	}
 	r = cmp.Or(r, rulesFor(n))
 	isAssign := (r != nil && r.IsAssignment(n.Type)) || (r == nil && rules.IsAssignment(n.Type))
-	if !isAssign {
+	isDecl := (r != nil && r.IsDeclarator(n.Type)) || (r == nil && rules.IsDeclarator(n.Type))
+	if !isAssign && !isDecl {
 		n = cmp.Or(unwrapAssignmentStatement(n, r), singleVarDeclarator(n, r))
 		if n == nil {
 			return nil, nil

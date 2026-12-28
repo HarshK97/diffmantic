@@ -6692,3 +6692,51 @@ func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line in
 	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
 	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
 }
+
+func TestUnmatchedCallAssignmentMismatch_Visual_ZigTry(t *testing.T) {
+	src := `fn f(side: []const u8, line_merged: []const i32, file_bytes: []const u8, line_index: []const usize, line: usize) ![]const i32 {
+    var out = line_merged;
+    if (std.mem.eql(u8, side, "right")) {
+        out = try dropBlankMoveSpans(out, file_bytes[line_index[line]..]);
+    }
+    return out;
+}
+`
+	dst := `fn f(side: []const u8, line_merged: []const i32, file_bytes: []const u8, line_index: []const usize, line: usize) ![]const i32 {
+    var out = line_merged;
+    if (std.mem.eql(u8, side, "right")) {
+        const line_bytes = try file_bytes[line_index[line]..];
+        out = try dropBlankMoveSpans(out, line_bytes);
+        out = try mergeWhitespaceGaps(out, line_bytes);
+    }
+    return out;
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "test.zig", "test.zig", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeHighlights: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+
+	expectedLeft := `fn f(side: []const u8, line_merged: []const i32, file_bytes: []const u8, line_index: []const usize, line: usize) ![]const i32 {
+    var out = line_merged;
+    if (std.mem.eql(u8, side, "right")) {
+        out = try dropBlankMoveSpans(out<del>,</del> <mov>file_bytes[line_index[line]..]</mov>);
+    }
+    return out;
+}
+`
+	expectedRight := `fn f(side: []const u8, line_merged: []const i32, file_bytes: []const u8, line_index: []const usize, line: usize) ![]const i32 {
+    var out = line_merged;
+    if (std.mem.eql(u8, side, "right")) {
+        <ins>const line_bytes = try </ins><mov>file_bytes[line_index[line]..]</mov><ins>;</ins>
+        out = try dropBlankMoveSpans(out<ins>, line_bytes</ins>);
+        <ins>out = try mergeWhitespaceGaps(out, line_bytes);</ins>
+    }
+    return out;
+}
+`
+	testutil.AssertTagged(t, src, toTestSpans(res.Envelope.LeftHighlights), expectedLeft)
+	testutil.AssertTagged(t, dst, toTestSpans(res.Envelope.RightHighlights), expectedRight)
+}

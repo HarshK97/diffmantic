@@ -7428,3 +7428,261 @@ func f(side string, lineMerged []int, fileBytes []byte, lineIndex []int, line in
 		}
 	})
 }
+
+func TestBottomUp_UnmatchedCallAssignmentMismatch(t *testing.T) {
+	parseLang := func(t *testing.T, lang string, src []byte) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.ParseWithLanguage(src, lang)
+		if err != nil {
+			t.Fatalf("parse %s source: %v", lang, err)
+		}
+		if ast.HasError || ast.ParseErrorCount > 0 {
+			t.Fatalf("%s parse errors: %d", lang, ast.ParseErrorCount)
+		}
+		return ast
+	}
+
+	assertAssignPair := func(t *testing.T, lang string, oldSrc, newSrc []byte, srcAssignText, dstAssignText, nodeType, callee, extracted, retStmt string) {
+		t.Helper()
+		srcAST := parseLang(t, lang, oldSrc)
+		dstAST := parseLang(t, lang, newSrc)
+
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+		m := mr.Mappings
+
+		srcAssign, err := testutil.FindNodeByText(srcAST, oldSrc, srcAssignText, nodeType)
+		if err != nil {
+			t.Fatalf("find srcAssign (%s): %v", nodeType, err)
+		}
+		dstAssign, err := testutil.FindNodeByText(dstAST, newSrc, dstAssignText, nodeType)
+		if err != nil {
+			t.Fatalf("find dstAssign (%s): %v", nodeType, err)
+		}
+		if got := m.Get(srcAssign); got != dstAssign {
+			gotText := "<nil>"
+			if got != nil {
+				gotText = string(newSrc[got.StartByte:got.EndByte])
+			}
+			t.Fatalf("expected %s to map to %q, got %q", nodeType, dstAssignText, gotText)
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), callee, callee)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), extracted, extracted)
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), retStmt, retStmt)
+	}
+
+	t.Run("Unit_SameTargetCallUnwrapAllowed", func(t *testing.T) {
+		oldSrc := []byte("def f(x, arr, i):\n    x = drop(arr[i])\n")
+		newSrc := []byte("def f(x, arr, i):\n    x = arr[i]\n")
+		srcAST := parseLang(t, "python", oldSrc)
+		dstAST := parseLang(t, "python", newSrc)
+
+		assign1, err := testutil.FindNodeByText(srcAST, oldSrc, "x = drop(arr[i])", "assignment")
+		if err != nil {
+			t.Fatalf("find assign1: %v", err)
+		}
+		assign2, err := testutil.FindNodeByText(dstAST, newSrc, "x = arr[i]", "assignment")
+		if err != nil {
+			t.Fatalf("find assign2: %v", err)
+		}
+		sub1, err := testutil.FindNodeByText(srcAST, oldSrc, "arr[i]", "subscript")
+		if err != nil {
+			t.Fatalf("find sub1: %v", err)
+		}
+		sub2, err := testutil.FindNodeByText(dstAST, newSrc, "arr[i]", "subscript")
+		if err != nil {
+			t.Fatalf("find sub2: %v", err)
+		}
+
+		m := NewMapping()
+		m.Add(sub1, sub2)
+		if got := computeAffinity(assign1, assign2, m, DefaultAffinityWeights, false); got < 0 {
+			t.Errorf("expected same-target call unwrap pair to remain allowed (>= 0), got %v", got)
+		}
+	})
+
+	t.Run("Unit_SingleStmtBlockNotRejected", func(t *testing.T) {
+		oldSrc := []byte("fn f(x: i32) i32 {\n    if (x > 0) {\n        const a = g(x);\n    }\n    return x;\n}\n")
+		newSrc := []byte("fn f(x: i32) i32 {\n    if (x > 0) {\n        const b = x;\n    }\n    return x;\n}\n")
+		srcAST := parseLang(t, "zig", oldSrc)
+		dstAST := parseLang(t, "zig", newSrc)
+
+		b1, err := testutil.FindNodeByText(srcAST, oldSrc, "{\n        const a = g(x);\n    }", "block")
+		if err != nil {
+			t.Fatalf("find block1: %v", err)
+		}
+		b2, err := testutil.FindNodeByText(dstAST, newSrc, "{\n        const b = x;\n    }", "block")
+		if err != nil {
+			t.Fatalf("find block2: %v", err)
+		}
+		if hasUnmatchedCallAssignmentMismatch(b1, b2, NewMapping(), rules.Get("zig")) {
+			t.Errorf("expected single-statement blocks not to trigger assignment mismatch guard")
+		}
+	})
+
+	t.Run("FullEngine_Python", func(t *testing.T) {
+		oldSrc := []byte(`def f(side, line_merged, file_bytes, line_index, line):
+    if side == "right":
+        line_merged = drop_blank_move_spans(line_merged, file_bytes[line_index[line]:])
+    return line_merged
+`)
+		newSrc := []byte(`def f(side, line_merged, file_bytes, line_index, line):
+    if side == "right":
+        line_bytes = file_bytes[line_index[line]:]
+        line_merged = drop_blank_move_spans(line_merged, line_bytes)
+        line_merged = merge_whitespace_gaps(line_merged, line_bytes)
+    return line_merged
+`)
+		assertAssignPair(t, "python", oldSrc, newSrc,
+			"line_merged = drop_blank_move_spans(line_merged, file_bytes[line_index[line]:])",
+			"line_merged = drop_blank_move_spans(line_merged, line_bytes)",
+			"assignment",
+			"drop_blank_move_spans",
+			"file_bytes[line_index[line]:]",
+			"return line_merged",
+		)
+	})
+
+	t.Run("FullEngine_PythonAwait", func(t *testing.T) {
+		oldSrc := []byte(`async def f(side, line_merged, file_bytes, line_index, line):
+    if side == "right":
+        line_merged = await drop_blank_move_spans(line_merged, file_bytes[line_index[line]:])
+    return line_merged
+`)
+		newSrc := []byte(`async def f(side, line_merged, file_bytes, line_index, line):
+    if side == "right":
+        line_bytes = await file_bytes[line_index[line]:]
+        line_merged = await drop_blank_move_spans(line_merged, line_bytes)
+        line_merged = await merge_whitespace_gaps(line_merged, line_bytes)
+    return line_merged
+`)
+		assertAssignPair(t, "python", oldSrc, newSrc,
+			"line_merged = await drop_blank_move_spans(line_merged, file_bytes[line_index[line]:])",
+			"line_merged = await drop_blank_move_spans(line_merged, line_bytes)",
+			"assignment",
+			"drop_blank_move_spans",
+			"file_bytes[line_index[line]:]",
+			"return line_merged",
+		)
+	})
+
+	t.Run("FullEngine_ZigTry", func(t *testing.T) {
+		oldSrc := []byte(`fn f(side: []const u8, line_merged: []const i32, file_bytes: []const u8, line_index: []const usize, line: usize) ![]const i32 {
+    var out = line_merged;
+    if (std.mem.eql(u8, side, "right")) {
+        out = try dropBlankMoveSpans(out, file_bytes[line_index[line]..]);
+    }
+    return out;
+}
+`)
+		newSrc := []byte(`fn f(side: []const u8, line_merged: []const i32, file_bytes: []const u8, line_index: []const usize, line: usize) ![]const i32 {
+    var out = line_merged;
+    if (std.mem.eql(u8, side, "right")) {
+        const line_bytes = try file_bytes[line_index[line]..];
+        out = try dropBlankMoveSpans(out, line_bytes);
+        out = try mergeWhitespaceGaps(out, line_bytes);
+    }
+    return out;
+}
+`)
+		assertAssignPair(t, "zig", oldSrc, newSrc,
+			"out = try dropBlankMoveSpans(out, file_bytes[line_index[line]..]);",
+			"out = try dropBlankMoveSpans(out, line_bytes);",
+			"variable_declaration",
+			"dropBlankMoveSpans",
+			"file_bytes[line_index[line]..]",
+			"return out",
+		)
+	})
+
+	t.Run("FullEngine_JSConstAndParen", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			nodeType string
+			old      string
+			new      string
+			src      string
+			dst      string
+		}{
+			{
+				name:     "ConstDeclarator",
+				nodeType: "lexical_declaration",
+				old: `function f(side, lineMerged, fileBytes, lineIndex, line) {
+    if (side === "right") {
+        const result = dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]]);
+        return result;
+    }
+    return lineMerged;
+}
+`,
+				new: `function f(side, lineMerged, fileBytes, lineIndex, line) {
+    if (side === "right") {
+        const lineBytes = fileBytes[lineIndex[line]];
+        const result = dropBlankMoveSpans(lineMerged, lineBytes);
+        const merged = mergeWhitespaceGaps(result, lineBytes);
+        return merged;
+    }
+    return lineMerged;
+}
+`,
+				src: "const result = dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]]);",
+				dst: "const result = dropBlankMoveSpans(lineMerged, lineBytes);",
+			},
+			{
+				name:     "Parenthesized",
+				nodeType: "assignment_expression",
+				old: `function f(side, lineMerged, fileBytes, lineIndex, line) {
+    if (side === "right") {
+        lineMerged = (dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]]));
+    }
+    return lineMerged;
+}
+`,
+				new: `function f(side, lineMerged, fileBytes, lineIndex, line) {
+    if (side === "right") {
+        lineBytes = (fileBytes[lineIndex[line]]);
+        lineMerged = (dropBlankMoveSpans(lineMerged, lineBytes));
+        lineMerged = (mergeWhitespaceGaps(lineMerged, lineBytes));
+    }
+    return lineMerged;
+}
+`,
+				src: "lineMerged = (dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]]))",
+				dst: "lineMerged = (dropBlankMoveSpans(lineMerged, lineBytes))",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				assertAssignPair(t, "javascript", []byte(tc.old), []byte(tc.new),
+					tc.src, tc.dst, tc.nodeType,
+					"dropBlankMoveSpans", "fileBytes[lineIndex[line]]", "return lineMerged;",
+				)
+			})
+		}
+	})
+
+	t.Run("FullEngine_CCast", func(t *testing.T) {
+		oldSrc := []byte(`int f(int side, int line_merged, int *file_bytes, int *line_index, int line) {
+    if (side == 1) {
+        line_merged = (int)drop_blank_move_spans(line_merged, file_bytes[line_index[line]]);
+    }
+    return line_merged;
+}
+`)
+		newSrc := []byte(`int f(int side, int line_merged, int *file_bytes, int *line_index, int line) {
+    if (side == 1) {
+        line_bytes = (int)file_bytes[line_index[line]];
+        line_merged = (int)drop_blank_move_spans(line_merged, line_bytes);
+        line_merged = (int)merge_whitespace_gaps(line_merged, line_bytes);
+    }
+    return line_merged;
+}
+`)
+		assertAssignPair(t, "c", oldSrc, newSrc,
+			"line_merged = (int)drop_blank_move_spans(line_merged, file_bytes[line_index[line]])",
+			"line_merged = (int)drop_blank_move_spans(line_merged, line_bytes)",
+			"assignment_expression",
+			"drop_blank_move_spans",
+			"file_bytes[line_index[line]]",
+			"return line_merged;",
+		)
+	})
+}
