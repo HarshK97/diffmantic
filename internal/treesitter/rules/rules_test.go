@@ -1214,3 +1214,19 @@ func TestJSTSTSXRules_OptionalChainInterfaceRegexModifiers(t *testing.T) {
 		}
 	})
 }
+
+func TestContainerBlockAndWrapperRules(t *testing.T) {
+	if zig := Get("zig"); !zig.IsWrapper("labeled_statement") || !zig.IsScaffolding("labeled_statement") {
+		t.Errorf("zig labeled_statement must be wrapper and scaffolding")
+	}
+	for _, lang := range []string{"javascript", "typescript", "tsx", "java"} {
+		if !Get(lang).IsBlock("class_body") {
+			t.Errorf("[%s] IsBlock(\"class_body\") = false, want true", lang)
+		}
+	}
+	for _, lang := range []string{"c", "cpp"} {
+		if !Get(lang).IsBlock("field_declaration_list") {
+			t.Errorf("[%s] IsBlock(\"field_declaration_list\") = false, want true", lang)
+		}
+	}
+}

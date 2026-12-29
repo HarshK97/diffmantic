@@ -164,6 +164,7 @@ var cRules = &Rules{
 	},
 	Blocks: []string{
 		"compound_statement",
+		"field_declaration_list",
 	},
 	Wrappers: []string{
 		"labeled_statement",

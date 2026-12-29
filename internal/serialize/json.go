@@ -1229,6 +1229,10 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 						if termStart, termEnd := trimWhitespaceSpan(fileBytes, block.EndByte, origEnd); termStart == bt.ClosingEnd {
 							footerEnd = termEnd
 						}
+					} else if nt := n.SyntaxTrivia(); nt != nil && nt.TrailingEnd > nt.TrailingStart && nt.TrailingStart == bt.ClosingEnd &&
+						isStatementTerminator(fileBytes, nt.TrailingStart, nt.TrailingEnd) &&
+						(n.Parent == nil || r.IsBlock(n.Parent.Type) || n.Parent.Type == r.DefaultRootType()) {
+						footerEnd = nt.TrailingEnd
 					}
 					return true, bt.ClosingStart, footerEnd
 				}
@@ -1387,7 +1391,7 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 }
 
 // findDirectOrEnclosedBlock finds an immediate block child or unrolls opening
-// wrappers around a multiline call (like arguments or closures) to find its block.
+// wrappers (arguments, closures, or single declarator chains) to find its block.
 func findDirectOrEnclosedBlock(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
 	if n == nil || r == nil {
 		return nil
@@ -1407,6 +1411,30 @@ func findDirectOrEnclosedBlock(n *treesitter.ASTNode, r *rules.Rules) *treesitte
 		}
 		if r.IsClosure(target.Type) {
 			if block := findDirectOrEnclosedBlock(target, r); block != nil {
+				return block
+			}
+		}
+	}
+	// Reach anonymous class bodies inside single variable declarators (e.g. Java new Foo() { ... }).
+	if r.IsDeclarator(n.Type) {
+		for _, child := range n.Children {
+			for _, gc := range child.Children {
+				if r.IsBlock(gc.Type) {
+					return gc
+				}
+			}
+		}
+	} else {
+		var singleDecl *treesitter.ASTNode
+		declCount := 0
+		for _, child := range n.Children {
+			if r.IsDeclarator(child.Type) {
+				singleDecl = child
+				declCount++
+			}
+		}
+		if declCount == 1 {
+			if block := findDirectOrEnclosedBlock(singleDecl, r); block != nil {
 				return block
 			}
 		}

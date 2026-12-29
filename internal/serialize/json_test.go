@@ -2643,6 +2643,225 @@ func TestAdjustRangeForContainer_TrimsClosingDelimiterWhitespace(t *testing.T) {
 	})
 }
 
+func TestAdjustRangeForContainer_SiblingContainers_FullEngine(t *testing.T) {
+	buildEnv := func(t *testing.T, filename, oldSrc, newSrc string) (*Envelope, *treesitter.ASTNode) {
+		t.Helper()
+		oldBytes, newBytes := []byte(oldSrc), []byte(newSrc)
+		oldAST, err := treesitter.Parse(oldBytes, filename)
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		newAST, err := treesitter.Parse(newBytes, filename)
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+			t.Fatalf("unexpected parse errors: old=(%v,%d) new=(%v,%d)",
+				oldAST.HasError, oldAST.ParseErrorCount, newAST.HasError, newAST.ParseErrorCount)
+		}
+		part := engine.NewLinePartition(oldBytes, newBytes)
+		mr := engine.Match(oldAST, newAST, oldBytes, newBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, oldBytes, newBytes, EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions: %v", err)
+		}
+		return env, newAST
+	}
+
+	t.Run("ZigLabeledForWrapper", func(t *testing.T) {
+		oldSrc := `fn outer(x: i32) void {
+    const a = computeA(x);
+    const b = computeB(a);
+    use(b);
+}
+`
+		newSrc := `fn outer(x: i32) void {
+    for (0..3) |_| {
+        const a = computeA(x);
+        const b = computeB(a);
+        use(b);
+    }
+}
+`
+		env, newAST := buildEnv(t, "test.zig", oldSrc, newSrc)
+		labeled, err := testutil.FindNodeByText(newAST, []byte(newSrc), "for (0..3) |_| {", "labeled_statement")
+		if err != nil {
+			t.Fatalf("expected labeled_statement: %v", err)
+		}
+		start, end := labeled.StartByte, labeled.EndByte
+		if hasFooter, _, _ := adjustRangeForContainer(labeled, &start, &end, []byte(newSrc)); hasFooter || start != end {
+			t.Fatalf("expected single-child labeled_statement to collapse without footer, got hasFooter=%v [%d:%d]", hasFooter, start, end)
+		}
+
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `fn outer(x: i32) void {
+    <ins>for (0..3) |_| {</ins>
+        <mov>const a = computeA(x);</mov>
+        <mov>const b = computeB(a);</mov>
+        <mov>use(b);</mov>
+    <ins>}</ins>
+}
+`)
+	})
+
+	t.Run("TypeScriptClassBody", func(t *testing.T) {
+		oldSrc := `function outer(x: number): number {
+    const a = computeA(x);
+    const b = computeB(a);
+    return b;
+}
+`
+		newSrc := `function outer(x: number): number {
+    class Holder {
+        run(x: number): number {
+            const a = computeA(x);
+            const b = computeB(a);
+            return b;
+        }
+    }
+    return new Holder().run(x);
+}
+`
+		env, _ := buildEnv(t, "test.ts", oldSrc, newSrc)
+		// return b; staying <ins> is a separate engine BottomUp pairing with return new Holder().run(x);.
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `function outer(x: number): number {
+    <ins>class Holder {</ins>
+        <ins>run(x: number): number {</ins>
+            <mov>const a = computeA(x);</mov>
+            <mov>const b = computeB(a);</mov>
+            <ins>return b;</ins>
+        <ins>}</ins>
+    <ins>}</ins>
+    return <ins>new Holder().run(x);</ins>
+}
+`)
+	})
+
+	t.Run("CppClassFieldDeclarationList", func(t *testing.T) {
+		oldSrc := `int outer(int x) {
+    int a = compute_a(x);
+    int b = compute_b(a);
+    return b;
+}
+`
+		newSrc := `int outer(int x) {
+    class Helper {
+    public:
+        int call(int x) {
+            int a = compute_a(x);
+            int b = compute_b(a);
+            return b;
+        }
+    };
+    return Helper{}.call(x);
+}
+`
+		env, newAST := buildEnv(t, "test.cpp", oldSrc, newSrc)
+		cls, err := testutil.FindNodeByText(newAST, []byte(newSrc), "class Helper {", "class_specifier")
+		if err != nil {
+			t.Fatalf("expected class_specifier: %v", err)
+		}
+		start, end := cls.StartByte, cls.EndByte
+		hasFooter, fStart, fEnd := adjustRangeForContainer(cls, &start, &end, []byte(newSrc))
+		if !hasFooter || newSrc[fStart:fEnd] != "};" {
+			t.Fatalf("expected class_specifier footer \"};\", got hasFooter=%v %q", hasFooter, newSrc[fStart:fEnd])
+		}
+
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `int outer(int x) {
+    <ins>class Helper {</ins>
+    <ins>public:</ins>
+        <ins>int call(int x) {</ins>
+            <mov>int a = compute_a(x);</mov>
+            <mov>int b = compute_b(a);</mov>
+            <mov>return b;</mov>
+        <ins>}</ins>
+    <ins>};</ins>
+    <ins>return Helper{}.call(x);</ins>
+}
+`)
+		unwrapEnv, _ := buildEnv(t, "test.cpp", newSrc, oldSrc)
+		testutil.AssertTagged(t, newSrc, toTestSpans(unwrapEnv.LeftHighlights), `int outer(int x) {
+    <del>class Helper {</del>
+    <del>public:</del>
+        <del>int call(int x) {</del>
+            <mov>int a = compute_a(x);</mov>
+            <mov>int b = compute_b(a);</mov>
+            <mov>return b;</mov>
+        <del>}</del>
+    <del>};</del>
+    <del>return Helper{}.call(x);</del>
+}
+`)
+	})
+
+	t.Run("JavaAnonymousClassDeclaratorChain", func(t *testing.T) {
+		oldSrc := `class Outer {
+    int outer(int x) {
+        int a = computeA(x);
+        int b = computeB(a);
+        return b;
+    }
+}
+`
+		newSrc := `class Outer {
+    int outer(int x) {
+        Runner r = new Runner() {
+            public int run(int x) {
+                int a = computeA(x);
+                int b = computeB(a);
+                return b;
+            }
+        };
+        return r.run(x);
+    }
+}
+`
+		env, newAST := buildEnv(t, "test.java", oldSrc, newSrc)
+		decl, err := testutil.FindNodeByText(newAST, []byte(newSrc), "Runner r = new Runner() {", "local_variable_declaration")
+		if err != nil {
+			t.Fatalf("expected local_variable_declaration: %v", err)
+		}
+		start, end := decl.StartByte, decl.EndByte
+		hasFooter, fStart, fEnd := adjustRangeForContainer(decl, &start, &end, []byte(newSrc))
+		if !hasFooter || newSrc[fStart:fEnd] != "};" {
+			t.Fatalf("expected local_variable_declaration footer \"};\", got hasFooter=%v %q", hasFooter, newSrc[fStart:fEnd])
+		}
+
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `class Outer {
+    int outer(int x) {
+        <ins>Runner r = new Runner() {</ins>
+            <ins>public int run(int x) {</ins>
+                <mov>int a = computeA(x);</mov>
+                <mov>int b = computeB(a);</mov>
+                <mov>return b;</mov>
+            <ins>}</ins>
+        <ins>};</ins>
+        <ins>return r.run(x);</ins>
+    }
+}
+`)
+
+		// Multi-declarator statements must not clip the whole declaration to the first declarator's body.
+		multiSrc := "class Outer { void f() { Runner a = new Runner() { public void run() {} }, b = null; } }\n"
+		multiAST, err := treesitter.Parse([]byte(multiSrc), "test.java")
+		if err != nil {
+			t.Fatalf("parse multiSrc: %v", err)
+		}
+		multiDecl, err := testutil.FindNodeByText(multiAST, []byte(multiSrc), "Runner a =", "local_variable_declaration")
+		if err != nil {
+			t.Fatalf("expected multi local_variable_declaration: %v", err)
+		}
+		ms, me := multiDecl.StartByte, multiDecl.EndByte
+		if hasFooter, _, _ := adjustRangeForContainer(multiDecl, &ms, &me, []byte(multiSrc)); hasFooter || ms != multiDecl.StartByte || me != multiDecl.EndByte {
+			t.Fatalf("expected multi-declarator declaration to remain unclipped, got hasFooter=%v [%d:%d] vs [%d:%d]", hasFooter, ms, me, multiDecl.StartByte, multiDecl.EndByte)
+		}
+	})
+}
+
 func TestCollectMappedTrailingDelimiters(t *testing.T) {
 	t.Run("binary expression refactored to call highlights new comma between stationary args", func(t *testing.T) {
 		srcBytes := []byte("package p\nfunc f() bool {\n\treturn a.Type == b.Type\n}\n")
