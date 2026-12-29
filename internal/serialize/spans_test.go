@@ -3249,3 +3249,90 @@ func TestAbsorbSyntacticDelimiters_ZeroWidthGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildHighlightSpans_NestedWhitespaceGap_FullEngine(t *testing.T) {
+	oldSrc := "package main\nfunc f(a, b, c int) int {\n\tif a > 0 {\n\t\tx := a + b\n\t\ty := x * c\n\t\treturn y\n\t}\n\treturn 0\n}\n"
+	newSrc := "package main\nfunc f(a, b, c int) int {\n\treturn func() int {\n\t\tif z := a + b; !ok(z) {\n\t\t\tx := a + b\n\t\t\ty := x * c\n\t\t\treturn y\n\t\t}\n\t\treturn 0\n\t}()\n}\nfunc ok(x int) bool { return x > 0 }\n"
+
+	runEnvelope := func(src, dst string) *Envelope {
+		t.Helper()
+		oldAST, err := treesitter.Parse([]byte(src), "test.go")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		newAST, err := treesitter.Parse([]byte(dst), "test.go")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		part := engine.NewLinePartition([]byte(src), []byte(dst))
+		mr := engine.Match(oldAST, newAST, []byte(src), []byte(dst), part)
+		es := postprocess.Run(actions.GenerateEditScript(oldAST, newAST, mr.Mappings), mr.Mappings, oldAST, newAST)
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, []byte(src), []byte(dst), EnvelopeOptions{
+			IncludeHighlights: true,
+			IncludeActions:    true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions: %v", err)
+		}
+		return env
+	}
+
+	lineSpans := func(spans []HighlightSpan, line int) []testutil.Span {
+		var out []testutil.Span
+		for _, s := range spans {
+			if s.Line == line {
+				out = append(out, testutil.Span{StartCol: s.StartCol, EndCol: s.EndCol, Action: s.Action})
+			}
+		}
+		return out
+	}
+
+	t.Run("ForwardInsert", func(t *testing.T) {
+		env := runEnvelope(oldSrc, newSrc)
+		want := "<ins>\t\t</ins><mov>if </mov><ins>z := a + b; !ok(z)</ins><mov> {</mov>\n"
+		testutil.AssertTagged(t, "\t\tif z := a + b; !ok(z) {\n", lineSpans(env.RightHighlights, 3), want)
+	})
+
+	t.Run("ReverseDelete", func(t *testing.T) {
+		env := runEnvelope(newSrc, oldSrc)
+		want := "<del>\t\t</del><mov>if </mov><del>z := a + b; !ok(z)</del><mov> {</mov>\n"
+		testutil.AssertTagged(t, "\t\tif z := a + b; !ok(z) {\n", lineSpans(env.LeftHighlights, 3), want)
+	})
+}
+
+func TestBuildHighlightSpans_MergeWhitespaceGapsBoundaries(t *testing.T) {
+	t.Run("DoesNotOverlapInterveningUpdate", func(t *testing.T) {
+		// NBSP (U+00A0) is 2 bytes and not trimmed by addSpan, leaving a non-overlapping
+		// line where partitionLineSpans preserves action-group order before sorting.
+		line := []byte("alpha\u00a0beta")
+		actions := []Action{
+			{Action: "insert", Node: &NodeRef{Type: "identifier", StartByte: 0, EndByte: 5}},
+			{Action: "update", Node: &NodeRef{Type: "identifier", StartByte: 5, EndByte: 7}, DestNode: &NodeRef{Type: "identifier", StartByte: 5, EndByte: 7}},
+			{Action: "insert", Node: &NodeRef{Type: "identifier", StartByte: 7, EndByte: 11}},
+		}
+		spans := BuildHighlightSpans(line, actions, "right")
+		testutil.AssertTagged(t, string(line), toTestSpans(spans), "<ins>alpha</ins><upd>\u00a0</upd><ins>beta</ins>")
+	})
+
+	t.Run("DoesNotBridgeFourByteGap", func(t *testing.T) {
+		line := []byte("alpha    beta")
+		spans := mergeWhitespaceGaps([]internalSpan{
+			{startCol: 0, endCol: 5, action: "insert"},
+			{startCol: 9, endCol: 13, action: "insert"},
+		}, line)
+		if len(spans) != 2 {
+			t.Fatalf("expected 2 spans for 4-byte gap, got %+v", spans)
+		}
+	})
+
+	t.Run("DoesNotBridgeNonWhitespaceGap", func(t *testing.T) {
+		line := []byte("a && b")
+		spans := mergeWhitespaceGaps([]internalSpan{
+			{startCol: 0, endCol: 1, action: "insert"},
+			{startCol: 5, endCol: 6, action: "insert"},
+		}, line)
+		if len(spans) != 2 {
+			t.Fatalf("expected 2 spans for non-whitespace gap, got %+v", spans)
+		}
+	})
+}
