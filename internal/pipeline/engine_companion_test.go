@@ -1610,7 +1610,7 @@ end
         <mov>currTotal = total(items)</mov>
         <mov>currDouble = twice(currTotal)</mov>
         <mov>currAffinity = score(currDouble)</mov>
-<ins>    end</ins>
+    <ins>end</ins>
     <ins>ensureMetrics()</ins>
     succeedingDone(currTotal, currDouble, currAffinity)
 end
@@ -6157,7 +6157,7 @@ end
 <mov>            end</mov>
 <mov>        end</mov>
         <mov>return found</mov>
-<ins>    end</ins>
+    <ins>end</ins>
     <ins>local slow = 0</ins>
     <ins>for i = 1, n do</ins>
 <ins>        if slow > 0 and findItem(arr, i, nil, nil) then</ins>

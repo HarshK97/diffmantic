@@ -2575,6 +2575,74 @@ func TestAdjustRangeForContainer_FullEngine(t *testing.T) {
 `)
 }
 
+func TestAdjustRangeForContainer_TrimsClosingDelimiterWhitespace(t *testing.T) {
+	t.Run("ZigStructClosingBrace", func(t *testing.T) {
+		oldSrc := `fn outer(x: i32) i32 {
+    const a = computeA(x);
+    const b = computeB(a);
+    return b;
+}
+`
+		newSrc := `fn outer(x: i32) i32 {
+    const S = struct {
+        fn call(v: i32) i32 {
+            const a = computeA(v);
+            const b = computeB(a);
+            return b;
+        }
+    };
+    return S.call(x);
+}
+`
+		oldAST, err := treesitter.Parse([]byte(oldSrc), "test.zig")
+		if err != nil {
+			t.Fatalf("parse oldSrc: %v", err)
+		}
+		newAST, err := treesitter.Parse([]byte(newSrc), "test.zig")
+		if err != nil {
+			t.Fatalf("parse newSrc: %v", err)
+		}
+
+		structDecl, err := testutil.FindNodeByText(newAST, []byte(newSrc), "struct {", "struct_declaration")
+		if err != nil {
+			t.Fatalf("expected struct_declaration: %v", err)
+		}
+		start, end := structDecl.StartByte, structDecl.EndByte
+		hasFooter, fStart, fEnd := adjustRangeForContainer(structDecl, &start, &end, []byte(newSrc))
+		if !hasFooter {
+			t.Fatalf("got hasFooter=false, want true")
+		}
+		if got := newSrc[fStart:fEnd]; got != "}" {
+			t.Fatalf("got footer %q, want \"}\"", got)
+		}
+
+		part := engine.NewLinePartition([]byte(oldSrc), []byte(newSrc))
+		mr := engine.Match(oldAST, newAST, []byte(oldSrc), []byte(newSrc), part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, []byte(oldSrc), []byte(newSrc), EnvelopeOptions{
+			IncludeActions:    true,
+			IncludeHighlights: true,
+		})
+		if err != nil {
+			t.Fatalf("BuildEnvelopeWithOptions: %v", err)
+		}
+
+		// The trailing ";" comes from the enclosing variable_declaration and merges with "}".
+		testutil.AssertTagged(t, newSrc, toTestSpans(env.RightHighlights), `fn outer(x: i32) i32 {
+    <ins>const S = struct {</ins>
+        <ins>fn call(v: i32) i32 {</ins>
+            <mov>const a = computeA(</mov><mUpd>v</mUpd><mov>);</mov>
+            <mov>const b = computeB(a);</mov>
+            <mov>return b;</mov>
+        <ins>}</ins>
+    <ins>};</ins>
+    <ins>return S.call(x);</ins>
+}
+`)
+	})
+}
+
 func TestCollectMappedTrailingDelimiters(t *testing.T) {
 	t.Run("binary expression refactored to call highlights new comma between stationary args", func(t *testing.T) {
 		srcBytes := []byte("package p\nfunc f() bool {\n\treturn a.Type == b.Type\n}\n")

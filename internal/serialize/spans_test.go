@@ -262,7 +262,7 @@ end
         <mov>currTotal = total(items)</mov>
         <mov>currDouble = twice(currTotal)</mov>
         <mov>currAffinity = score(currDouble)</mov>
-<ins>    end</ins>
+    <ins>end</ins>
     <ins>ensureMetrics()</ins>
     succeedingDone(currTotal, currDouble, currAffinity)
 end

@@ -1232,8 +1232,10 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 					}
 					return true, bt.ClosingStart, footerEnd
 				}
-				if block.EndByte < origEnd && !isIndentationConstruct(n, block) && isClosingDelimiter(fileBytes, block.EndByte, origEnd) {
-					return true, block.EndByte, origEnd
+				if block.EndByte < origEnd && !isIndentationConstruct(n, block) {
+					if fStart, fEnd, ok := isClosingDelimiter(fileBytes, block.EndByte, origEnd); ok {
+						return true, fStart, fEnd
+					}
 				}
 				return false, 0, 0
 			}
@@ -1255,8 +1257,10 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 					return true, trivia.ClosingStart, trivia.ClosingEnd
 				}
 				if lastIndex.EndByte > firstIndex.StartByte && lastIndex.EndByte < origEnd {
-					if !isIndentationConstruct(n, nil) && isClosingDelimiter(fileBytes, lastIndex.EndByte, origEnd) {
-						return true, lastIndex.EndByte, origEnd
+					if !isIndentationConstruct(n, nil) {
+						if fStart, fEnd, ok := isClosingDelimiter(fileBytes, lastIndex.EndByte, origEnd); ok {
+							return true, fStart, fEnd
+						}
 					}
 				}
 				return false, 0, 0
@@ -1276,8 +1280,10 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 				}
 				lastChild := n.Children[len(n.Children)-1]
 				if lastChild.EndByte > firstChild.StartByte && lastChild.EndByte < origEnd {
-					if !isIndentationConstruct(n, nil) && isClosingDelimiter(fileBytes, lastChild.EndByte, origEnd) {
-						return true, lastChild.EndByte, origEnd
+					if !isIndentationConstruct(n, nil) {
+						if fStart, fEnd, ok := isClosingDelimiter(fileBytes, lastChild.EndByte, origEnd); ok {
+							return true, fStart, fEnd
+						}
 					}
 				}
 				return false, 0, 0
@@ -1302,8 +1308,10 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 				}
 				lastChild := n.Children[len(n.Children)-1]
 				if lastChild.EndByte > firstInner.StartByte && lastChild.EndByte < origEnd {
-					if !isIndentationConstruct(n, nil) && isClosingDelimiter(fileBytes, lastChild.EndByte, origEnd) {
-						return true, lastChild.EndByte, origEnd
+					if !isIndentationConstruct(n, nil) {
+						if fStart, fEnd, ok := isClosingDelimiter(fileBytes, lastChild.EndByte, origEnd); ok {
+							return true, fStart, fEnd
+						}
 					}
 				}
 				return false, 0, 0
@@ -1348,8 +1356,8 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 				lastChild := n.Children[len(n.Children)-1]
 				if lastChild.EndByte > firstBodyChild.StartByte && lastChild.EndByte < origEnd {
 					if !isIndentationConstruct(n, nil) {
-						if isClosingDelimiter(fileBytes, lastChild.EndByte, origEnd) {
-							return true, lastChild.EndByte, origEnd
+						if fStart, fEnd, ok := isClosingDelimiter(fileBytes, lastChild.EndByte, origEnd); ok {
+							return true, fStart, fEnd
 						}
 						if isStatementTerminator(fileBytes, lastChild.EndByte, origEnd) {
 							termStart, termEnd := trimWhitespaceSpan(fileBytes, lastChild.EndByte, origEnd)
@@ -1456,22 +1464,26 @@ func isIndentationConstruct(n, child *treesitter.ASTNode) bool {
 	return true
 }
 
-func isClosingDelimiter(fileBytes []byte, start, end uint32) bool {
+func isClosingDelimiter(fileBytes []byte, start, end uint32) (uint32, uint32, bool) {
 	if fileBytes == nil || start >= end || end > uint32(len(fileBytes)) {
-		return false
+		return 0, 0, false
 	}
 	trimmed := bytes.TrimSpace(fileBytes[start:end])
 	if len(trimmed) == 0 {
-		return false
+		return 0, 0, false
 	}
 	if bytes.Contains(trimmed, []byte("//")) || bytes.Contains(trimmed, []byte("/*")) ||
 		bytes.Contains(trimmed, []byte("#")) || bytes.Contains(trimmed, []byte("--")) ||
 		bytes.Contains(trimmed, []byte("<!--")) {
-		return false
+		return 0, 0, false
 	}
 	tok := bytes.Trim(trimmed, ",; \t\r\n")
-	return bytes.Equal(tok, []byte("}")) || bytes.Equal(tok, []byte("]")) ||
-		bytes.Equal(tok, []byte(")")) || bytes.Equal(tok, []byte("end"))
+	if !bytes.Equal(tok, []byte("}")) && !bytes.Equal(tok, []byte("]")) &&
+		!bytes.Equal(tok, []byte(")")) && !bytes.Equal(tok, []byte("end")) {
+		return 0, 0, false
+	}
+	fStart, fEnd := trimWhitespaceSpan(fileBytes, start, end)
+	return fStart, fEnd, true
 }
 
 func isStatementTerminator(fileBytes []byte, start, end uint32) bool {
