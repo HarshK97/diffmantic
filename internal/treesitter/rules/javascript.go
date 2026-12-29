@@ -197,6 +197,7 @@ var javascriptRules = &Rules{
 	},
 	Blocks: []string{
 		"statement_block",
+		"class_body",
 	},
 	Wrappers: []string{
 		"labeled_statement",

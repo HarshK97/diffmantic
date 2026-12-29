@@ -232,6 +232,7 @@ var cppRules = &Rules{
 	Blocks: []string{
 		"compound_statement",
 		"declaration_list",
+		"field_declaration_list",
 	},
 	Wrappers: []string{
 		"labeled_statement",

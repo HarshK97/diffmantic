@@ -197,6 +197,7 @@ var javaRules = &Rules{
 	Blocks: []string{
 		"block",
 		"constructor_body",
+		"class_body",
 	},
 	Wrappers: []string{
 		"labeled_statement",

@@ -86,6 +86,7 @@ var zigRules = &Rules{
 		"statement",
 		"expression_statement",
 		"else_clause",
+		"labeled_statement",
 		"function_declaration",
 		"variable_declaration",
 		"parameter",
@@ -154,6 +155,7 @@ var zigRules = &Rules{
 		"block",
 	},
 	Wrappers: []string{
+		"labeled_statement",
 		"parenthesized_expression",
 		"field_expression",
 		"array_type",
