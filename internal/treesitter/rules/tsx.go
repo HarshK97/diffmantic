@@ -309,6 +309,7 @@ var tsxRules = &Rules{
 		"arrow_function",
 		"function_expression",
 		"function",
+		"generator_function",
 	},
 	Types: []string{
 		"array_type",

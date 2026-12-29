@@ -2372,6 +2372,135 @@ func TestAdjustRangeForContainer_TrailingBlockChildAndMultiArgList(t *testing.T)
 	}
 }
 
+func TestAdjustRangeForContainer_ClosureRHSAndTransparentExpressionList(t *testing.T) {
+	fileBytes := []byte(`package p
+
+func outer() {
+	fn := func(x int) int {
+		// body comment
+		return x
+	}
+	_ = fn
+}
+`)
+	ast, err := treesitter.Parse(fileBytes, "test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shortVar, err := testutil.FindNodeByText(ast, fileBytes, "fn := func(x int) int {\n\t\t// body comment\n\t\treturn x\n\t}", "short_var_declaration")
+	if err != nil {
+		t.Fatalf("expected short_var_declaration: %v", err)
+	}
+	rhsList, err := testutil.FindNodeByText(ast, fileBytes, "func(x int) int {\n\t\t// body comment\n\t\treturn x\n\t}", "expression_list")
+	if err != nil {
+		t.Fatalf("expected expression_list: %v", err)
+	}
+	block, err := testutil.FindNodeByText(ast, fileBytes, "{\n\t\t// body comment\n\t\treturn x\n\t}", "block")
+	if err != nil {
+		t.Fatalf("expected block: %v", err)
+	}
+
+	// short_var_declaration wrapping a closure should clamp before the block, not span the body.
+	svStart, svEnd := shortVar.StartByte, shortVar.EndByte
+	svHasFooter, svFStart, svFEnd := adjustRangeForContainer(shortVar, &svStart, &svEnd, fileBytes)
+	if svEnd != block.StartByte {
+		t.Errorf("expected short_var_declaration prologue end to clamp to %d, got %d", block.StartByte, svEnd)
+	}
+	if !svHasFooter || string(fileBytes[svFStart:svFEnd]) != "}" {
+		t.Errorf("expected short_var_declaration closing '}' footer, got hasFooter=%v span=[%d:%d]", svHasFooter, svFStart, svFEnd)
+	}
+
+	// Single-child multiline expression_list with no delimiters should collapse to empty range.
+	elStart, elEnd := rhsList.StartByte, rhsList.EndByte
+	elHasFooter, _, _ := adjustRangeForContainer(rhsList, &elStart, &elEnd, fileBytes)
+	if elStart != elEnd {
+		t.Errorf("expected transparent expression_list range to collapse, got [%d:%d]", elStart, elEnd)
+	}
+	if elHasFooter {
+		t.Errorf("expected transparent expression_list not to claim a closing footer")
+	}
+}
+
+func TestAdjustRangeForContainer_ClosureEdgeCases(t *testing.T) {
+	t.Run("RustLetClosureKeepsSemicolon", func(t *testing.T) {
+		src := []byte("fn outer(x: i32) -> i32 {\n    let f = |v: i32| {\n        v + x\n    };\n    f(1)\n}\n")
+		ast, err := treesitter.Parse(src, "test.rs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		letDecl, err := testutil.FindNodeByText(ast, src, "let f = |v: i32| {\n        v + x\n    };", "let_declaration")
+		if err != nil {
+			t.Fatalf("expected let_declaration: %v", err)
+		}
+		start, end := letDecl.StartByte, letDecl.EndByte
+		hasFooter, fStart, fEnd := adjustRangeForContainer(letDecl, &start, &end, src)
+		if !hasFooter || string(src[fStart:fEnd]) != "};" {
+			t.Errorf("got footer (%v, %q), want (true, \"};\")", hasFooter, string(src[fStart:fEnd]))
+		}
+	})
+
+	t.Run("DirectBlockBeatsConditionClosure", func(t *testing.T) {
+		src := []byte("function outer() {\n  if ((() => {\n    return true;\n  })) {\n    doWork();\n  }\n}\n")
+		ast, err := treesitter.Parse(src, "test.js")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ifStmt, err := testutil.FindNodeByText(ast, src, "if ((() => {\n    return true;\n  })) {\n    doWork();\n  }", "if_statement")
+		if err != nil {
+			t.Fatalf("expected if_statement: %v", err)
+		}
+		wantBlock, err := testutil.FindNodeByText(ast, src, "{\n    doWork();\n  }", "statement_block")
+		if err != nil {
+			t.Fatalf("expected statement_block: %v", err)
+		}
+		if got := findDirectOrEnclosedBlock(ifStmt, rules.Get(ifStmt.GetLanguage())); got != wantBlock {
+			t.Errorf("got block %q, want %q", string(src[got.StartByte:got.EndByte]), string(src[wantBlock.StartByte:wantBlock.EndByte]))
+		}
+	})
+
+	t.Run("WrapperWithTrailingTriviaDoesNotCollapse", func(t *testing.T) {
+		src := []byte("package p\nvar items = [][]int{\n\t{\n\t\t1,\n\t},\n}\n")
+		ast, err := treesitter.Parse(src, "test.go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		elem, err := testutil.FindNodeByText(ast, src, "{\n\t\t1,\n\t}", "literal_element")
+		if err != nil {
+			t.Fatalf("expected literal_element: %v", err)
+		}
+		start, end := elem.StartByte, elem.EndByte
+		adjustRangeForContainer(elem, &start, &end, src)
+		if start == end {
+			t.Errorf("literal_element with trailing ',' collapsed to empty range at %d", start)
+		}
+	})
+
+	t.Run("JSGeneratorFunctionClampsBeforeBody", func(t *testing.T) {
+		src := []byte("function outer(x) {\n    const g = function*(v) {\n        yield v + x;\n    };\n    return g(1);\n}\n")
+		ast, err := treesitter.Parse(src, "test.js")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decl, err := testutil.FindNodeByText(ast, src, "g = function*(v) {\n        yield v + x;\n    }", "variable_declarator")
+		if err != nil {
+			t.Fatalf("expected variable_declarator: %v", err)
+		}
+		block, err := testutil.FindNodeByText(ast, src, "{\n        yield v + x;\n    }", "statement_block")
+		if err != nil {
+			t.Fatalf("expected statement_block: %v", err)
+		}
+		start, end := decl.StartByte, decl.EndByte
+		hasFooter, fStart, fEnd := adjustRangeForContainer(decl, &start, &end, src)
+		if end != block.StartByte {
+			t.Errorf("got prologue end %d, want %d", end, block.StartByte)
+		}
+		if !hasFooter || string(src[fStart:fEnd]) != "}" {
+			t.Errorf("got footer (%v, %q), want (true, \"}\")", hasFooter, string(src[fStart:fEnd]))
+		}
+	})
+}
+
 func TestAdjustRangeForContainer_FullEngine(t *testing.T) {
 	oldSrc := `fn f() void {
     a();

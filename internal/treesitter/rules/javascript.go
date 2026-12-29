@@ -269,6 +269,7 @@ var javascriptRules = &Rules{
 		"arrow_function",
 		"function_expression",
 		"function",
+		"generator_function",
 	},
 	JumpStatements: []string{
 		"return_statement",

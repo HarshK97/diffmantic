@@ -259,9 +259,9 @@ end
     <ins>step11()</ins>
 
     <ins>local ensureMetrics = function()</ins>
-<ins>        </ins><mov>currTotal = total(items)</mov>
-<ins>        </ins><mov>currDouble = twice(currTotal)</mov>
-<ins>        </ins><mov>currAffinity = score(currDouble)</mov>
+        <mov>currTotal = total(items)</mov>
+        <mov>currDouble = twice(currTotal)</mov>
+        <mov>currAffinity = score(currDouble)</mov>
 <ins>    end</ins>
     <ins>ensureMetrics()</ins>
     succeedingDone(currTotal, currDouble, currAffinity)
@@ -3289,13 +3289,13 @@ func TestBuildHighlightSpans_NestedWhitespaceGap_FullEngine(t *testing.T) {
 
 	t.Run("ForwardInsert", func(t *testing.T) {
 		env := runEnvelope(oldSrc, newSrc)
-		want := "<ins>\t\t</ins><mov>if </mov><ins>z := a + b; !ok(z)</ins><mov> {</mov>\n"
+		want := "\t\t<mov>if </mov><ins>z := a + b; !ok(z)</ins><mov> {</mov>\n"
 		testutil.AssertTagged(t, "\t\tif z := a + b; !ok(z) {\n", lineSpans(env.RightHighlights, 3), want)
 	})
 
 	t.Run("ReverseDelete", func(t *testing.T) {
 		env := runEnvelope(newSrc, oldSrc)
-		want := "<del>\t\t</del><mov>if </mov><del>z := a + b; !ok(z)</del><mov> {</mov>\n"
+		want := "\t\t<mov>if </mov><del>z := a + b; !ok(z)</del><mov> {</mov>\n"
 		testutil.AssertTagged(t, "\t\tif z := a + b; !ok(z) {\n", lineSpans(env.LeftHighlights, 3), want)
 	})
 }

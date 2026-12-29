@@ -1607,9 +1607,9 @@ end
     <ins>step11()</ins>
 
     <ins>local ensureMetrics = function()</ins>
-<ins>        </ins><mov>currTotal = total(items)</mov>
-<ins>        </ins><mov>currDouble = twice(currTotal)</mov>
-<ins>        </ins><mov>currAffinity = score(currDouble)</mov>
+        <mov>currTotal = total(items)</mov>
+        <mov>currDouble = twice(currTotal)</mov>
+        <mov>currAffinity = score(currDouble)</mov>
 <ins>    end</ins>
     <ins>ensureMetrics()</ins>
     succeedingDone(currTotal, currDouble, currAffinity)
