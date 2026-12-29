@@ -2952,7 +2952,7 @@ end
 <del>      </del><mov>fn.opts_idx = </mov><del>k</del>
 <del>      break</del>
 <del>    end</del>
-<del>  end</del>
+  <del>end</del>
   if fn.opts_idx then
     return fn.opts_idx
   end
