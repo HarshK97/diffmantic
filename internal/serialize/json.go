@@ -1224,7 +1224,13 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 					*end = block.LeadingTrivia[0].StartByte
 				}
 				if bt := block.SyntaxTrivia(); bt != nil && bt.ClosingEnd > bt.ClosingStart && !isIndentationConstruct(n, block) {
-					return true, bt.ClosingStart, bt.ClosingEnd
+					footerEnd := bt.ClosingEnd
+					if block.EndByte < origEnd && isStatementTerminator(fileBytes, block.EndByte, origEnd) {
+						if termStart, termEnd := trimWhitespaceSpan(fileBytes, block.EndByte, origEnd); termStart == bt.ClosingEnd {
+							footerEnd = termEnd
+						}
+					}
+					return true, bt.ClosingStart, footerEnd
 				}
 				if block.EndByte < origEnd && !isIndentationConstruct(n, block) && isClosingDelimiter(fileBytes, block.EndByte, origEnd) {
 					return true, block.EndByte, origEnd
@@ -1302,6 +1308,15 @@ func adjustRangeForContainer(n *treesitter.ASTNode, start, end *uint32, fileByte
 				}
 				return false, 0, 0
 			}
+			// Collapse single-child multiline wrappers with no delimiters (e.g. expression_list around func_literal)
+			// so they don't paint the child's body or leading indentation.
+			if n.StartRow != n.EndRow && len(n.Children) == 1 && firstChild.StartByte == *start && firstChild.EndByte == *end {
+				trivia := n.SyntaxTrivia()
+				if trivia == nil || (trivia.OpeningEnd == trivia.OpeningStart && trivia.ClosingEnd == trivia.ClosingStart && trivia.TrailingEnd == trivia.TrailingStart) {
+					*end = *start
+					return false, 0, 0
+				}
+			}
 		}
 		if n.StartRow != n.EndRow {
 			var firstBodyChild *treesitter.ASTNode
@@ -1373,8 +1388,19 @@ func findDirectOrEnclosedBlock(n *treesitter.ASTNode, r *rules.Rules) *treesitte
 		if r.IsBlock(child.Type) {
 			return child
 		}
+	}
+	for _, child := range n.Children {
 		if len(child.Children) == 1 && r.IsBlock(child.Children[0].Type) {
 			return child.Children[0]
+		}
+		target := child
+		if !r.IsClosure(target.Type) && len(child.Children) == 1 && r.IsClosure(child.Children[0].Type) {
+			target = child.Children[0]
+		}
+		if r.IsClosure(target.Type) {
+			if block := findDirectOrEnclosedBlock(target, r); block != nil {
+				return block
+			}
 		}
 	}
 	if n.StartRow != n.EndRow && isCallOrCallStatement(n, r) {
