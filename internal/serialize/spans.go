@@ -13,6 +13,9 @@ import (
 	"github.com/HarshK97/diffmantic/internal/treesitter/rules"
 )
 
+// maxSpanGap caps the whitespace/punctuation byte gap bridged when merging adjacent spans on a line.
+const maxSpanGap = 3
+
 // HighlightSpan is a visual column range to color on a specific line.
 type HighlightSpan struct {
 	Line       int     `json:"line"`
@@ -285,8 +288,7 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 
 				canMerge := false
 				gap := next.startCol - curr.endCol
-				maxGap := 3
-				if gap <= maxGap {
+				if gap <= maxSpanGap {
 					onlyNonChars := true
 					if gap > 0 && line < len(lineIndex) {
 						lineStart := lineIndex[line]
@@ -333,9 +335,12 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 		}
 
 		lineMerged = partitionLineSpans(lineMerged, side, lineIndex, fileBytes)
-		if side == "right" {
-			lineMerged = dropBlankMoveSpans(lineMerged, fileBytes[lineIndex[line]:])
+		lineEnd := len(fileBytes)
+		if line+1 < len(lineIndex) {
+			lineEnd = lineIndex[line+1]
 		}
+		lineBytes := fileBytes[lineIndex[line]:lineEnd]
+		lineMerged = dropBlankMoveSpans(lineMerged, lineBytes)
 
 		slices.SortFunc(lineMerged, func(a, b internalSpan) int {
 			return cmp.Or(
@@ -344,6 +349,7 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 				cmp.Compare(a.action, b.action),
 			)
 		})
+		lineMerged = mergeWhitespaceGaps(lineMerged, lineBytes)
 
 		for _, mSpan := range lineMerged {
 			result = append(result, HighlightSpan{
@@ -364,6 +370,28 @@ func dropBlankMoveSpans(spans []internalSpan, lineBytes []byte) []internalSpan {
 	return slices.DeleteFunc(spans, func(s internalSpan) bool {
 		return s.action == "move" && len(bytes.TrimSpace(lineBytes[s.startCol:s.endCol])) == 0
 	})
+}
+
+// mergeWhitespaceGaps closes 1-3 byte whitespace gaps left when
+// dropBlankMoveSpans strips a blank move span between adjacent inserts or deletes.
+func mergeWhitespaceGaps(spans []internalSpan, lineBytes []byte) []internalSpan {
+	if len(spans) < 2 {
+		return spans
+	}
+	out := spans[:1]
+	for _, s := range spans[1:] {
+		prev := &out[len(out)-1]
+		if (s.action == "insert" || s.action == "delete") && s.action == prev.action {
+			if gap := s.startCol - prev.endCol; gap > 0 && gap <= maxSpanGap &&
+				prev.endCol >= 0 && s.startCol <= len(lineBytes) &&
+				len(bytes.TrimSpace(lineBytes[prev.endCol:s.startCol])) == 0 {
+				prev.endCol = s.endCol
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // actionLineCount counts physical lines spanned by an action, trimming trailing whitespace
@@ -1106,7 +1134,6 @@ func areGapDelimitersBalanced(
 	}
 	closeTrailingDelimiter(&sim, line, lineIndex, fileBytes)
 
-	const maxGap = 3
 	for k := nextIdx + 1; k < len(gSpans); k++ {
 		if lineStart+sim.endCol > maxClosePos {
 			return true
@@ -1117,7 +1144,7 @@ func areGapDelimitersBalanced(
 		}
 		if cand.startCol > sim.endCol {
 			kGap := cand.startCol - sim.endCol
-			if kGap > maxGap {
+			if kGap > maxSpanGap {
 				break
 			}
 			kGapStart := lineStart + sim.endCol

@@ -1022,7 +1022,7 @@ fn _make_process_from_less_path() -> Command {
 <mov1>            process.arg("-i");</mov1>
 <mov1>            process.env("LESSCHARSET", "UTF-8");</mov1>
 <mov1>            process.env("LESSHISTFILE", "/dev/null");</mov1>
-<mov1>            </mov1><del>Ok(process)</del>
+            <del>Ok(process)</del>
 <mov1>        }</mov1>
         <mov>None => </mov><del>Ok(</del><mov>Command::new("cat")</mov><del>)</del><mov>,</mov>
     <mov>}</mov><del>;</del>
