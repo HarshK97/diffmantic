@@ -1199,3 +1199,69 @@ func TestJavaScriptJSXReservedWordAttributes(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachTrivia_CachedSiblingsAndFallback(t *testing.T) {
+	t.Run("multiple trailing and leading comment runs in one block", func(t *testing.T) {
+		src := []byte(`package p
+
+func f() {
+	a := 1 // t1
+	// d1
+	// d2
+
+	// l1
+	// l2
+	b := 2 // t2
+}
+`)
+		root, err := treesitter.ParseWithLanguage(src, "go")
+		if err != nil {
+			t.Fatalf("ParseWithLanguage failed: %v", err)
+		}
+		var trailing, leading, dangling []string
+		var anchorNil []bool
+		for _, n := range root.Descendants() {
+			for _, cb := range n.TrailingTrivia {
+				trailing = append(trailing, cb.Text)
+			}
+			for _, cb := range n.LeadingTrivia {
+				leading = append(leading, cb.Text)
+			}
+			for _, cb := range n.DanglingTrivia {
+				dangling = append(dangling, cb.Text)
+				anchorNil = append(anchorNil, cb.AnchorNode == nil)
+			}
+		}
+		if got, want := strings.Join(trailing, ","), "// t1,// t2"; got != want {
+			t.Errorf("trailing = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(leading, ","), "// l1,// l2"; got != want {
+			t.Errorf("leading = %q, want %q", got, want)
+		}
+		if got, want := strings.Join(dangling, ","), "// d1,// d2"; got != want {
+			t.Errorf("dangling = %q, want %q", got, want)
+		}
+		if len(anchorNil) != 2 || !anchorNil[0] || !anchorNil[1] {
+			t.Errorf("expected blank-separated dangling comments to have nil AnchorNode, got %v", anchorNil)
+		}
+	})
+
+	t.Run("comment nested inside opaque ERROR falls back to dangling", func(t *testing.T) {
+		src := []byte("def f():\n    x = 1 + # err\n    y = 2\n")
+		root, err := treesitter.ParseWithLanguage(src, "python")
+		if err != nil {
+			t.Fatalf("ParseWithLanguage failed: %v", err)
+		}
+		var found bool
+		for _, n := range root.Descendants() {
+			for _, cb := range n.DanglingTrivia {
+				if cb.Text == "# err" {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("expected # err comment as dangling trivia under ERROR parent")
+		}
+	})
+}
