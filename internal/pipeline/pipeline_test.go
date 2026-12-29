@@ -1134,3 +1134,82 @@ func TestPipeline_JSXReservedWordAttributes(t *testing.T) {
 }
 `)
 }
+
+func TestPipeline_CommentDiffAfterPostprocess(t *testing.T) {
+	src := `package p
+
+func attach(nodes []int) {
+	var cache map[int]int
+	lookup := func(p int) int {
+		if p < 0 {
+			return -1
+		}
+		// Scan each parent once so comment-heavy blocks stay fast.
+		if _, ok := cache[p]; !ok {
+			cache = make(map[int]int)
+			for i := range nodes {
+				cache[i] = i
+			}
+		}
+		return cache[p]
+	}
+	_ = lookup
+}
+`
+	dst := `package p
+
+func attach(nodes []int) {
+	var cache map[int]int
+	scan := func(p int) {
+		// Scan each parent once so trailing and leading
+		// comment lookups stay fast on comment-heavy blocks.
+		if _, ok := cache[p]; ok {
+			return
+		}
+		cache = make(map[int]int)
+		for i := range nodes {
+			cache[i] = i
+		}
+	}
+	lookup := func(p int) int {
+		if p < 0 {
+			return -1
+		}
+		scan(p)
+		return cache[p]
+	}
+	_ = lookup
+}
+`
+	res, err := Run([]byte(src), []byte(dst), "test.go", "test.go", DiffOptions{
+		EnvelopeOpts: serialize.EnvelopeOptions{IncludeActions: true},
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if res.Envelope.FallbackReason != serialize.FallbackReasonNone {
+		t.Fatalf("expected AST diff without fallback, got FallbackReason=%q", res.Envelope.FallbackReason)
+	}
+	if res.SrcAST == nil || res.DstAST == nil || res.SrcAST.HasError || res.DstAST.HasError {
+		t.Fatalf("expected clean AST parses on both sides")
+	}
+
+	var sawOldDel, sawNewIns bool
+	for _, a := range res.Envelope.Actions {
+		if a.Node == nil || a.Node.Type != "comment" {
+			continue
+		}
+		if a.Action == "update" {
+			t.Errorf("unexpected stale comment update: %q -> %q", a.OldValue, a.NewValue)
+		}
+		if a.Action == "delete" && strings.Contains(a.Node.Label, "Scan each parent") {
+			sawOldDel = true
+		}
+		if a.Action == "insert" && strings.Contains(a.Node.Label, "Scan each parent") {
+			sawNewIns = true
+		}
+	}
+	if !sawOldDel || !sawNewIns {
+		t.Errorf("expected comment delete+insert, got sawOldDel=%v sawNewIns=%v", sawOldDel, sawNewIns)
+	}
+}

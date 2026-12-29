@@ -233,25 +233,13 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 
 	matchResult := engine.Match(srcAST, dstAST, srcBytes, dstBytes, part)
 
-	var (
-		commentRes *comments.DiffResult
-		es         *actions.EditScript
-		wgPost     sync.WaitGroup
-	)
+	es := actions.GenerateEditScript(srcAST, dstAST, matchResult.Mappings)
+	es = postprocess.Run(es, matchResult.Mappings, srcAST, dstAST)
 
-	wgPost.Go(func() {
-		es = actions.GenerateEditScript(srcAST, dstAST, matchResult.Mappings)
-	})
-
+	// Diff comments after postprocess.Run so evicted AST anchors can't leave
+	// stale comment updates or line mappings.
 	if !opts.IgnoreComments && (len(srcComments) > 0 || len(dstComments) > 0) {
-		wgPost.Go(func() {
-			commentRes = comments.DiffComments(srcComments, dstComments, matchResult.Mappings)
-		})
-	}
-
-	wgPost.Wait()
-
-	if commentRes != nil {
+		commentRes := comments.DiffComments(srcComments, dstComments, matchResult.Mappings)
 		for _, act := range commentRes.Actions {
 			es.Add(act)
 		}
@@ -259,8 +247,6 @@ func Run(srcBytes, dstBytes []byte, srcFile, dstFile string, opts DiffOptions) (
 			envOpts.CommentLineMappings = commentRes.LineMappings
 		}
 	}
-
-	es = postprocess.Run(es, matchResult.Mappings, srcAST, dstAST)
 
 	env, err := serialize.BuildEnvelopeWithOptions(es, matchResult.Mappings, srcAST, dstAST, srcBytes, dstBytes, envOpts)
 	if err != nil {
