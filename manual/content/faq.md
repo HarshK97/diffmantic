@@ -45,6 +45,10 @@ By default, `diffm` hides whitespace-only shifts (even in unified mode) so refor
 
 Small or low-signal moves (like single keywords or tiny fragments moved across functions) are filtered out so unrelated lines don't falsely show up as moves.
 
+## Why did diffm highlight a whole `{ ... }` block instead of just the lines inside it?
+
+Line diffs like `git diff` keep unchanged `{` and `}` lines as plain context even when most of the block changes. `diffm` compares syntax trees. When a block gets mostly rewritten or its branches change shape, it drops the whole node as one delete and one insert so you don't end up with random braces and keywords matched together. See the `loadConfig` example in [How It Works](how-it-works.html#4-filter-fake-moves).
+
 ## Why did diffm switch to unified mode on its own?
 
 Under the default `-f auto`, `diffm` picks `unified` when your terminal is narrower than 120 columns. Pass `-f sbs` to force side-by-side, and add `--force-sbs` if you never want single-column hybrid hunks.

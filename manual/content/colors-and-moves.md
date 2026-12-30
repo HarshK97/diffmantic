@@ -301,3 +301,91 @@ To avoid clutter, `diffm` hides badges in three cases:
 | **Nested child** | Hidden on inner blocks when the enclosing parent move already has a badge |
 
 Pass `--annotations=false` to turn off move badges completely.
+
+## Reading a real refactor
+
+Toy swaps only get you so far. Real refactors mix red, green, and cyan on the same lines, jump across hunks, and collapse rewritten nested blocks all at once.
+
+```diffm lang=go cmd="diffm before.go after.go"
+package treesitter
+
+func attachTrivia(nodes []FlatNode, symbols []string, r *rules.Rules) {
+	isComment := func(nodeType string) bool {
+		return nodeType == "comment"
+	}
+
+	for idx := range nodes {
+		fn := &nodes[idx]
+		rawType := symbols[fn.TypeID]
+		if !isComment(rawType) {
+			continue
+		}
+		pIdx := fn.Parent
+		// Attach trailing comment to the preceding code sibling.
+		lastPrevIdx := FlatNodeNone
+		if pIdx != FlatNodeNone && int(pIdx) < len(nodes) {
+			sIdx := firstEffectiveChild(pIdx, nodes, symbols, r)
+			for sIdx != FlatNodeNone && sIdx != uint32(idx) && int(sIdx) < len(nodes) {
+				sType := symbols[nodes[sIdx].TypeID]
+				if !isComment(sType) && sType != "\n" {
+					if r == nil || (!r.IsDelimiter(sType, sType) && !r.IsPunctuation(sType)) {
+						lastPrevIdx = sIdx
+					}
+				}
+				sIdx = nextEffectiveSibling(sIdx, nodes, symbols, r)
+			}
+		}
+		if lastPrevIdx != FlatNodeNone {
+			attachTrailing(lastPrevIdx, idx)
+		}
+	}
+}
+===
+package treesitter
+
+func attachTrivia(nodes []FlatNode, symbols []string, r *rules.Rules) {
+	isComment := func(nodeType string) bool {
+		return nodeType == "comment"
+	}
+
+	lastCodeByParent := make(map[uint32]uint32)
+	prevByComment := make(map[uint32]uint32)
+	lookupLastPrev := func(pIdx, commentIdx uint32) uint32 {
+		if _, scanned := lastCodeByParent[pIdx]; !scanned {
+			lastCode := FlatNodeNone
+			sIdx := firstEffectiveChild(pIdx, nodes, symbols, r)
+			for sIdx != FlatNodeNone && int(sIdx) < len(nodes) {
+				sType := symbols[nodes[sIdx].TypeID]
+				if isComment(sType) {
+					prevByComment[sIdx] = lastCode
+				} else if sType != "\n" {
+					if r == nil || (!r.IsDelimiter(sType, sType) && !r.IsPunctuation(sType)) {
+						lastCode = sIdx
+					}
+				}
+				sIdx = nextEffectiveSibling(sIdx, nodes, symbols, r)
+			}
+			lastCodeByParent[pIdx] = lastCode
+		}
+		return prevByComment[commentIdx]
+	}
+
+	for idx := range nodes {
+		fn := &nodes[idx]
+		rawType := symbols[fn.TypeID]
+		if !isComment(rawType) {
+			continue
+		}
+		pIdx := fn.Parent
+		// Attach trailing comment to the preceding code sibling.
+		lastPrevIdx := lookupLastPrev(pIdx, uint32(idx))
+		if lastPrevIdx != FlatNodeNone {
+			attachTrailing(lastPrevIdx, idx)
+		}
+	}
+}
+```
+
+It looks busy at first, so start with cyan. The `→ L11` and `↳ L17` badges connect the two hunks and show that the `if` and `for` loop moved up into `lookupLastPrev`. On that `if`, only `if` and `{` / `}` stayed cyan because the entire condition changed from `pIdx != FlatNodeNone && int(pIdx) < len(nodes)` (red) to `_, scanned := lastCodeByParent[pIdx]; !scanned` (green). Inside the moved `for` loop, `&& sIdx != uint32(idx)` was dropped in red, and the inner `if` turned completely red and green (braces included) because its branches inverted into an `if` / `else if`.
+
+A plain line diff (`git diff`) deletes `for idx := range nodes {` through the outer `if` header up top (including the comment and `lastPrevIdx` lines) and re-adds them below, while keeping lines from the inner loop as plain context. `diffm` keeps that outer loop in place and marks the inner loop as moved into `lookupLastPrev`.
