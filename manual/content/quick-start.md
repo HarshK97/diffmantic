@@ -55,7 +55,7 @@ In the output above, `diffm` separates movement from edits using color:
 - **Yellow**: in-place updates (`Frozen` was renamed to `IsLocked` inside the moved `if` block).
 - **Red / Green line numbers**: a line with no counterpart at that spot on the other side gets a **red** number in the old file (removed from there) or a **green** number in the new file (added there). That's why the moved `if` block has red line numbers `11–14` on the left and green `4–7` on the right, while aligned lines stay gray.
 
-For added/deleted code (**green** / **red**), the 2-color move system (**magenta**), and move badges in detail, see [Colors & Moves](colors-and-moves.html). In multi-file and Git diffs, the `[+N -N ~N]` banner at the top of each file counts added, removed, and updated lines (see [File banner](output-formats.html#file-banner)).
+For added/deleted code (**green** / **red**), the 2-color move system (**magenta**), and move badges in detail, see [Colors & Moves](colors-and-moves.html). If a bigger diff looks busy with mixed colors on the same line, jump to [Reading a real refactor](colors-and-moves.html#reading-a-real-refactor). In multi-file and Git diffs, the `[+N -N ~N]` banner at the top of each file counts added, removed, and updated lines (see [File banner](output-formats.html#file-banner)).
 
 ## Diffing files
 
