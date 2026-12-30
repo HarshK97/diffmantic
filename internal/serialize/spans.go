@@ -842,6 +842,10 @@ func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, pare
 	if parent == nil || len(fileBytes) == 0 {
 		return startByte, endByte
 	}
+	// Comments are trivia, so don't expand them onto adjacent commas, operators, or case colons.
+	if node.IsComment() {
+		return startByte, endByte
+	}
 	if startByte >= endByte {
 		return startByte, endByte
 	}
