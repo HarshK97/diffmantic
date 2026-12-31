@@ -224,6 +224,9 @@ var pythonRules = &Rules{
 	Indexed: []string{
 		"subscript",
 	},
+	Slices: []string{
+		"slice",
+	},
 	Selectors: []string{
 		"attribute",
 	},

@@ -3243,7 +3243,7 @@ func TestAbsorbSyntacticDelimiters_ZeroWidthGuard(t *testing.T) {
 	src := []byte("foo.bar, baz->qux::end")
 	parent := &NodeRef{StartByte: 0, EndByte: uint32(len(src))}
 	for _, pos := range []uint32{3, 7, 12, 17} {
-		sb, eb := absorbSyntacticDelimiters(src, pos, pos, parent, nil)
+		sb, eb := absorbSyntacticDelimiters(src, pos, pos, parent, nil, true)
 		if sb != pos || eb != pos {
 			t.Errorf("zero-width span at byte %d expanded to [%d, %d] (%q)", pos, sb, eb, string(src[sb:eb]))
 		}
@@ -3496,6 +3496,123 @@ func dispatch(a, b, c, d int) int {
 `
 			testutil.AssertTagged(t, rsOld, toTestSpans(env.LeftHighlights), wantLeft)
 			testutil.AssertTagged(t, rsNew, toTestSpans(env.RightHighlights), rsNew)
+		})
+	})
+}
+
+func TestBuildHighlightSpans_SliceColonNotAbsorbed(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		run := func(t *testing.T, filename, src, dst string) (*Envelope, *treesitter.ASTNode, *treesitter.ASTNode, *engine.Mapping) {
+			t.Helper()
+			srcBytes, dstBytes := []byte(src), []byte(dst)
+			oldAST, err := treesitter.Parse(srcBytes, filename)
+			if err != nil {
+				t.Fatalf("parse old: %v", err)
+			}
+			newAST, err := treesitter.Parse(dstBytes, filename)
+			if err != nil {
+				t.Fatalf("parse new: %v", err)
+			}
+			if oldAST.HasError || oldAST.ParseErrorCount > 0 || newAST.HasError || newAST.ParseErrorCount > 0 {
+				t.Fatalf("unexpected parse errors: old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+			}
+			part := engine.NewLinePartition(srcBytes, dstBytes)
+			mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+			es := postprocess.Run(actions.GenerateEditScript(oldAST, newAST, mr.Mappings), mr.Mappings, oldAST, newAST)
+			env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+				IncludeHighlights: true,
+				IncludeActions:    true,
+			})
+			if err != nil {
+				t.Fatalf("BuildEnvelopeWithOptions: %v", err)
+			}
+			return env, oldAST, newAST, mr.Mappings
+		}
+
+		lineSpans := func(spans []HighlightSpan, line int) []testutil.Span {
+			var out []testutil.Span
+			for _, s := range spans {
+				if s.Line == line {
+					out = append(out, testutil.Span{StartCol: s.StartCol, EndCol: s.EndCol, Action: s.Action})
+				}
+			}
+			return out
+		}
+
+		pyOld := `def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+
+        # Update history and keep track of redirects.
+        # resp.history must ignore the original request in this loop
+        hist.append(resp)
+        resp.history = hist[1:]
+
+        try:
+            _ = resp.content
+        except Exception:
+            pass
+`
+		pyNew := `def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+
+        # Update history and keep track of redirects.
+        resp.history = hist[:]
+        hist.append(resp)
+
+        try:
+            _ = resp.content
+        except Exception:
+            pass
+`
+		t.Run("PythonDeleteStartBoundWithMove", func(t *testing.T) {
+			env, oldAST, newAST, m := run(t, "sessions.py", pyOld, pyNew)
+			testutil.AssertMappedText(t, oldAST, newAST, []byte(pyOld), []byte(pyNew), m.Src(), "hist.append(resp)", "hist.append(resp)")
+			paramHist := testutil.TextQuery{Text: "hist", Occurrence: 1}
+			testutil.AssertMappedTextQuery(t, oldAST, newAST, []byte(pyOld), []byte(pyNew), m.Src(), paramHist, paramHist)
+			testutil.AssertTagged(t, "        resp.history = hist[1:]\n", lineSpans(env.LeftHighlights, 7), "        <mov>resp.history = hist[</mov><del>1</del><mov>:]</mov>\n")
+			testutil.AssertTagged(t, "        resp.history = hist[:]\n", lineSpans(env.RightHighlights, 5), "        <mov>resp.history = hist[:]</mov>\n")
+		})
+
+		t.Run("PythonDoubleColonSliceKeepsColons", func(t *testing.T) {
+			oldStart := "def f(h):\n    a = h[1::3]\n    return a\n"
+			newStart := "def f(h):\n    a = h[::3]\n    return a\n"
+			envStart, _, _, _ := run(t, "slice.py", oldStart, newStart)
+			testutil.AssertTagged(t, "    a = h[1::3]\n", lineSpans(envStart.LeftHighlights, 1), "    a = h[<del>1</del>::3]\n")
+
+			oldStep := "def f(h):\n    a = h[::2]\n    return a\n"
+			newStep := "def f(h):\n    a = h[::]\n    return a\n"
+			envStep, _, _, _ := run(t, "slice.py", oldStep, newStep)
+			testutil.AssertTagged(t, "    a = h[::2]\n", lineSpans(envStep.LeftHighlights, 1), "    a = h[::<del>2</del>]\n")
+		})
+
+		t.Run("PythonSliceToIndexStillDeletesColon", func(t *testing.T) {
+			oldSrc := "def f(hist):\n    a = hist[1:]\n    return a\n"
+			newSrc := "def f(hist):\n    a = hist[1]\n    return a\n"
+			env, _, _, _ := run(t, "slice.py", oldSrc, newSrc)
+			testutil.AssertTagged(t, "    a = hist[1:]\n", lineSpans(env.LeftHighlights, 1), "    a = hist[1<del>:</del>]\n")
+		})
+
+		t.Run("SliceToIndexUpperBoundKeptAbsorbsColon", func(t *testing.T) {
+			pyS2I := "def f(h):\n    a = h[1:2]\n    return a\n"
+			pyIdx := "def f(h):\n    a = h[2]\n    return a\n"
+			envFwd, _, _, _ := run(t, "slice.py", pyS2I, pyIdx)
+			testutil.AssertTagged(t, "    a = h[1:2]\n", lineSpans(envFwd.LeftHighlights, 1), "    a = h[<del>1:</del>2]\n")
+			envRev, _, _, _ := run(t, "slice.py", pyIdx, pyS2I)
+			testutil.AssertTagged(t, "    a = h[1:2]\n", lineSpans(envRev.RightHighlights, 1), "    a = h[<ins>1:</ins>2]\n")
+
+			goS2I := "package p\nfunc f(s []int) []int {\n\treturn s[1:2]\n}\n"
+			goIdx := "package p\nfunc f(s []int) []int {\n\treturn s[2]\n}\n"
+			envGo, _, _, _ := run(t, "slice.go", goS2I, goIdx)
+			testutil.AssertTagged(t, "\treturn s[1:2]\n", lineSpans(envGo.LeftHighlights, 2), "\treturn s<del>[1:</del>2<del>]</del>\n")
+		})
+
+		t.Run("GoKeyedElementDeleteStillAbsorbsColon", func(t *testing.T) {
+			oldSrc := "package p\ntype S struct{ a int }\nvar s = S{a: 1}\n"
+			newSrc := "package p\ntype S struct{ a int }\nvar s = S{1}\n"
+			env, _, _, _ := run(t, "key.go", oldSrc, newSrc)
+			testutil.AssertTagged(t, "var s = S{a: 1}\n", lineSpans(env.LeftHighlights, 2), "var s = S{<del>a: </del><mov>1</mov>}\n")
 		})
 	})
 }

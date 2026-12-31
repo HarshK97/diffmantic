@@ -60,6 +60,21 @@ type highlightBuildContext struct {
 	srcLineIndex []int
 	dstLineIndex []int
 	alignment    []LineAlignmentPair
+	mappings     *engine.Mapping
+}
+
+func isParentMapped(ms *engine.Mapping, node *treesitter.ASTNode, side string) bool {
+	if ms == nil {
+		// Direct BuildHighlightSpans callers without mappings stay conservative.
+		return true
+	}
+	if node == nil || node.Parent == nil {
+		return false
+	}
+	if side == "left" {
+		return ms.Src()[node.Parent] != nil
+	}
+	return ms.Dst()[node.Parent] != nil
 }
 
 // BuildHighlightSpans returns pre-merged highlight spans for one side of a diff.
@@ -172,7 +187,7 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 				if isContainedInByteRanges(a.Node.StartByte, a.Node.EndByte, coveredRanges, fileBytes) {
 					continue
 				}
-				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.Parent, a.ASTNode)
+				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.Parent, a.ASTNode, isParentMapped(ctx.mappings, a.ASTNode, side))
 				addSpan(spansByLine, lineIndex, fileBytes, sb, eb, "delete", a)
 			}
 
@@ -181,7 +196,7 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 				if isContainedInByteRanges(a.Node.StartByte, a.Node.EndByte, coveredRanges, fileBytes) {
 					continue
 				}
-				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.Parent, a.ASTNode)
+				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.Parent, a.ASTNode, isParentMapped(ctx.mappings, a.ASTNode, side))
 				addSpan(spansByLine, lineIndex, fileBytes, sb, eb, "insert", a)
 			}
 
@@ -208,7 +223,7 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 			// Delimiters (like commas) around moved nodes aren't part of the move itself.
 			// Delete them on the left and insert them on the right so they don't get painted as moves.
 			if side == "left" && a.Node != nil {
-				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.OldParent, a.ASTNode)
+				sb, eb := absorbSyntacticDelimiters(fileBytes, a.Node.StartByte, a.Node.EndByte, a.OldParent, a.ASTNode, isParentMapped(ctx.mappings, a.ASTNode, side))
 				if sb < a.Node.StartByte {
 					addSpan(spansByLine, lineIndex, fileBytes, sb, a.Node.StartByte, "delete", a)
 				}
@@ -219,7 +234,7 @@ func buildHighlightSpansWithContext(fileBytes []byte, actions []Action, side str
 			}
 			if side == "right" {
 				if dStart, dEnd, ok := actionDestBytes(a); ok {
-					sb, eb := absorbSyntacticDelimiters(fileBytes, dStart, dEnd, a.Parent, a.DestASTNode)
+					sb, eb := absorbSyntacticDelimiters(fileBytes, dStart, dEnd, a.Parent, a.DestASTNode, isParentMapped(ctx.mappings, a.DestASTNode, side))
 					if sb < dStart {
 						addSpan(spansByLine, lineIndex, fileBytes, sb, dStart, "insert", a)
 					}
@@ -838,7 +853,7 @@ checkOverlap:
 
 // absorbSyntacticDelimiters expands a span to cover adjacent member connectors
 // (., ->, ::) or sequence commas so punctuation doesn't get left unhighlighted.
-func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, parent *NodeRef, node *treesitter.ASTNode) (uint32, uint32) {
+func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, parent *NodeRef, node *treesitter.ASTNode, parentMapped bool) (uint32, uint32) {
 	if parent == nil || len(fileBytes) == 0 {
 		return startByte, endByte
 	}
@@ -863,6 +878,13 @@ func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, pare
 
 	absorbedTrailing := false
 	hasTrailingTrivia := false
+	isSlice := rules.IsSlice(parent.Type)
+	if node != nil {
+		if r := rules.Get(node.GetLanguage()); r != nil {
+			isSlice = r.IsSlice(parent.Type)
+		}
+	}
+	preserveSliceColons := isSlice && parentMapped
 
 	// Prefer CST trivia so comments between code and punctuation don't get swallowed.
 	if node != nil {
@@ -870,7 +892,9 @@ func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, pare
 			hasTrailingTrivia = true
 			tStart := min(trivia.TrailingStart, parentEnd)
 			tEnd := min(trivia.TrailingEnd, parentEnd)
-			if tEnd > tStart && tStart >= endByte {
+			// Skip ":" when the parent slice node survives on the other side.
+			skipSliceColon := preserveSliceColons && tStart < parentEnd && tEnd == tStart+1 && fileBytes[tStart] == ':'
+			if !skipSliceColon && tEnd > tStart && tStart >= endByte {
 				isOnlyWS := true
 				for i := endByte; i < tStart; i++ {
 					b := fileBytes[i]
@@ -894,7 +918,7 @@ func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, pare
 
 	// Fall back to scanning member operators (., ->, ::) so chained access doesn't leave dangling dots.
 	if !absorbedTrailing && endByte < parentEnd {
-		if endByte+2 <= parentEnd && fileBytes[endByte] == ':' && fileBytes[endByte+1] == ':' {
+		if !preserveSliceColons && endByte+2 <= parentEnd && fileBytes[endByte] == ':' && fileBytes[endByte+1] == ':' {
 			endByte += 2
 		} else if endByte+2 <= parentEnd && fileBytes[endByte] == '-' && fileBytes[endByte+1] == '>' {
 			endByte += 2
@@ -908,7 +932,7 @@ func absorbSyntacticDelimiters(fileBytes []byte, startByte, endByte uint32, pare
 	}
 
 	if startByte > parent.StartByte {
-		if startByte >= parent.StartByte+2 && fileBytes[startByte-2] == ':' && fileBytes[startByte-1] == ':' {
+		if !preserveSliceColons && startByte >= parent.StartByte+2 && fileBytes[startByte-2] == ':' && fileBytes[startByte-1] == ':' {
 			startByte -= 2
 		} else if startByte >= parent.StartByte+2 && fileBytes[startByte-2] == '-' && fileBytes[startByte-1] == '>' {
 			startByte -= 2

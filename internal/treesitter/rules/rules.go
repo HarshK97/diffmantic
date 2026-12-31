@@ -71,6 +71,7 @@ type Rules struct {
 	Comments              []string
 	Calls                 []string
 	Indexed               []string // Subscript nodes with prefix receivers (e.g. arr[i]).
+	Slices                []string // Colon-delimited slice nodes (e.g. slice, slice_expression).
 	LocalVarDeclarations  []string
 	Assignments           []string          // Assignment expressions or statements (e.g. assignment_expression, assignment_statement).
 	ContainerDeclarations []string          // Major declaration scope boundaries (functions, classes, structs, etc.).
@@ -114,6 +115,7 @@ type Rules struct {
 	commentsSet              map[string]struct{}
 	callsSet                 map[string]struct{}
 	indexedSet               map[string]struct{}
+	slicesSet                map[string]struct{}
 	localVarDeclarationsSet  map[string]struct{}
 	assignmentsSet           map[string]struct{}
 	containerDeclarationsSet map[string]struct{}
@@ -180,6 +182,7 @@ func (r *Rules) CompileSets() {
 	r.commentsSet = sliceToSet(r.Comments)
 	r.callsSet = sliceToSet(r.Calls)
 	r.indexedSet = sliceToSet(r.Indexed)
+	r.slicesSet = sliceToSet(r.Slices)
 	r.localVarDeclarationsSet = sliceToSet(r.LocalVarDeclarations)
 	r.assignmentsSet = sliceToSet(r.Assignments)
 	r.containerDeclarationsSet = sliceToSet(r.ContainerDeclarations)
@@ -289,6 +292,18 @@ func (r *Rules) IsIndexed(nodeType string) bool {
 		return ok
 	}
 	return slices.Contains(r.Indexed, nodeType)
+}
+
+// IsSlice reports whether nodeType is a colon-delimited slice node.
+func (r *Rules) IsSlice(nodeType string) bool {
+	if r == nil || nodeType == "" {
+		return false
+	}
+	if len(r.slicesSet) > 0 {
+		_, ok := r.slicesSet[nodeType]
+		return ok
+	}
+	return slices.Contains(r.Slices, nodeType)
 }
 
 // IsDelimitedContainer reports whether nodeType is a comma-delimited container (like an argument list or array).
@@ -1184,6 +1199,16 @@ func IsCall(nodeType string) bool {
 func IsIndexed(nodeType string) bool {
 	for _, r := range registry {
 		if r.IsIndexed(nodeType) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSlice reports whether nodeType is configured as a slice node in any language rule set.
+func IsSlice(nodeType string) bool {
+	for _, r := range registry {
+		if r.IsSlice(nodeType) {
 			return true
 		}
 	}

@@ -184,6 +184,9 @@ var golangRules = &Rules{
 		"index_expression",
 		"slice_expression",
 	},
+	Slices: []string{
+		"slice_expression",
+	},
 	Selectors: []string{
 		"selector_expression",
 	},

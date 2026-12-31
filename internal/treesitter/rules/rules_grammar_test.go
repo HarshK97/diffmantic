@@ -62,6 +62,7 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 		checkField("Wrappers", r.Wrappers)
 		checkField("Pairs", r.Pairs)
 		checkField("Indexed", r.Indexed)
+		checkField("Slices", r.Slices)
 		checkField("Unordered", r.Unordered)
 		checkField("Comments", r.Comments)
 		checkField("Strings", r.Strings)
@@ -118,6 +119,7 @@ func TestAllLanguageRulesMatchGrammarSymbols(t *testing.T) {
 				{"Pairs", r.Pairs},
 				{"Unordered", r.Unordered},
 				{"Indexed", r.Indexed},
+				{"Slices", r.Slices},
 				{"DelimitedContainers", r.DelimitedContainers},
 				{"Attributes", r.Attributes},
 				{"Imports", r.Imports},

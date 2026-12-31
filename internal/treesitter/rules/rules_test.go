@@ -870,6 +870,39 @@ func TestRulesIsCaseClause(t *testing.T) {
 	}
 }
 
+func TestRulesIsSlice(t *testing.T) {
+	tests := []struct {
+		lang     string
+		nodeType string
+		want     bool
+	}{
+		{"python", "slice", true},
+		{"python", "subscript", false},
+		{"go", "slice_expression", true},
+		{"go", "index_expression", false},
+	}
+	for _, tt := range tests {
+		r := Get(tt.lang)
+		if got := r.IsSlice(tt.nodeType); got != tt.want {
+			t.Errorf("Get(%q).IsSlice(%q) = %v, want %v", tt.lang, tt.nodeType, got, tt.want)
+		}
+	}
+
+	if !IsSlice("slice") || !IsSlice("slice_expression") || IsSlice("subscript") {
+		t.Errorf("global IsSlice returned unexpected result")
+	}
+
+	uncompiled := &Rules{Slices: []string{"custom_slice"}}
+	if !uncompiled.IsSlice("custom_slice") || uncompiled.IsSlice("other") {
+		t.Errorf("uncompiled IsSlice fallback failed")
+	}
+
+	var nilR *Rules
+	if nilR.IsSlice("slice") || Get("go").IsSlice("") {
+		t.Errorf("nil/empty IsSlice must return false")
+	}
+}
+
 func TestRulesIsSentinel(t *testing.T) {
 	tests := []struct {
 		lang      string
