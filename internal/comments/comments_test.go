@@ -4577,3 +4577,193 @@ end
 		}
 	})
 }
+
+func TestDiffCommentsSwappedAnchorContinuity(t *testing.T) {
+	t.Run("FullEngine_SwappedBodyStatements_Python", func(t *testing.T) {
+		oldSrc := []byte(`def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+
+        # Update history and keep track of redirects.
+        # resp.history must ignore the original request in this loop
+        hist.append(resp)
+        resp.history = hist[1:]
+
+        try:
+            _ = resp.content
+        except Exception:
+            pass
+`)
+		newSrc := []byte(`def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+
+        # Update history and keep track of redirects.
+        resp.history = hist[:]
+        hist.append(resp)
+
+        try:
+            _ = resp.content
+        except Exception:
+            pass
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "hist.append(resp)", "hist.append(resp)")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "resp.history = hist[1:]", "resp.history = hist[:]")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 1 || diffRes.Actions[0].Type != actions.Delete ||
+			!strings.Contains(diffRes.Actions[0].Node.Label, "resp.history must ignore") {
+			t.Errorf("expected single Delete for removed comment, got actions=%+v", diffRes.Actions)
+		}
+		if len(diffRes.LineMappings) != 1 || diffRes.LineMappings[4] != 4 {
+			t.Errorf("expected stationary comment line 4 -> 4 mapping, got %v", diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_RootSwappedStatements_Python", func(t *testing.T) {
+		oldSrc := []byte(`setup = init()
+
+# History setup
+first = load_a()
+second = load_b()
+
+finish(setup)
+`)
+		newSrc := []byte(`setup = init()
+
+# History setup
+second = load_b()
+first = load_a()
+
+finish(setup)
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "first = load_a()", "first = load_a()")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "second = load_b()", "second = load_b()")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 0 || len(diffRes.LineMappings) != 1 || diffRes.LineMappings[2] != 2 {
+			t.Errorf("expected 0 actions and line 2 -> 2 mapping for root swapped statements, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_Negative_CrossContainerAnchorMove_Python", func(t *testing.T) {
+		oldSrc := []byte(`def helper(items, resp):
+    items.append(resp)
+
+def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+        # Update history and keep track of redirects.
+        if resp.status == 302:
+            hist.append(resp)
+            resp.history = hist[1:]
+            log_redirect(resp.url)
+            notify(resp.code)
+        cleanup(req)
+`)
+		newSrc := []byte(`def helper(items, resp):
+    if resp.status == 302:
+        hist.append(resp)
+        resp.history = hist[1:]
+        log_redirect(resp.url)
+        notify(resp.code)
+    items.append(resp)
+
+def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+        # Update history and keep track of redirects.
+        cleanup(req)
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "if resp.status == 302:", "if resp.status == 302:")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "cleanup(req)", "cleanup(req)")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert when anchored block moves to another container, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_Negative_CommentCrossesSurvivingSibling_Python", func(t *testing.T) {
+		oldSrc := []byte(`def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+        # Update history and keep track of redirects.
+        hist.append(resp)
+        resp.history = hist[:]
+        _ = req
+`)
+		newSrc := []byte(`def send_loop(url, resp, hist):
+    while url:
+        req = resp.copy()
+        hist.append(resp)
+        # Update history and keep track of redirects.
+        resp.history = hist[:]
+        _ = req
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.py", "new.py", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "hist.append(resp)", "hist.append(resp)")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "resp.history = hist[:]", "resp.history = hist[:]")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert when comment crosses surviving sibling, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_Negative_DocCommentSwappedDecls_Rust", func(t *testing.T) {
+		oldSrc := []byte(`/// primary timeout in seconds
+const READ_TIMEOUT: u64 = 10;
+const WRITE_TIMEOUT: u64 = 20;
+`)
+		newSrc := []byte(`/// primary timeout in seconds
+const WRITE_TIMEOUT: u64 = 20;
+const READ_TIMEOUT: u64 = 10;
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.rs", "new.rs", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const READ_TIMEOUT: u64 = 10;", "const READ_TIMEOUT: u64 = 10;")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "const WRITE_TIMEOUT: u64 = 20;", "const WRITE_TIMEOUT: u64 = 20;")
+
+		oldComments := ExtractComments(oldAST)
+		if len(oldComments) != 1 || oldComments[0].RelativePath != "doc" {
+			t.Fatalf("expected doc comment with RelativePath='doc', got %+v", oldComments)
+		}
+
+		diffRes := DiffComments(oldComments, ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert for doc comment on swapped decls, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+
+	t.Run("FullEngine_Negative_TrailingInlineSwappedStatements_Go", func(t *testing.T) {
+		oldSrc := []byte(`package p
+
+func sendLoop(resp Response, hist *History) {
+	req := resp.Copy()
+	hist.append(resp) // keep note
+	resp.history = hist[:]
+	consume(req)
+}
+`)
+		newSrc := []byte(`package p
+
+func sendLoop(resp Response, hist *History) {
+	req := resp.Copy()
+	resp.history = hist[:] // keep note
+	hist.append(resp)
+	consume(req)
+}
+`)
+		oldAST, newAST, mr := parseAndMatch(t, "old.go", "new.go", oldSrc, newSrc)
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "hist.append(resp)", "hist.append(resp)")
+		testutil.AssertMappedText(t, oldAST, newAST, oldSrc, newSrc, mr.Mappings.Src(), "resp.history = hist[:]", "resp.history = hist[:]")
+
+		diffRes := DiffComments(ExtractComments(oldAST), ExtractComments(newAST), mr.Mappings)
+		if len(diffRes.Actions) != 2 || len(diffRes.LineMappings) != 0 {
+			t.Errorf("expected Delete+Insert for trailing inline comment on swapped statements, got actions=%+v lines=%v", diffRes.Actions, diffRes.LineMappings)
+		}
+	})
+}

@@ -108,11 +108,16 @@ func hasAdjacentSiblingContinuity(sc, dc *CommentBlock, dstOfSrc, srcOfDst *tree
 		return isNextSurvivingSibling(sc.AnchorNode, srcOfDst, mappings.Src()) ||
 			(sc.AnchorNode.Contains(srcOfDst) && !crossesMappedSibling(sc, dc, mappings))
 	}
-	// Both anchors are unmapped (dstOfSrc == nil && srcOfDst == nil), guaranteed by isAnchorCompatible.
+	// Both anchors are either unmapped or mapped to different siblings (e.g. swapped statements).
+	if dstOfSrc != nil && srcOfDst != nil &&
+		(!dc.AnchorNode.Parent.Contains(dstOfSrc) || !sc.AnchorNode.Parent.Contains(srcOfDst)) {
+		return false
+	}
 	return !crossesMappedSibling(sc, dc, mappings)
 }
 
-// isAnchorCompatible checks whether both comments attach to statements that mapped to each other.
+// isAnchorCompatible checks whether two comments attach to compatible anchors
+// (the same mapped node, or matching leading comments on adjacent/swapped siblings).
 func isAnchorCompatible(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
 	if mappings == nil || mappings.Src() == nil || mappings.Dst() == nil {
 		return true
@@ -126,13 +131,9 @@ func isAnchorCompatible(sc, dc *CommentBlock, mappings *engine.Mapping) bool {
 		if dstOfSrc == dc.AnchorNode {
 			return true
 		}
-		// If both anchors survived and mapped to different counterparts, the comment moved between them: reject.
-		if dstOfSrc != nil && srcOfDst != nil {
-			return false
-		}
 		if sc.Text == dc.Text {
 			isRoot := sc.EnclosingDecl == nil && dc.EnclosingDecl == nil
-			// Keep leading section comments anchored when an import is swapped, but let trailing inline comments move with their import.
+			// Keep leading section comments anchored when unmapped imports change, but let trailing inline comments move with their import.
 			if sc.EndByte <= sc.AnchorNode.StartByte && dc.EndByte <= dc.AnchorNode.StartByte &&
 				isRoot && isImportNode(sc.AnchorNode, sc.Language) && isImportNode(dc.AnchorNode, dc.Language) &&
 				dstOfSrc == nil && srcOfDst == nil {
