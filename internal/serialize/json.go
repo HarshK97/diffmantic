@@ -710,6 +710,7 @@ func BuildEnvelopeWithOptions(es *actions.EditScript, ms *engine.Mapping, srcRoo
 			srcLineIndex: offsetsSrc,
 			dstLineIndex: offsetsDst,
 			alignment:    alignment,
+			mappings:     ms,
 		}
 		env.LeftHighlights = buildHighlightSpansWithContext(srcBytes, actionsList, "left", ctx, leftDelims...)
 		env.RightHighlights = buildHighlightSpansWithContext(dstBytes, actionsList, "right", ctx, rightDelims...)
