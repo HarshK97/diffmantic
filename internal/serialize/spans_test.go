@@ -3336,3 +3336,166 @@ func TestBuildHighlightSpans_MergeWhitespaceGapsBoundaries(t *testing.T) {
 		}
 	})
 }
+
+func TestAbsorbSyntacticDelimiters_CommentDoesNotSwallowComma(t *testing.T) {
+	runPipeline := func(tb testing.TB, src, dst, filename string) *Envelope {
+		tb.Helper()
+		srcBytes, dstBytes := []byte(src), []byte(dst)
+		oldAST, err := treesitter.Parse(srcBytes, filename)
+		if err != nil {
+			tb.Fatalf("parse old %s: %v", filename, err)
+		}
+		newAST, err := treesitter.Parse(dstBytes, filename)
+		if err != nil {
+			tb.Fatalf("parse new %s: %v", filename, err)
+		}
+		if oldAST.HasError || oldAST.ParseErrorCount > 0 {
+			tb.Fatalf("oldAST has syntax errors: %d", oldAST.ParseErrorCount)
+		}
+		if newAST.HasError || newAST.ParseErrorCount > 0 {
+			tb.Fatalf("newAST has syntax errors: %d", newAST.ParseErrorCount)
+		}
+
+		srcComments := comments.ExtractComments(oldAST)
+		dstComments := comments.ExtractComments(newAST)
+		part := engine.NewLinePartition(srcBytes, dstBytes)
+		mr := engine.Match(oldAST, newAST, srcBytes, dstBytes, part)
+		es := actions.GenerateEditScript(oldAST, newAST, mr.Mappings)
+		es = postprocess.Run(es, mr.Mappings, oldAST, newAST)
+
+		var commentLineMappings map[int]int
+		if len(srcComments) > 0 || len(dstComments) > 0 {
+			if cRes := comments.DiffComments(srcComments, dstComments, mr.Mappings); cRes != nil {
+				for _, act := range cRes.Actions {
+					es.Add(act)
+				}
+				commentLineMappings = cRes.LineMappings
+			}
+		}
+
+		env, err := BuildEnvelopeWithOptions(es, mr.Mappings, oldAST, newAST, srcBytes, dstBytes, EnvelopeOptions{
+			IncludeActions:      true,
+			IncludeHighlights:   true,
+			IncludeAlignment:    true,
+			CommentLineMappings: commentLineMappings,
+		})
+		if err != nil {
+			tb.Fatalf("BuildEnvelopeWithOptions: %v", err)
+		}
+		return env
+	}
+
+	t.Run("FullEngine", func(t *testing.T) {
+		goOld := `package main
+
+func dispatch(a, b, c, d int) int {
+	prep := prepare(a)
+	call(
+		a, // trailing comment
+		b,
+	)
+	other(
+		c /* inline note */,
+		d,
+	)
+	return prep
+}
+`
+		goNew := `package main
+
+func dispatch(a, b, c, d int) int {
+	prep := prepare(a)
+	call(
+		a,
+		b,
+	)
+	other(
+		c,
+		d,
+	)
+	return prep
+}
+`
+
+		t.Run("GoDeleteComments", func(t *testing.T) {
+			env := runPipeline(t, goOld, goNew, "main.go")
+			wantLeft := `package main
+
+func dispatch(a, b, c, d int) int {
+	prep := prepare(a)
+	call(
+		a, <del>// trailing comment</del>
+		b,
+	)
+	other(
+		c <del>/* inline note */</del>,
+		d,
+	)
+	return prep
+}
+`
+			testutil.AssertTagged(t, goOld, toTestSpans(env.LeftHighlights), wantLeft)
+			testutil.AssertTagged(t, goNew, toTestSpans(env.RightHighlights), goNew)
+		})
+
+		t.Run("GoInsertComments", func(t *testing.T) {
+			env := runPipeline(t, goNew, goOld, "main.go")
+			wantRight := `package main
+
+func dispatch(a, b, c, d int) int {
+	prep := prepare(a)
+	call(
+		a, <ins>// trailing comment</ins>
+		b,
+	)
+	other(
+		c <ins>/* inline note */</ins>,
+		d,
+	)
+	return prep
+}
+`
+			testutil.AssertTagged(t, goNew, toTestSpans(env.LeftHighlights), goNew)
+			testutil.AssertTagged(t, goOld, toTestSpans(env.RightHighlights), wantRight)
+		})
+
+		t.Run("RustDeleteComments", func(t *testing.T) {
+			rsOld := `fn dispatch(x: i32, a: i32, b: i32) -> i32 {
+    let val = call(
+        a, //! inner doc
+        b,
+    );
+    match x {
+        1 /* note */ => val,
+        _ => b,
+    }
+}
+`
+			rsNew := `fn dispatch(x: i32, a: i32, b: i32) -> i32 {
+    let val = call(
+        a,
+        b,
+    );
+    match x {
+        1 => val,
+        _ => b,
+    }
+}
+`
+			env := runPipeline(t, rsOld, rsNew, "main.rs")
+			wantLeft := `fn dispatch(x: i32, a: i32, b: i32) -> i32 {
+    let val = call(
+        a, <del>//! inner doc</del>
+        b,
+    );
+    match x {
+        1 <del>/* note */</del> => val,
+        _ => b,
+    }
+}
+`
+			testutil.AssertTagged(t, rsOld, toTestSpans(env.LeftHighlights), wantLeft)
+			testutil.AssertTagged(t, rsNew, toTestSpans(env.RightHighlights), rsNew)
+		})
+	})
+}
