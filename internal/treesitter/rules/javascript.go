@@ -180,6 +180,8 @@ var javascriptRules = &Rules{
 		"lexical_declaration",
 		"using_declaration",
 		"field_definition",
+		"assignment_pattern",
+		"object_assignment_pattern",
 	},
 	Imports: []string{
 		"import_statement",
@@ -252,6 +254,8 @@ var javascriptRules = &Rules{
 		"variable_declaration",
 		"lexical_declaration",
 		"using_declaration",
+		"assignment_pattern",
+		"object_assignment_pattern",
 	},
 	Declarators: []string{
 		"variable_declarator",

@@ -183,7 +183,8 @@ func TopDown(
 						r2 := rulesFor(t2)
 						trivDecl1 := trivialLocalDeclAncestor(t1, r)
 						trivDecl2 := trivialLocalDeclAncestor(t2, r2)
-						if effectiveHeight <= 2 || trivDecl1 != nil || trivDecl2 != nil || declarationHeader(t1, r) != nil || !hasIdentifier(t1, r) {
+						hasIdent := hasIdentifier(t1, r)
+						if effectiveHeight <= 2 || trivDecl1 != nil || trivDecl2 != nil || declarationHeader(t1, r) != nil || !hasIdent {
 							var s1, s2 string
 							if trivDecl1 != nil || trivDecl2 != nil {
 								s1 = getScopeName(scopeAnchorNode(cmp.Or(trivDecl1, t1), r))
@@ -195,6 +196,9 @@ func TopDown(
 							if s1 != "" && s2 != "" && s1 != s2 {
 								continue
 							}
+						}
+						if !hasIdent && (effectiveHeight <= 2 || (r != nil && r.IsType(t1.Type))) && hasMismatchedNonContainerDecl(t1, t2, r, r2) {
+							continue
 						}
 
 						if isCrossStatementDredging(t1, t2, m, part, r) {
@@ -1111,6 +1115,38 @@ func isDeclarationOrClosure(nodeType string, r *rules.Rules) bool {
 		return r.IsDeclaration(nodeType) || r.IsClosure(nodeType)
 	}
 	return rules.IsDeclaration(nodeType) || rules.IsClosure(nodeType)
+}
+
+func enclosingNonContainerDecl(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil {
+		return nil
+	}
+	for curr := n.Parent; curr != nil; curr = curr.Parent {
+		isBlock := (r != nil && r.IsBlock(curr.Type)) || (r == nil && rules.IsBlock(curr.Type))
+		isContainer := (r != nil && (r.IsContainerDeclaration(curr.Type) || r.IsClosure(curr.Type))) ||
+			(r == nil && (rules.IsContainerDeclaration(curr.Type) || rules.IsClosure(curr.Type)))
+		if isBlock || isContainer {
+			return nil
+		}
+		isDecl := (r != nil && r.IsDeclaration(curr.Type)) || (r == nil && rules.IsDeclaration(curr.Type))
+		if isDecl {
+			return curr
+		}
+	}
+	return nil
+}
+
+// hasMismatchedNonContainerDecl stops small identifier-less boilerplate subtrees
+// (such as `= null` or `const`) from matching across differently named parameters or locals of the same type.
+func hasMismatchedNonContainerDecl(t1, t2 *treesitter.ASTNode, r1, r2 *rules.Rules) bool {
+	d1 := enclosingNonContainerDecl(t1, r1)
+	d2 := enclosingNonContainerDecl(t2, r2)
+	if d1 == nil || d2 == nil || !TypesMatch(d1.Type, d2.Type, cmp.Or(r1, r2)) {
+		return false
+	}
+	n1 := getDeclarationName(d1)
+	n2 := getDeclarationName(d2)
+	return n1 != "" && n2 != "" && n1 != n2
 }
 
 // getEnclosingDriftScope returns the nearest enclosing declaration or closure so we

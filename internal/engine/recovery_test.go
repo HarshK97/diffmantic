@@ -5650,3 +5650,100 @@ func TestJSXClosingTagNameNotStolen(t *testing.T) {
 		}
 	})
 }
+
+func TestAssignmentPattern_DefaultParameterGuard(t *testing.T) {
+	srcJS := `function request(
+    cookies = null,
+    auth = null,
+    proxies = null,
+    timeout = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects = false,
+    trust_env = true,
+) {
+    return {};
+}
+`
+	dstJS := `function request(
+    cookies = null,
+    auth = null,
+    timeout = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects = false,
+    ssl_context = null,
+    trust_env = true,
+) {
+    return {};
+}
+`
+	t.Run("FullEngine_JavaScript", func(t *testing.T) {
+		srcBytes, dstBytes := []byte(srcJS), []byte(dstJS)
+		srcAST := parseCleanTestAST(t, srcJS, "a.js")
+		dstAST := parseCleanTestAST(t, dstJS, "b.js")
+		r := rules.Get(srcAST.GetLanguage())
+
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		assertMappedDecls(t, srcAST, dstAST, mr.Mappings.Src(), r, []string{"request", "cookies", "auth", "timeout", "follow_redirects", "trust_env"})
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "return {};", "return {};")
+
+		testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), "proxies = null")
+		testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), "proxies")
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), "ssl_context = null")
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), "ssl_context")
+	})
+
+	t.Run("FullEngine_JavaScript_RenamedSameDefault", func(t *testing.T) {
+		src := `function request(timeout = DEFAULT_TIMEOUT_CONFIG) { return timeout; }`
+		dst := `function request(timeoutMs = DEFAULT_TIMEOUT_CONFIG) { return timeoutMs; }`
+		srcBytes, dstBytes := []byte(src), []byte(dst)
+		srcAST := parseCleanTestAST(t, src, "a.js")
+		dstAST := parseCleanTestAST(t, dst, "b.js")
+		r := rules.Get(srcAST.GetLanguage())
+
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		s := findTestDecl(t, srcAST, "timeout", r)
+		d := findTestDecl(t, dstAST, "timeoutMs", r)
+		if got := mr.Mappings.Src()[s]; got != d {
+			t.Fatalf("expected renamed default param timeout -> timeoutMs, got %v (L%d)", got, nodeStartLine(got))
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "DEFAULT_TIMEOUT_CONFIG", "DEFAULT_TIMEOUT_CONFIG")
+	})
+
+	for _, tc := range []struct {
+		name     string
+		ext      string
+		src, dst string
+	}{
+		{
+			name: "FullEngine_JSObjectDestructuring",
+			ext:  ".js",
+			src:  "const {\n    cookies = null,\n    auth = null,\n    proxies = null,\n    timeout = DEFAULT_TIMEOUT,\n    trust_env = true,\n} = opts;\n",
+			dst:  "const {\n    cookies = null,\n    auth = null,\n    timeout = DEFAULT_TIMEOUT,\n    ssl_context = null,\n    trust_env = true,\n} = opts;\n",
+		},
+		{
+			name: "FullEngine_TSArrayDestructuring",
+			ext:  ".ts",
+			src:  "const [\n    cookies = null,\n    auth = null,\n    proxies = null,\n    timeout = DEFAULT_TIMEOUT,\n] = arr;\n",
+			dst:  "const [\n    cookies = null,\n    auth = null,\n    timeout = DEFAULT_TIMEOUT,\n    ssl_context = null,\n] = arr;\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)
+			srcAST := parseCleanTestAST(t, tc.src, "a"+tc.ext)
+			dstAST := parseCleanTestAST(t, tc.dst, "b"+tc.ext)
+			r := rules.Get(srcAST.GetLanguage())
+
+			mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			assertMappedDecls(t, srcAST, dstAST, mr.Mappings.Src(), r, []string{"cookies", "auth", "timeout"})
+			testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), "proxies = null")
+			testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), "ssl_context = null")
+		})
+	}
+}
