@@ -101,6 +101,10 @@ func RecoverGlueAnchors(m *Mapping) {
 		op1 := findOperatorGlue(p1, r)
 		op2 := findOperatorGlue(p2, r)
 		if op1 != nil && op2 != nil && op1.Label == op2.Label && lineDist <= 10 {
+			// Don't let a shared '=' (like a default value) pair unrelated declarations.
+			if (isDeclarationLike(p1.Type, r) || isDeclarationLike(p2.Type, r)) && !canMatchDeclarations(p1, p2, m, r) {
+				continue
+			}
 			if (c1.StartByte < op1.StartByte) != (c2.StartByte < op2.StartByte) {
 				continue
 			}
@@ -680,4 +684,10 @@ func hasMatchingOppositeOperand(p1, p2, op1, op2 *treesitter.ASTNode, c1Left boo
 		}
 	}
 	return false
+}
+
+func isDeclarationLike(nodeType string, r *rules.Rules) bool {
+	return matchRule(r, nodeType, (*rules.Rules).IsDeclaration, rules.IsDeclaration) ||
+		matchRule(r, nodeType, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration) ||
+		matchRule(r, nodeType, (*rules.Rules).IsImport, rules.IsImport)
 }
