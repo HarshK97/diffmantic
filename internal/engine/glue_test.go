@@ -1545,3 +1545,89 @@ func nodeStartLine(n *treesitter.ASTNode) int {
 	}
 	return int(n.StartRow) + 1
 }
+
+func TestRecoverGlueAnchors_DefaultParameterDeclarationGuard(t *testing.T) {
+	findParamDecl := func(t *testing.T, root *treesitter.ASTNode, src []byte, name string, r *rules.Rules) *treesitter.ASTNode {
+		t.Helper()
+		for _, n := range root.PostOrder() {
+			if r.IsDeclaration(n.Type) && getDeclarationName(n) == name {
+				return n
+			}
+		}
+		t.Fatalf("declaration %q not found in:\n%s", name, src)
+		return nil
+	}
+
+	parseClean := func(t *testing.T, src, filename string) *treesitter.ASTNode {
+		t.Helper()
+		ast, err := treesitter.Parse([]byte(src), filename)
+		if err != nil {
+			t.Fatalf("parse %s: %v", filename, err)
+		}
+		if ast.HasError || ast.ParseErrorCount != 0 {
+			t.Fatalf("unexpected parse errors in %s: %d", filename, ast.ParseErrorCount)
+		}
+		return ast
+	}
+
+	t.Run("FullEngine_Python_TypedDefaultParameter", func(t *testing.T) {
+		src := `def request(
+    cookies: CookieTypes | None = None,
+    auth: AuthTypes | None = None,
+    proxy: ProxyTypes | None = None,
+    proxies: ProxiesTypes | None = None,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects: bool = False,
+    verify: VerifyTypes = True,
+    cert: CertTypes | None = None,
+    trust_env: bool = True,
+) -> Response:
+    pass
+`
+		dst := `def request(
+    cookies: CookieTypes | None = None,
+    auth: AuthTypes | None = None,
+    proxy: ProxyTypes | None = None,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects: bool = False,
+    ssl_context: ssl.SSLContext | None = None,
+    trust_env: bool = True,
+    verify: typing.Any = None,
+    cert: typing.Any = None,
+) -> Response:
+    pass
+`
+		srcBytes, dstBytes := []byte(src), []byte(dst)
+		srcAST := parseClean(t, src, "test.py")
+		dstAST := parseClean(t, dst, "test.py")
+		r := rules.Get("python")
+
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+
+		for _, name := range []string{"request", "cookies", "auth", "proxy", "timeout", "follow_redirects", "verify", "cert", "trust_env"} {
+			s := findParamDecl(t, srcAST, srcBytes, name, r)
+			d := findParamDecl(t, dstAST, dstBytes, name, r)
+			if got := mr.Mappings.Src()[s]; got != d {
+				t.Errorf("expected %q decl mapped to dst %q (L%d), got %v (L%d)", name, name, nodeStartLine(d), got, nodeStartLine(got))
+			}
+		}
+
+		srcProxies := findParamDecl(t, srcAST, srcBytes, "proxies", r)
+		dstSSL := findParamDecl(t, dstAST, dstBytes, "ssl_context", r)
+		if got := mr.Mappings.Src()[srcProxies]; got == dstSSL {
+			t.Fatalf("unrelated typed_default_parameter proxies mapped to ssl_context")
+		}
+		op := findOperatorGlue(srcProxies, r)
+		if op == nil {
+			t.Fatal("expected '=' operator glue under proxies")
+		}
+		if mr.Mappings.Has(op) {
+			t.Fatalf("expected '=' glue under proxies to remain unmapped")
+		}
+		testutil.AssertNotMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "proxies", "ssl_context")
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "pass", "pass")
+	})
+}
