@@ -3240,3 +3240,138 @@ func TestRustStructLiteralOfClosures_NoCrossContainerSwap(t *testing.T) {
 		)
 	})
 }
+
+func TestCppQualifiedTypeParamDeclarationName(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		src := []byte(`typedef ns::Type AliasA;
+ns::Type MyClass::build(
+    ns::Type cookies = kDefault,
+    ns::Type = kDefault,
+    ns::Type req
+) {
+    return cookies;
+}
+`)
+		root := parseCleanTestAST(t, string(src), "test.cpp")
+		rl := ruleLookup{r: rules.Get("cpp")}
+
+		fn, err := testutil.FindNodeByText(root, src, "ns::Type MyClass::build", "function_definition")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := directIdentifierName(fn, rl); got != "MyClassbuild" {
+			t.Errorf("directIdentifierName(fn) = %q, want %q", got, "MyClassbuild")
+		}
+
+		for _, tc := range []struct {
+			text     string
+			nodeType string
+			want     string
+		}{
+			{text: "typedef ns::Type AliasA;", nodeType: "type_definition", want: "AliasA"},
+			{text: "ns::Type cookies = kDefault", nodeType: "optional_parameter_declaration", want: "cookies"},
+			{text: "ns::Type = kDefault", nodeType: "optional_parameter_declaration", want: ""},
+			{text: "ns::Type req", nodeType: "parameter_declaration", want: "req"},
+		} {
+			node, err := testutil.FindNodeByText(root, src, tc.text, tc.nodeType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := getDeclarationName(node); got != tc.want {
+				t.Errorf("getDeclarationName(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+			if got := directIdentifierName(node, rl); got != tc.want {
+				t.Errorf("directIdentifierName(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("FullEngine_DeleteInsertUnrelatedParams", func(t *testing.T) {
+		oldSrc := []byte("Response request(\n    ns::Type cookies = kDefaultCookies,\n    ns::Type proxies = nullptr,\n    int timeout = 1\n) {\n    return Response{};\n}\n")
+		newSrc := []byte("Response request(\n    ns::Type cookies = kDefaultCookies,\n    int timeout = 1,\n    ns::Type ssl_context = nullptr\n) {\n    return Response{};\n}\n")
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "request.cpp")
+		r := rules.Get("cpp")
+
+		assertMappedDecls(t, srcAST, dstAST, m.Src(), r, []string{"request", "cookies", "timeout"})
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "return Response{};", "return Response{};")
+
+		srcProxies, err := testutil.FindNodeByText(srcAST, oldSrc, "ns::Type proxies = nullptr", "optional_parameter_declaration")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dstSSL, err := testutil.FindNodeByText(dstAST, newSrc, "ns::Type ssl_context = nullptr", "optional_parameter_declaration")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Has(srcProxies) {
+			t.Errorf("expected src proxies decl unmapped, got mapped to %s (L%d)", m.Src()[srcProxies].Type, nodeStartLine(m.Src()[srcProxies]))
+		}
+		if m.HasDst(dstSSL) {
+			t.Errorf("expected dst ssl_context decl unmapped, got mapped from %s (L%d)", m.Dst()[dstSSL].Type, nodeStartLine(m.Dst()[dstSSL]))
+		}
+		for _, d := range srcProxies.Descendants() {
+			if dst, ok := m.Src()[d]; ok && dstSSL.Contains(dst) {
+				if len(d.Children) == 0 && r.IsSentinel(d.Label) {
+					continue
+				}
+				// TopDown currently matches the height-2 qualified_identifier type node
+				// (and its leaves) because qualified_identifier is not in C++ Types.
+				if r.IsTypeField(d.FieldName()) || (d.Parent != nil && r.IsTypeField(d.Parent.FieldName())) {
+					continue
+				}
+				t.Errorf("expected no non-type structural descendant of proxies paired with ssl_context, got %s %q -> %s %q", d.Type, d.Label, dst.Type, dst.Label)
+			}
+		}
+	})
+
+	t.Run("FullEngine_UnnamedDefaultParamUnmapped", func(t *testing.T) {
+		oldSrc := []byte("void f(ns::Alpha = kDefault, int a = 1, int b = 2, int c = 3) {}\n")
+		newSrc := []byte("void f(int a = 1, int b = 2, int c = 3, ns::Beta = kDefault) {}\n")
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "params.cpp")
+
+		srcParam, err := testutil.FindNodeByText(srcAST, oldSrc, "ns::Alpha = kDefault", "optional_parameter_declaration")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dstParam, err := testutil.FindNodeByText(dstAST, newSrc, "ns::Beta = kDefault", "optional_parameter_declaration")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Has(srcParam) {
+			t.Errorf("expected unnamed alpha param unmapped, got %s (L%d)", m.Src()[srcParam].Type, nodeStartLine(m.Src()[srcParam]))
+		}
+		if m.HasDst(dstParam) {
+			t.Errorf("expected unnamed beta param unmapped, got %s (L%d)", m.Dst()[dstParam].Type, nodeStartLine(m.Dst()[dstParam]))
+		}
+	})
+
+	t.Run("FullEngine_RenamePreserved", func(t *testing.T) {
+		oldSrc := []byte(`Response request(
+    ns::Type cookies = kDefault,
+    ns::Type proxies = kDefault,
+    int timeout = 1
+) {
+    return Response{};
+}
+`)
+		newSrc := []byte(`Response request(
+    ns::Type cookies = kDefault,
+    ns::Type proxyConfig = kDefault,
+    int timeout = 1
+) {
+    return Response{};
+}
+`)
+		srcAST, dstAST, m := runMatchForDeclTest(t, string(oldSrc), string(newSrc), "request.cpp")
+		r := rules.Get("cpp")
+
+		assertMappedDecls(t, srcAST, dstAST, m.Src(), r, []string{"request", "cookies", "timeout"})
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, m.Src(), "return Response{};", "return Response{};")
+
+		srcProxies := findTestDecl(t, srcAST, "proxies", r)
+		dstProxyCfg := findTestDecl(t, dstAST, "proxyConfig", r)
+		if got := m.Src()[srcProxies]; got != dstProxyCfg {
+			t.Fatalf("expected renamed proxies -> proxyConfig, got %v (L%d)", got, nodeStartLine(got))
+		}
+	})
+}

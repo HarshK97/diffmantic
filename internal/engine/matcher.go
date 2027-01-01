@@ -1006,7 +1006,7 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 			if txt := selectorText(child, rl.r); txt != "" {
 				return txt
 			}
-		} else if rl.isID(child.Type) && !rl.isType(child.Type) && !rl.isAssignedValue(child) {
+		} else if rl.isID(child.Type) && !rl.isType(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child) {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
@@ -1024,7 +1024,7 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 		}
 	}
 	for _, child := range n.Children {
-		if rl.isID(child.Type) && !rl.isAssignedValue(child) {
+		if rl.isID(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child) {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
@@ -1093,7 +1093,7 @@ func (l ruleLookup) isSelector(t string) bool {
 
 func (l ruleLookup) isDeclSelector(child *treesitter.ASTNode) bool {
 	return child != nil && l.isSelector(child.Type) && !l.isType(child.Type) &&
-		(l.r == nil || !l.r.IsAssignedValueField(child.FieldName()))
+		!l.isTypeField(child) && !l.isAssignedValue(child)
 }
 
 func (l ruleLookup) isWrapper(t string) bool {
@@ -1106,6 +1106,10 @@ func (l ruleLookup) isDelimitedContainer(t string) bool {
 
 func (l ruleLookup) isPair(t string) bool {
 	return matchRule(l.r, t, (*rules.Rules).IsPair, rules.IsPair)
+}
+
+func (l ruleLookup) isTypeField(n *treesitter.ASTNode) bool {
+	return n != nil && l.r != nil && l.r.IsTypeField(n.FieldName())
 }
 
 func (l ruleLookup) isAssignedValue(n *treesitter.ASTNode) bool {
@@ -1391,7 +1395,7 @@ func findDeclarations(root *treesitter.ASTNode) []*treesitter.ASTNode {
 			// Skip outer wrappers like Python's decorated_definition, since returning both the
 			// wrapper and the wrapped declaration gives matchDeclarations duplicate keys.
 			hasDirectName := slices.ContainsFunc(n.Children, func(child *treesitter.ASTNode) bool {
-				return rl.isID(child.Type) || rl.isDeclarator(child.Type) || rl.isDeclSelector(child)
+				return (rl.isID(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child)) || rl.isDeclarator(child.Type) || rl.isDeclSelector(child)
 			})
 			hasInnerDecl := !rl.isLocalVar(n.Type) && !hasDirectName && slices.ContainsFunc(n.Children, func(child *treesitter.ASTNode) bool {
 				return rl.isDecl(child.Type) && (rl.isWrapper(n.Type) || !rl.isLocalVar(child.Type))
@@ -1553,7 +1557,7 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 			if txt := selectorText(child, rl.r); txt != "" {
 				return txt
 			}
-		} else if rl.isID(child.Type) && !rl.isType(child.Type) {
+		} else if rl.isID(child.Type) && !rl.isType(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child) {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
@@ -1592,7 +1596,7 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 		}
 	}
 	for _, child := range n.Children {
-		if rl.isID(child.Type) {
+		if rl.isID(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child) {
 			if txt := identifierText(child); txt != "" {
 				return txt
 			}
@@ -1600,14 +1604,14 @@ func getDeclarationName(n *treesitter.ASTNode) string {
 	}
 	// Search non-type nested declarators (like Lua assignment_statement -> variable_list) before type wrappers (like Rust generic_type).
 	for _, child := range n.Children {
-		if !rl.isType(child.Type) && (rl.r == nil || !rl.r.IsAssignedValueField(child.FieldName())) {
+		if !rl.isType(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child) {
 			if txt := findIdentifier(child, rl, 3); txt != "" {
 				return txt
 			}
 		}
 	}
 	for _, child := range n.Children {
-		if rl.isType(child.Type) && (rl.r == nil || !rl.r.IsAssignedValueField(child.FieldName())) {
+		if rl.isType(child.Type) && !rl.isTypeField(child) && !rl.isAssignedValue(child) {
 			if txt := findIdentifier(child, rl, 3); txt != "" {
 				return txt
 			}
