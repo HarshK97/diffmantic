@@ -442,6 +442,7 @@ var cppRules = &Rules{
 		"field":         RoleMember | RolePairKey,
 		"value":         RoleAssignedValue,
 		"default_value": RoleAssignedValue,
+		"right":         RoleAssignedValue,
 		"left":          RoleAssignTarget,
 		"name":          RoleAssignTarget | RolePairKey,
 		"designator":    RolePairKey,

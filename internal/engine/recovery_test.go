@@ -5747,3 +5747,88 @@ func TestAssignmentPattern_DefaultParameterGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestCanMatchLocalVarAndAssignment_IgnoresTypeOnlyOverlap(t *testing.T) {
+	t.Run("Go_canMatchDeclarations", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			srcDecl string
+			dstDecl string
+			want    bool
+		}{
+			{name: "same_type_disjoint_name_and_rhs", srcDecl: "var proxies ns.Type = foo", dstDecl: "var sslContext ns.Type = bar", want: false},
+			{name: "same_type_same_rhs", srcDecl: "var a ns.Type = load()", dstDecl: "var b ns.Type = load()", want: true},
+			{name: "same_type_word_overlap", srcDecl: "var proxies ns.Type = foo", dstDecl: "var serverProxies ns.Type = bar", want: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				src := "package p\nfunc f() {\n\t" + tc.srcDecl + "\n}\n"
+				dst := "package p\nfunc f() {\n\t" + tc.dstDecl + "\n}\n"
+				srcAST := parseCleanTestAST(t, src, "a.go")
+				dstAST := parseCleanTestAST(t, dst, "b.go")
+				r := rules.Get(srcAST.GetLanguage())
+				s, err := testutil.FindNodeByText(srcAST, []byte(src), tc.srcDecl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d, err := testutil.FindNodeByText(dstAST, []byte(dst), tc.dstDecl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := canMatchDeclarations(s, d, nil, r); got != tc.want {
+					t.Errorf("canMatchDeclarations(%q, %q) = %v, want %v", tc.srcDecl, tc.dstDecl, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("Python_canMatchAssignments", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			srcStmt string
+			dstStmt string
+			want    bool
+		}{
+			{name: "same_type_disjoint_name_and_rhs", srcStmt: "proxies: ns.Type = foo", dstStmt: "ssl_context: ns.Type = bar", want: false},
+			{name: "same_type_same_rhs", srcStmt: "a: ns.Type = load()", dstStmt: "b: ns.Type = load()", want: true},
+			{name: "same_type_word_overlap", srcStmt: "proxies: ns.Type = foo", dstStmt: "server_proxies: ns.Type = bar", want: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				src := "def f():\n    " + tc.srcStmt + "\n"
+				dst := "def f():\n    " + tc.dstStmt + "\n"
+				srcAST := parseCleanTestAST(t, src, "a.py")
+				dstAST := parseCleanTestAST(t, dst, "b.py")
+				r := rules.Get(srcAST.GetLanguage())
+				s, err := testutil.FindNodeByText(srcAST, []byte(src), tc.srcStmt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d, err := testutil.FindNodeByText(dstAST, []byte(dst), tc.dstStmt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := canMatchAssignments(s, d, r); got != tc.want {
+					t.Errorf("canMatchAssignments(%q, %q) = %v, want %v", tc.srcStmt, tc.dstStmt, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("Java_rightFieldKeepsRHSType", func(t *testing.T) {
+		src := "class C { void f() { a = new MyWidget(1); } }\n"
+		dst := "class C { void f() { b = new MyWidget(2); } }\n"
+		srcAST := parseCleanTestAST(t, src, "a.java")
+		dstAST := parseCleanTestAST(t, dst, "b.java")
+		r := rules.Get(srcAST.GetLanguage())
+		s, err := testutil.FindNodeByText(srcAST, []byte(src), "a = new MyWidget(1)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := testutil.FindNodeByText(dstAST, []byte(dst), "b = new MyWidget(2)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !canMatchAssignments(s, d, r) {
+			t.Errorf("canMatchAssignments returned false for Java RHS new MyWidget")
+		}
+	})
+}

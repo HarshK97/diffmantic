@@ -1121,14 +1121,10 @@ func extractCalleeAndReceiver(n *treesitter.ASTNode, r *rules.Rules) (callee str
 	return target.Label, ""
 }
 
-func substantiveLeafSimilarity(a, b *treesitter.ASTNode, r *rules.Rules) float64 {
-	if a == nil || b == nil {
-		return 0.0
-	}
-	l1, l2 := a.LeafLabels(), b.LeafLabels()
+func leafDice(l1, l2 map[string]int, include func(string) bool) float64 {
 	intersection, total1, total2 := 0, 0, 0
 	for label, count1 := range l1 {
-		if !isSubstantiveLeaf(label, r) {
+		if include != nil && !include(label) {
 			continue
 		}
 		total1 += count1
@@ -1137,7 +1133,7 @@ func substantiveLeafSimilarity(a, b *treesitter.ASTNode, r *rules.Rules) float64
 		}
 	}
 	for label, count2 := range l2 {
-		if isSubstantiveLeaf(label, r) {
+		if include == nil || include(label) {
 			total2 += count2
 		}
 	}
@@ -1145,6 +1141,50 @@ func substantiveLeafSimilarity(a, b *treesitter.ASTNode, r *rules.Rules) float64
 		return 0.0
 	}
 	return 2.0 * float64(intersection) / float64(total1+total2)
+}
+
+func substantiveLeafSimilarity(a, b *treesitter.ASTNode, r *rules.Rules) float64 {
+	if a == nil || b == nil {
+		return 0.0
+	}
+	return leafDice(a.LeafLabels(), b.LeafLabels(), func(label string) bool {
+		return isSubstantiveLeaf(label, r)
+	})
+}
+
+// substantiveLeafSimilarityExcludingTypes skips type annotations outside RHS
+// expressions so renamed variables don't pair on type alone.
+func substantiveLeafSimilarityExcludingTypes(a, b *treesitter.ASTNode, r *rules.Rules) float64 {
+	if a == nil || b == nil {
+		return 0.0
+	}
+	l1 := make(map[string]int)
+	l2 := make(map[string]int)
+	var collect func(n *treesitter.ASTNode, inValue bool, out map[string]int)
+	collect = func(n *treesitter.ASTNode, inValue bool, out map[string]int) {
+		if n == nil {
+			return
+		}
+		fld := n.FieldName()
+		if r != nil && !inValue && r.IsTypeField(fld) {
+			return
+		}
+		if r != nil && r.IsAssignedValueField(fld) {
+			inValue = true
+		}
+		if len(n.Children) == 0 {
+			if isSubstantiveLeaf(n.Label, r) {
+				out[n.Label]++
+			}
+			return
+		}
+		for _, ch := range n.Children {
+			collect(ch, inValue, out)
+		}
+	}
+	collect(a, false, l1)
+	collect(b, false, l2)
+	return leafDice(l1, l2, nil)
 }
 
 func isAssignmentStatement(n *treesitter.ASTNode, r *rules.Rules) bool {
@@ -1167,8 +1207,36 @@ func isAssignmentStatement(n *treesitter.ASTNode, r *rules.Rules) bool {
 	return isStmt && len(n.Children) == 1 && isAssign(n.Children[0].Type)
 }
 
+func hasSubstantiveTargetOverlap(lhs1, lhs2 []string, r *rules.Rules) bool {
+	type targetEntry struct {
+		name  string
+		words []string
+	}
+	var targets2 []targetEntry
+	for _, name2 := range lhs2 {
+		if isSubstantiveLeaf(name2, r) {
+			targets2 = append(targets2, targetEntry{name: name2, words: splitIdentifierWords(name2)})
+		}
+	}
+	if len(targets2) == 0 {
+		return false
+	}
+	for _, name1 := range lhs1 {
+		if !isSubstantiveLeaf(name1, r) {
+			continue
+		}
+		words1 := splitIdentifierWords(name1)
+		for _, t2 := range targets2 {
+			if name1 == t2.name || identifierWordOverlap(words1, t2.words) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // canMatchAssignments keeps two unrelated assignments from pairing up unless
-// their LHS targets share a word or at least 30% of their substantive tokens match.
+// their LHS targets share a word or at least 30% of their substantive non-type tokens match.
 func canMatchAssignments(src, dst *treesitter.ASTNode, r *rules.Rules) bool {
 	if src == nil || dst == nil {
 		return false
@@ -1176,23 +1244,10 @@ func canMatchAssignments(src, dst *treesitter.ASTNode, r *rules.Rules) bool {
 	if r == nil {
 		r = cmp.Or(rulesFor(src), rulesFor(dst))
 	}
-	lhs1 := getAssignmentTargetNames(src, r)
-	lhs2 := getAssignmentTargetNames(dst, r)
-	for _, name1 := range lhs1 {
-		if !isSubstantiveLeaf(name1, r) {
-			continue
-		}
-		words1 := splitIdentifierWords(name1)
-		for _, name2 := range lhs2 {
-			if !isSubstantiveLeaf(name2, r) {
-				continue
-			}
-			if name1 == name2 || identifierWordOverlap(words1, splitIdentifierWords(name2)) > 0 {
-				return true
-			}
-		}
+	if hasSubstantiveTargetOverlap(getAssignmentTargetNames(src, r), getAssignmentTargetNames(dst, r), r) {
+		return true
 	}
-	return substantiveLeafSimilarity(src, dst, r) >= 0.30
+	return substantiveLeafSimilarityExcludingTypes(src, dst, r) >= 0.30
 }
 
 func isSubstantiveLeaf(label string, r *rules.Rules) bool {
