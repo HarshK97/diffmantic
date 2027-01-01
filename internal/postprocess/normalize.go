@@ -802,8 +802,17 @@ func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mappin
 	if src == nil || dst == nil || ms == nil || r == nil {
 		return false
 	}
-	srcTargets := assignmentTargetNodes(src, r)
-	dstTargets := assignmentTargetNodes(dst, r)
+	srcNode := unwrapDeclOrAssign(src, r)
+	dstNode := unwrapDeclOrAssign(dst, r)
+	// When one side is a declarator with an assigned value and its partner is the same
+	// declarator kind with the initializer deleted, unwrap the partner so we still demote.
+	if srcNode != nil && dstNode == nil && r.IsDeclarator(srcNode.Type) && dst.Type == srcNode.Type {
+		dstNode = dst
+	} else if dstNode != nil && srcNode == nil && r.IsDeclarator(dstNode.Type) && src.Type == dstNode.Type {
+		srcNode = src
+	}
+	srcTargets := assignmentTargetNodes(srcNode, r)
+	dstTargets := assignmentTargetNodes(dstNode, r)
 	if len(srcTargets) == 0 || len(dstTargets) == 0 {
 		return false
 	}
@@ -819,8 +828,8 @@ func isRenamedVarWithoutMovedRHS(src, dst *treesitter.ASTNode, ms *engine.Mappin
 			break
 		}
 	}
-	srcVals := assignedValueNodes(unwrapDeclOrAssign(src, r), r)
-	dstVals := assignedValueNodes(unwrapDeclOrAssign(dst, r), r)
+	srcVals := assignedValueNodes(srcNode, r)
+	dstVals := assignedValueNodes(dstNode, r)
 	if len(srcVals) == 0 || len(dstVals) == 0 {
 		return !sameTarget
 	}
@@ -883,6 +892,9 @@ func unwrapDeclOrAssign(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNo
 	if r.IsAssignment(n.Type) || r.IsLocalVarDeclaration(n.Type) {
 		return n
 	}
+	if r.IsDeclarator(n.Type) && len(assignedValueNodes(n, r)) > 0 {
+		return n
+	}
 	if len(n.Children) == 1 {
 		child := n.Children[0]
 		if r.IsAssignment(child.Type) || r.IsLocalVarDeclaration(child.Type) {
@@ -892,11 +904,11 @@ func unwrapDeclOrAssign(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNo
 	return nil
 }
 
-// assignmentTargetNodes extracts LHS target identifier nodes of an assignment or local
-// variable declaration, skipping type annotations and assigned RHS values.
+// assignmentTargetNodes extracts LHS target identifier nodes of an unwrapped assignment,
+// local variable declaration, or declarator with an assigned value, skipping type annotations
+// and assigned RHS values.
 func assignmentTargetNodes(n *treesitter.ASTNode, r *rules.Rules) []*treesitter.ASTNode {
-	n = unwrapDeclOrAssign(n, r)
-	if n == nil {
+	if n == nil || r == nil {
 		return nil
 	}
 

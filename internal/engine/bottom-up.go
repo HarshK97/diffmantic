@@ -2516,56 +2516,57 @@ func getAssignmentTargetNames(n *treesitter.ASTNode, r *rules.Rules) []string {
 		}
 		return nil
 	}
+	var collectTargets func(*treesitter.ASTNode, *[]string)
+	collectTargets = func(node *treesitter.ASTNode, out *[]string) {
+		if node == nil {
+			return
+		}
+		// Skip type annotations, RHS values, and nested parameter declarations inside declarators.
+		if r != nil && (r.IsTypeField(node.FieldName()) || r.IsAssignedValueField(node.FieldName()) ||
+			(r.IsDeclaration(node.Type) && !r.IsLocalVarDeclaration(node.Type) && !r.IsDeclarator(node.Type))) {
+			return
+		}
+		isID := (r != nil && r.IsIdentifier(node.Type)) || (r == nil && rules.IsIdentifier(node.Type))
+		if isID && node.Label != "" {
+			*out = append(*out, node.Label)
+		}
+		for _, ch := range node.Children {
+			collectTargets(ch, out)
+		}
+	}
+
 	var targetNames []string
 	for _, child := range n.Children {
 		fld := child.FieldName()
 		if fld != "" && r != nil && r.IsAssignTargetField(fld) {
-			for _, desc := range child.PreOrder() {
-				if r.IsIdentifier(desc.Type) && desc.Label != "" {
-					targetNames = append(targetNames, desc.Label)
-				}
-			}
+			collectTargets(child, &targetNames)
 		}
 	}
 	if len(targetNames) > 0 {
 		return targetNames
 	}
-	opIdx := slices.IndexFunc(n.Children, func(child *treesitter.ASTNode) bool {
+	if opIdx := slices.IndexFunc(n.Children, func(child *treesitter.ASTNode) bool {
 		return isOperatorGlue(child, r)
-	})
-	if opIdx >= 0 {
-		var names []string
+	}); opIdx >= 0 {
 		for _, child := range n.Children[:opIdx] {
-			for _, desc := range child.PreOrder() {
-				isID := (r != nil && r.IsIdentifier(desc.Type)) || (r == nil && rules.IsIdentifier(desc.Type))
-				if isID && desc.Label != "" {
-					names = append(names, desc.Label)
-				}
-			}
+			collectTargets(child, &targetNames)
 		}
-		if len(names) > 0 {
-			return names
+		if len(targetNames) > 0 {
+			return targetNames
 		}
 	}
 	// Look inside declarators when `=` lives on an inner node (like init_declarator in C or var_spec in Go).
-	var names []string
 	for _, child := range n.Children {
-		opChildIdx := slices.IndexFunc(child.Children, func(gc *treesitter.ASTNode) bool {
+		if opChildIdx := slices.IndexFunc(child.Children, func(gc *treesitter.ASTNode) bool {
 			return isOperatorGlue(gc, r)
-		})
-		if opChildIdx >= 0 {
+		}); opChildIdx >= 0 {
 			for _, gc := range child.Children[:opChildIdx] {
-				for _, desc := range gc.PreOrder() {
-					isID := (r != nil && r.IsIdentifier(desc.Type)) || (r == nil && rules.IsIdentifier(desc.Type))
-					if isID && desc.Label != "" {
-						names = append(names, desc.Label)
-					}
-				}
+				collectTargets(gc, &targetNames)
 			}
 		}
 	}
-	if len(names) > 0 {
-		return names
+	if len(targetNames) > 0 {
+		return targetNames
 	}
 	return nil
 }
