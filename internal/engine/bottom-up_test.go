@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -7684,5 +7685,105 @@ func TestBottomUp_UnmatchedCallAssignmentMismatch(t *testing.T) {
 			"file_bytes[line_index[line]]",
 			"return line_merged;",
 		)
+	})
+}
+
+func TestGetAssignmentTargetNames_SkipsTypeAnnotations(t *testing.T) {
+	t.Run("Unit", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			file string
+			src  string
+			find string
+			want []string
+		}{
+			{
+				name: "zig_qualified_type",
+				file: "test.zig",
+				src:  "fn f() void {\n    const proxies: ns.Type = default_proxies;\n}\n",
+				find: "const proxies: ns.Type = default_proxies;",
+				want: []string{"proxies"},
+			},
+			{
+				name: "go_var_decl_qualified_type",
+				file: "test.go",
+				src:  "package p\nfunc f() {\n    var proxies pkg.Type = defaultProxies\n}\n",
+				find: "var proxies pkg.Type = defaultProxies",
+				want: []string{"proxies"},
+			},
+			{
+				name: "ts_lexical_decl_qualified_type",
+				file: "test.ts",
+				src:  "function f() {\n    const proxies: ns.Type = defaultProxies;\n}\n",
+				find: "const proxies: ns.Type = defaultProxies;",
+				want: []string{"proxies"},
+			},
+			{
+				name: "rust_struct_pattern_nested_type",
+				file: "test.rs",
+				src:  "fn f() {\n    let ns::Type { a } = x;\n}\n",
+				find: "let ns::Type { a } = x;",
+				want: []string{"a"},
+			},
+			{
+				name: "cpp_func_ptr_param_decl",
+				file: "test.cpp",
+				src:  "void f() {\n    void (*handler_a)(ns::Type arg) = fn_a;\n}\n",
+				find: "void (*handler_a)(ns::Type arg) = fn_a;",
+				want: []string{"handler_a"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root := parseCleanTestAST(t, tc.src, tc.file)
+				r := rules.Get(root.GetLanguage())
+				var node *treesitter.ASTNode
+				for _, n := range root.PreOrder() {
+					if r.IsLocalVarDeclaration(n.Type) {
+						node = n
+						break
+					}
+				}
+				if node == nil {
+					t.Fatalf("no local var declaration found for %q", tc.find)
+				}
+				got := getAssignmentTargetNames(node, r)
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("getAssignmentTargetNames(%q) = %v, want %v", tc.find, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("FullEngine_ZigNoFalsePairing", func(t *testing.T) {
+		oldSrc := []byte(`fn request() Response {
+    const cookies: ns.Type = default_cookies;
+    const proxies: ns.Type = default_proxies;
+    const timeout: i32 = 1;
+    _ = .{ cookies, proxies, timeout };
+    return Response{};
+}
+`)
+		newSrc := []byte(`fn request() Response {
+    const cookies: ns.Type = default_cookies;
+    const timeout: i32 = 1;
+    const ssl_context: ns.Type = default_ssl;
+    _ = .{ cookies, timeout, ssl_context };
+    return Response{};
+}
+`)
+		srcAST := parseCleanTestAST(t, string(oldSrc), "request.zig")
+		dstAST := parseCleanTestAST(t, string(newSrc), "request.zig")
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil mappings")
+		}
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"const cookies: ns.Type = default_cookies;", "const cookies: ns.Type = default_cookies;")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"const timeout: i32 = 1;", "const timeout: i32 = 1;")
+		testutil.AssertUnmappedText(t, srcAST, oldSrc, mr.Mappings.Src(),
+			"const proxies: ns.Type = default_proxies;")
+		testutil.AssertUnmappedText(t, dstAST, newSrc, mr.Mappings.Dst(),
+			"const ssl_context: ns.Type = default_ssl;")
 	})
 }

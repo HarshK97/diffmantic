@@ -2733,6 +2733,48 @@ fn fn2() {
 			}
 		})
 
+		t.Run("TypeScript_AsymmetricDeletedRHS_DemotesDeclaratorMove", func(t *testing.T) {
+			src := []byte(`function processItems(items: string[]) {
+    let alpha: Array<Config> = loadConfig(items);
+    step1();
+    step2();
+    step3();
+    useCfg(alpha);
+}
+`)
+			dst := []byte(`function processItems(items: string[]) {
+    step1();
+    step2();
+    step3();
+    let beta: Array<Config>;
+    useCfg(beta);
+}
+`)
+			srcAST, err := treesitter.Parse(src, "old.ts")
+			if err != nil || srcAST.HasError || srcAST.ParseErrorCount > 0 {
+				t.Fatalf("parse src: %v (err=%d)", err, srcAST.ParseErrorCount)
+			}
+			dstAST, err := treesitter.Parse(dst, "new.ts")
+			if err != nil || dstAST.HasError || dstAST.ParseErrorCount > 0 {
+				t.Fatalf("parse dst: %v (err=%d)", err, dstAST.ParseErrorCount)
+			}
+
+			part := engine.NewLinePartition(src, dst)
+			mr := engine.Match(srcAST, dstAST, src, dst, part)
+			es := actions.GenerateEditScript(srcAST, dstAST, mr.Mappings)
+			normalized := Run(es, mr.Mappings, srcAST, dstAST)
+
+			testutil.AssertUnmappedText(t, srcAST, src, mr.Mappings.Src(),
+				"let alpha: Array<Config> = loadConfig(items);", "lexical_declaration")
+			testutil.AssertUnmappedText(t, dstAST, dst, mr.Mappings.Dst(),
+				"let beta: Array<Config>;", "lexical_declaration")
+			for _, a := range normalized.Actions() {
+				if a.Type == actions.Move {
+					t.Fatalf("expected no Move actions when renamed variable_declarator RHS was deleted, got %+v", a)
+				}
+			}
+		})
+
 		t.Run("Python_AnnotatedAssignDeletedRHS_DemotesHeaderMove", func(t *testing.T) {
 			src := []byte(`def process(items: list[str]):
     alpha: list[Config] = load_config(items)
