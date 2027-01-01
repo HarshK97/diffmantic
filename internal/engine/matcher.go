@@ -1036,7 +1036,7 @@ func directIdentifierName(n *treesitter.ASTNode, rl ruleLookup) string {
 // findIdentifier returns the first identifier inside node up to depth levels
 // deep, skipping blocks, delimited containers, and nested declarations.
 func findIdentifier(node *treesitter.ASTNode, rl ruleLookup, depth int) string {
-	if node == nil || depth <= 0 || rl.isSkip(node) {
+	if node == nil || depth <= 0 || rl.isSkip(node) || rl.isTypeField(node) || rl.isAssignedValue(node) {
 		return ""
 	}
 	if rl.isID(node.Type) {
@@ -1419,6 +1419,9 @@ func findDeclarations(root *treesitter.ASTNode) []*treesitter.ASTNode {
 			}
 		}
 		for _, child := range n.Children {
+			if rl.isLocalVar(n.Type) && rl.isTypeField(child) {
+				continue
+			}
 			traverse(child)
 		}
 	}
@@ -1751,14 +1754,13 @@ func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rul
 		return false
 	}
 
-	// Require renamed local vars to share a type, word token, or expression
-	// so nearby inserted/deleted statements don't steal them.
+	// Require renamed local vars to share an identifier word or substantive
+	// non-type tokens so sharing a type alone doesn't pair unrelated bindings.
 	isLocalVar := (r != nil && (r.IsLocalVarDeclaration(src.Type) || r.IsLocalVarDeclaration(dst.Type))) ||
 		(r == nil && (rules.IsLocalVarDeclaration(src.Type) || rules.IsLocalVarDeclaration(dst.Type)))
 	if isLocalVar {
-		return hasSameFieldType(src, dst, r) ||
-			identifierWordOverlap(splitIdentifierWords(name1), splitIdentifierWords(name2)) > 0 ||
-			substantiveLeafSimilarity(src, dst, r) >= 0.30
+		return identifierWordOverlap(splitIdentifierWords(name1), splitIdentifierWords(name2)) > 0 ||
+			substantiveLeafSimilarityExcludingTypes(src, dst, r) >= 0.30
 	}
 
 	// Imports with different names only match if they share an import path segment.

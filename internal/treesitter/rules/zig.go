@@ -316,6 +316,7 @@ var zigRules = &Rules{
 		"object":   RoleReceiver,
 		"member":   RoleMember,
 		"left":     RoleAssignTarget,
+		"right":    RoleAssignedValue,
 		"name":     RoleAssignTarget | RolePairKey,
 		"type":     RoleType,
 	},

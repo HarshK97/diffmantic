@@ -4200,3 +4200,242 @@ func TestTopDown_BoilerplateInsideDifferentDeclarations(t *testing.T) {
 		}
 	})
 }
+
+func TestLocalVar_SameTypeUnrelatedPairing(t *testing.T) {
+	cases := []struct {
+		name        string
+		ext         string
+		src, dst    string
+		cookiesText string
+		timeoutText string
+		proxiesText string
+		sslText     string
+	}{
+		{
+			name: "FullEngine_GoVar",
+			ext:  ".go",
+			src: `package p
+
+func request() Response {
+	var cookies ns.Type = defaultCookies
+	var proxies ns.Type = foo
+	var timeout int = 1
+	use(cookies, proxies, timeout)
+	return Response{}
+}
+`,
+			dst: `package p
+
+func request() Response {
+	var cookies ns.Type = defaultCookies
+	var timeout int = 1
+	var sslContext ns.Type = bar
+	use(cookies, timeout, sslContext)
+	return Response{}
+}
+`,
+			cookiesText: "var cookies ns.Type = defaultCookies",
+			timeoutText: "var timeout int = 1",
+			proxiesText: "var proxies ns.Type = foo",
+			sslText:     "var sslContext ns.Type = bar",
+		},
+		{
+			name: "FullEngine_GoVarGroup",
+			ext:  ".go",
+			src: `package p
+
+func request() Response {
+	var (
+		cookies ns.Type = defaultCookies
+		proxies ns.Type = foo
+		timeout int = 1
+	)
+	use(cookies, proxies, timeout)
+	return Response{}
+}
+`,
+			dst: `package p
+
+func request() Response {
+	var (
+		cookies ns.Type = defaultCookies
+		timeout int = 1
+		sslContext ns.Type = bar
+	)
+	use(cookies, timeout, sslContext)
+	return Response{}
+}
+`,
+			cookiesText: "cookies ns.Type = defaultCookies",
+			timeoutText: "timeout int = 1",
+			proxiesText: "proxies ns.Type = foo",
+			sslText:     "sslContext ns.Type = bar",
+		},
+		{
+			name: "FullEngine_PythonSelfAttr",
+			ext:  ".py",
+			src: `class Client:
+    def request(self) -> Response:
+        self.cookies: ns.Type = default_cookies
+        self.proxies: ns.Type = foo
+        self.timeout: int = 1
+        use(self.cookies, self.proxies, self.timeout)
+        return Response()
+`,
+			dst: `class Client:
+    def request(self) -> Response:
+        self.cookies: ns.Type = default_cookies
+        self.timeout: int = 1
+        self.ssl_context: ns.Type = bar
+        use(self.cookies, self.timeout, self.ssl_context)
+        return Response()
+`,
+			cookiesText: "self.cookies: ns.Type = default_cookies",
+			timeoutText: "self.timeout: int = 1",
+			proxiesText: "self.proxies: ns.Type = foo",
+			sslText:     "self.ssl_context: ns.Type = bar",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)
+			srcAST := parseCleanTestAST(t, tc.src, "a"+tc.ext)
+			dstAST := parseCleanTestAST(t, tc.dst, "b"+tc.ext)
+
+			mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+
+			testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.cookiesText, tc.cookiesText)
+			testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.timeoutText, tc.timeoutText)
+			testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), tc.proxiesText)
+			testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), tc.sslText)
+		})
+	}
+
+	t.Run("FullEngine_GoAdjacentUnrelatedSameType_Unmapped", func(t *testing.T) {
+		src := `package p
+
+func request() Response {
+	var cookies ns.Type = defaultCookies
+	var proxies ns.Type = foo
+	use(cookies, proxies)
+	return Response{}
+}
+`
+		dst := `package p
+
+func request() Response {
+	var cookies ns.Type = defaultCookies
+	var sslContext ns.Type = bar
+	use(cookies, sslContext)
+	return Response{}
+}
+`
+		srcBytes, dstBytes := []byte(src), []byte(dst)
+		srcAST := parseCleanTestAST(t, src, "a.go")
+		dstAST := parseCleanTestAST(t, dst, "b.go")
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "var cookies ns.Type = defaultCookies", "var cookies ns.Type = defaultCookies")
+		testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), "var proxies ns.Type = foo")
+		testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), "var sslContext ns.Type = bar")
+	})
+
+	t.Run("FullEngine_GoInlineStructAndFuncTypes_Unmapped", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			srcDecl string
+			dstDecl string
+		}{
+			{
+				name:    "inline_struct",
+				srcDecl: "var a struct{ Host string; Port int } = foo",
+				dstDecl: "var b struct{ Host string; Port int } = bar",
+			},
+			{
+				name:    "named_param_func",
+				srcDecl: "var a func(x int) string = foo",
+				dstDecl: "var b func(x int) string = bar",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				src := "package p\n\nfunc f() {\n\t" + tc.srcDecl + "\n\tvar timeout int = 1\n\tuse(a, timeout)\n}\n"
+				dst := "package p\n\nfunc f() {\n\tvar timeout int = 1\n\t" + tc.dstDecl + "\n\tuse(timeout, b)\n}\n"
+				srcBytes, dstBytes := []byte(src), []byte(dst)
+				srcAST := parseCleanTestAST(t, src, "a.go")
+				dstAST := parseCleanTestAST(t, dst, "b.go")
+				mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+				testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "var timeout int = 1", "var timeout int = 1")
+				testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), tc.srcDecl)
+				testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), tc.dstDecl)
+			})
+		}
+	})
+
+	t.Run("FullEngine_DestructuringPatterns_Unmapped", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			ext     string
+			src     string
+			dst     string
+			srcDecl string
+			dstDecl string
+			anchor  string
+		}{
+			{
+				name: "TS_object_pattern",
+				ext:  ".ts",
+				src: `function request(): void {
+	const cookies: ns.Type = defaultCookies;
+	const {a, b}: ns.Type = foo;
+	const timeout: number = 1;
+	use(cookies, a, b, timeout);
+}
+`,
+				dst: `function request(): void {
+	const cookies: ns.Type = defaultCookies;
+	const timeout: number = 1;
+	const {c, d}: ns.Type = bar;
+	use(cookies, timeout, c, d);
+}
+`,
+				srcDecl: "const {a, b}: ns.Type = foo;",
+				dstDecl: "const {c, d}: ns.Type = bar;",
+				anchor:  "const timeout: number = 1;",
+			},
+			{
+				name: "Rust_struct_pattern",
+				ext:  ".rs",
+				src: `fn request() {
+    let cookies: ns::Type = default_cookies;
+    let S { a, b }: ns::Type = foo;
+    let timeout: i32 = 1;
+    use_vals(cookies, a, b, timeout);
+}
+`,
+				dst: `fn request() {
+    let cookies: ns::Type = default_cookies;
+    let timeout: i32 = 1;
+    let S { c, d }: ns::Type = bar;
+    use_vals(cookies, timeout, c, d);
+}
+`,
+				srcDecl: "let S { a, b }: ns::Type = foo;",
+				dstDecl: "let S { c, d }: ns::Type = bar;",
+				anchor:  "let timeout: i32 = 1;",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)
+				srcAST := parseCleanTestAST(t, tc.src, "a"+tc.ext)
+				dstAST := parseCleanTestAST(t, tc.dst, "b"+tc.ext)
+				mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+				testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.anchor, tc.anchor)
+				testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), tc.srcDecl)
+				testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), tc.dstDecl)
+			})
+		}
+	})
+}

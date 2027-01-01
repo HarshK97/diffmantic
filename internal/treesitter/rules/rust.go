@@ -409,6 +409,7 @@ var rustRules = &Rules{
 		"function": RoleCallee,
 		"macro":    RoleCallee,
 		"value":    RoleReceiver | RoleAssignedValue,
+		"right":    RoleAssignedValue,
 		"field":    RoleMember | RolePairKey,
 		"left":     RoleAssignTarget,
 		"name":     RoleAssignTarget | RolePairKey,

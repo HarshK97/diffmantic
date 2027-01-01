@@ -383,6 +383,7 @@ var javaRules = &Rules{
 		"object":      RoleReceiver,
 		"field":       RoleMember | RolePairKey,
 		"value":       RoleAssignedValue,
+		"right":       RoleAssignedValue,
 		"left":        RoleAssignTarget,
 		"key":         RolePairKey,
 		"type":        RoleType,

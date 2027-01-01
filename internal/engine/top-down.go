@@ -200,6 +200,9 @@ func TopDown(
 						if !hasIdent && (effectiveHeight <= 2 || (r != nil && r.IsType(t1.Type))) && hasMismatchedNonContainerDecl(t1, t2, r, r2) {
 							continue
 						}
+						if hasMismatchedLocalVarType(t1, t2, r, r2) {
+							continue
+						}
 
 						if isCrossStatementDredging(t1, t2, m, part, r) {
 							continue
@@ -1147,6 +1150,52 @@ func hasMismatchedNonContainerDecl(t1, t2 *treesitter.ASTNode, r1, r2 *rules.Rul
 	n1 := getDeclarationName(d1)
 	n2 := getDeclarationName(d2)
 	return n1 != "" && n2 != "" && n1 != n2
+}
+
+func enclosingTypeFieldInLocalVarOrAssign(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil || r == nil {
+		return nil
+	}
+	inTypeField := false
+	for curr := n; curr != nil; curr = curr.Parent {
+		if r.IsBlock(curr.Type) || r.IsContainerDeclaration(curr.Type) || r.IsClosure(curr.Type) {
+			return nil
+		}
+		fld := curr.FieldName()
+		if r.IsAssignedValueField(fld) {
+			return nil
+		}
+		if r.IsTypeField(fld) {
+			inTypeField = true
+		}
+		if r.IsLocalVarDeclaration(curr.Type) || r.IsAssignment(curr.Type) {
+			if inTypeField {
+				return curr
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// hasMismatchedLocalVarType prevents shared type-annotation subtrees from
+// anchoring two local variables or typed assignments whose names and values both changed.
+func hasMismatchedLocalVarType(t1, t2 *treesitter.ASTNode, r1, r2 *rules.Rules) bool {
+	r := cmp.Or(r1, r2)
+	d1 := enclosingTypeFieldInLocalVarOrAssign(t1, r1)
+	d2 := enclosingTypeFieldInLocalVarOrAssign(t2, r2)
+	if d1 == nil || d2 == nil || !TypesMatch(d1.Type, d2.Type, r) {
+		return false
+	}
+	names1 := getAssignmentTargetNames(d1, r1)
+	names2 := getAssignmentTargetNames(d2, r2)
+	if len(names1) == 0 || len(names2) == 0 {
+		return false
+	}
+	if hasSubstantiveTargetOverlap(names1, names2, r) {
+		return false
+	}
+	return substantiveLeafSimilarityExcludingTypes(d1, d2, r) < 0.30
 }
 
 // getEnclosingDriftScope returns the nearest enclosing declaration or closure so we

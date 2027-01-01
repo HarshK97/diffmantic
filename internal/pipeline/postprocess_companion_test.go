@@ -2392,9 +2392,9 @@ func splitMovedUpdates(actions []int, flag bool) int {
 type ASTNode struct{ Children []*ASTNode }
 
 func splitMovedUpdates(actions []int, flag bool) int {
-	<mov>out := 0</mov>
-	var <upd>toUnmap</upd> map[*ASTNode]struct{}
-	for _, a := range actions {
+	out := 0
+	<del>var toUnmap map[*ASTNode]struct{}</del>
+	<mov>for _, a := range actions {</mov>
 		<del>if a > 0 {</del>
 			<mov>dstNode := &ASTNode{}</mov>
 			<del>if flag {</del>
@@ -2402,14 +2402,14 @@ func splitMovedUpdates(actions []int, flag bool) int {
 				<del>_ = append([]int(nil), a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)</del>
 				<del>_ = append([]int(nil), a, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)</del>
 				<del>if toUnmap == nil {</del>
-					<mov>toUnmap </mov><mUpd>=</mUpd><mov> make(map[*ASTNode]struct{})</mov>
+					<mov1>toUnmap </mov1><mUpd1>=</mUpd1><mov1> make(map[*ASTNode]struct{})</mov1>
 				<del>}</del>
-				<mov1>toUnmap[dstNode] = struct{}{}</mov1>
+				<mov>toUnmap[dstNode] = struct{}{}</mov>
 				<del>continue</del>
 			<del>}</del>
 		<del>}</del>
 		<del>out++</del>
-	}
+	<mov>}</mov>
 	<del>if len(toUnmap) > 0 {</del>
 <del>		return len(toUnmap)</del>
 <del>	}</del>
@@ -2421,16 +2421,16 @@ func splitMovedUpdates(actions []int, flag bool) int {
 type ASTNode struct{ Children []*ASTNode }
 
 func splitMovedUpdates(actions []int, flag bool) int {
-	<mov>toUnmap </mov><mUpd>:=</mUpd><mov> make(map[*ASTNode]struct{})</mov>
+	<mov1>toUnmap </mov1><mUpd1>:=</mUpd1><mov1> make(map[*ASTNode]struct{})</mov1>
 	<ins>splitUpdates := make(map[*ASTNode]*ASTNode)</ins>
-	var <upd>splitSrcSubtrees</upd><ins>, splitDstSubtrees</ins> map[*ASTNode]struct{}
-	for _, a := range actions {
+	<ins>var splitSrcSubtrees, splitDstSubtrees map[*ASTNode]struct{}</ins>
+	<mov>for _, a := range actions {</mov>
 		<ins>if a <= 0 {</ins>
 <ins>			continue</ins>
 <ins>		}</ins>
 		<mov>dstNode := &ASTNode{}</mov>
 		<ins>splitUpdates[dstNode] = dstNode</ins>
-		<mov1>toUnmap[dstNode] = struct{}{}</mov1>
+		<mov>toUnmap[dstNode] = struct{}{}</mov>
 		<ins>if len(dstNode.Children) > 0 {</ins>
 <ins>			if splitSrcSubtrees == nil {</ins>
 <ins>				splitSrcSubtrees = make(map[*ASTNode]struct{})</ins>
@@ -2443,11 +2443,11 @@ func splitMovedUpdates(actions []int, flag bool) int {
 <ins>			}</ins>
 <ins>			splitDstSubtrees[dstNode] = struct{}{}</ins>
 <ins>		}</ins>
-	}
+	<mov>}</mov>
 	<ins>if len(splitUpdates) == 0 {</ins>
 <ins>		return 0</ins>
 <ins>	}</ins>
-	<mov>out := 0</mov>
+	out := 0
 	<ins>for _, a := range actions {</ins>
 <ins>		out += a</ins>
 <ins>	}</ins>

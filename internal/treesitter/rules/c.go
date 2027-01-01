@@ -323,6 +323,7 @@ var cRules = &Rules{
 		"argument":   RoleReceiver,
 		"field":      RoleMember | RolePairKey,
 		"value":      RoleAssignedValue,
+		"right":      RoleAssignedValue,
 		"left":       RoleAssignTarget,
 		"name":       RoleAssignTarget | RolePairKey,
 		"designator": RolePairKey,
