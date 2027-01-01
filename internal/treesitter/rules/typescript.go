@@ -200,6 +200,8 @@ var typescriptRules = &Rules{
 		"function_signature",
 		"import_alias",
 		"internal_module",
+		"assignment_pattern",
+		"object_assignment_pattern",
 	},
 	Identifiers: []string{
 		"identifier",
@@ -274,6 +276,8 @@ var typescriptRules = &Rules{
 	LocalVarDeclarations: []string{
 		"variable_declaration",
 		"lexical_declaration",
+		"assignment_pattern",
+		"object_assignment_pattern",
 	},
 	Declarators: []string{
 		"variable_declarator",

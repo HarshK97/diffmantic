@@ -4016,3 +4016,187 @@ function process(arr: number[], a: number, b: number, c: number, d: number): num
 		)
 	})
 }
+
+func parseCleanTestAST(t *testing.T, src, filename string) *treesitter.ASTNode {
+	t.Helper()
+	ast, err := treesitter.Parse([]byte(src), filename)
+	if err != nil {
+		t.Fatalf("parse %s: %v", filename, err)
+	}
+	if ast.HasError || ast.ParseErrorCount != 0 {
+		t.Fatalf("unexpected parse errors in %s: %d", filename, ast.ParseErrorCount)
+	}
+	return ast
+}
+
+func findTestDecl(t *testing.T, root *treesitter.ASTNode, name string, r *rules.Rules) *treesitter.ASTNode {
+	t.Helper()
+	for _, n := range root.PostOrder() {
+		if r.IsDeclaration(n.Type) && getDeclarationName(n) == name {
+			return n
+		}
+	}
+	t.Fatalf("declaration %q not found", name)
+	return nil
+}
+
+func assertMappedDecls(t *testing.T, srcAST, dstAST *treesitter.ASTNode, srcMap map[*treesitter.ASTNode]*treesitter.ASTNode, r *rules.Rules, names []string) {
+	t.Helper()
+	for _, name := range names {
+		s := findTestDecl(t, srcAST, name, r)
+		d := findTestDecl(t, dstAST, name, r)
+		if got := srcMap[s]; got != d {
+			t.Errorf("expected %q decl mapped to dst %q (L%d), got %v (L%d)", name, name, nodeStartLine(d), got, nodeStartLine(got))
+		}
+	}
+}
+
+func TestTopDown_BoilerplateInsideDifferentDeclarations(t *testing.T) {
+	srcTS := `function request(
+    cookies: CookieTypes | null = null,
+    auth: AuthTypes | null = null,
+    proxies: ProxiesTypes | null = null,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects: boolean = false,
+    trust_env: boolean = true,
+): Response {
+    return {} as Response;
+}
+`
+	dstTS := `function request(
+    cookies: CookieTypes | null = null,
+    auth: AuthTypes | null = null,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects: boolean = false,
+    ssl_context: ssl.SSLContext | null = null,
+    trust_env: boolean = true,
+): Response {
+    return {} as Response;
+}
+`
+	srcCPP := `Response request(
+    const CookieTypes* cookies = nullptr,
+    const AuthTypes* auth = nullptr,
+    const ProxiesTypes* proxies = nullptr,
+    TimeoutTypes timeout = DEFAULT_TIMEOUT_CONFIG,
+    bool follow_redirects = false,
+    bool trust_env = true
+) {
+    return Response{};
+}
+`
+	dstCPP := `Response request(
+    const CookieTypes* cookies = nullptr,
+    const AuthTypes* auth = nullptr,
+    TimeoutTypes timeout = DEFAULT_TIMEOUT_CONFIG,
+    bool follow_redirects = false,
+    const ssl::SSLContext* ssl_context = nullptr,
+    bool trust_env = true
+) {
+    return Response{};
+}
+`
+	keepNames := []string{"request", "cookies", "auth", "timeout", "follow_redirects", "trust_env"}
+
+	for _, tc := range []struct {
+		name         string
+		ext          string
+		src, dst     string
+		retText      string
+		allowSentinl bool
+	}{
+		{name: "FullEngine_TypeScriptUnion", ext: ".ts", src: srcTS, dst: dstTS, retText: "return {} as Response;", allowSentinl: true},
+		{name: "FullEngine_CppOptionalParam", ext: ".cpp", src: srcCPP, dst: dstCPP, retText: "return Response{};"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)
+			srcAST := parseCleanTestAST(t, tc.src, "a"+tc.ext)
+			dstAST := parseCleanTestAST(t, tc.dst, "b"+tc.ext)
+			r := rules.Get(srcAST.GetLanguage())
+
+			mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			assertMappedDecls(t, srcAST, dstAST, mr.Mappings.Src(), r, keepNames)
+			testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.retText, tc.retText)
+
+			srcProxies := findTestDecl(t, srcAST, "proxies", r)
+			dstSSL := findTestDecl(t, dstAST, "ssl_context", r)
+			if mr.Mappings.Has(srcProxies) {
+				t.Errorf("expected src proxies decl to be unmapped, got mapped to %v (L%d)", mr.Mappings.Src()[srcProxies], nodeStartLine(mr.Mappings.Src()[srcProxies]))
+			}
+			if mr.Mappings.HasDst(dstSSL) {
+				t.Errorf("expected dst ssl_context decl to be unmapped, got mapped from %v (L%d)", mr.Mappings.Dst()[dstSSL], nodeStartLine(mr.Mappings.Dst()[dstSSL]))
+			}
+			for _, d := range srcProxies.Descendants() {
+				if dst, ok := mr.Mappings.Src()[d]; ok && dstSSL.Contains(dst) {
+					// MatchUnmatchedLeaves may pair a bare sentinel leaf like `null`, which postprocess demotes.
+					// No container, type, identifier, or operator glue should pair.
+					if tc.allowSentinl && len(d.Children) == 0 && r.IsSentinel(d.Label) {
+						continue
+					}
+					t.Errorf("expected no structural descendant of proxies paired with ssl_context, got %s %q -> %s %q",
+						d.Type, d.Label, dst.Type, dst.Label)
+				}
+			}
+		})
+	}
+
+	t.Run("FullEngine_TypeScriptUnion_RenamedSameType", func(t *testing.T) {
+		renamedDst := `function request(
+    cookies: CookieTypes | null = null,
+    auth: AuthTypes | null = null,
+    proxyConfig: ProxiesTypes | null = null,
+    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+    follow_redirects: boolean = false,
+    trust_env: boolean = true,
+): Response {
+    return {} as Response;
+}
+`
+		srcBytes, dstBytes := []byte(srcTS), []byte(renamedDst)
+		srcAST := parseCleanTestAST(t, srcTS, "a.ts")
+		dstAST := parseCleanTestAST(t, renamedDst, "b.ts")
+		r := rules.Get(srcAST.GetLanguage())
+
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		assertMappedDecls(t, srcAST, dstAST, mr.Mappings.Src(), r, keepNames)
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "ProxiesTypes | null", "ProxiesTypes | null")
+		testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), "return {} as Response;", "return {} as Response;")
+	})
+
+	t.Run("FullEngine_TypeScriptPrimitiveUnion", func(t *testing.T) {
+		src := "function request(\n    cookies: CookieTypes | null = null,\n    proxies: string | null = null,\n    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,\n): Response {\n    return {} as Response;\n}\n"
+		dst := "function request(\n    cookies: CookieTypes | null = null,\n    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,\n    ssl_context: string | null = null,\n): Response {\n    return {} as Response;\n}\n"
+		srcBytes, dstBytes := []byte(src), []byte(dst)
+		srcAST := parseCleanTestAST(t, src, "a.ts")
+		dstAST := parseCleanTestAST(t, dst, "b.ts")
+		r := rules.Get(srcAST.GetLanguage())
+
+		mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+		if mr == nil || mr.Mappings == nil {
+			t.Fatal("Match returned nil")
+		}
+		assertMappedDecls(t, srcAST, dstAST, mr.Mappings.Src(), r, []string{"request", "cookies", "timeout"})
+		srcProxies := findTestDecl(t, srcAST, "proxies", r)
+		dstSSL := findTestDecl(t, dstAST, "ssl_context", r)
+		if mr.Mappings.Has(srcProxies) || mr.Mappings.HasDst(dstSSL) {
+			t.Fatalf("expected proxies and ssl_context unmapped, got %v -> %v", mr.Mappings.Src()[srcProxies], mr.Mappings.Dst()[dstSSL])
+		}
+
+		renamed := "function request(\n    cookies: CookieTypes | null = null,\n    proxyConfig: string | null = null,\n    timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,\n): Response {\n    return {} as Response;\n}\n"
+		renBytes := []byte(renamed)
+		renAST := parseCleanTestAST(t, renamed, "b.ts")
+		mrRen := Match(srcAST, renAST, srcBytes, renBytes, NewLinePartition(srcBytes, renBytes))
+		if mrRen == nil || mrRen.Mappings == nil {
+			t.Fatal("Match returned nil for renamed case")
+		}
+		if got := mrRen.Mappings.Src()[srcProxies]; got != findTestDecl(t, renAST, "proxyConfig", r) {
+			t.Fatalf("expected renamed proxies -> proxyConfig, got %v (L%d)", got, nodeStartLine(got))
+		}
+	})
+}
