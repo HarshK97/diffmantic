@@ -17,6 +17,9 @@ import (
 // are structured constructs (delimited containers, wrappers, blocks, calls, assignments, or key-value pairs),
 // which route to SimpleRecovery instead.
 func Recover(t1, t2 *treesitter.ASTNode, m *Mapping) {
+	if len(t1.Children) == 0 && len(t2.Children) == 0 {
+		return
+	}
 	reclaimInParentIsomorphicChildren(t1, t2, m)
 	r := rulesFor(t1)
 	if isAssignToLocalVarPair(t1, t2, r) {
@@ -135,7 +138,7 @@ func reclaimInParentIsomorphicChildren(t1, t2 *treesitter.ASTNode, m *Mapping) {
 			if !Isomorphic(c1, c2) {
 				continue
 			}
-			if treesitter.IsMutuallyExclusiveField(c1.FieldName(), c2.FieldName()) {
+			if !compatibleFieldAndRole(c1, c2) {
 				continue
 			}
 			other1 := m.Dst()[c2]
@@ -163,7 +166,7 @@ func reclaimInParentIsomorphicChildren(t1, t2 *treesitter.ASTNode, m *Mapping) {
 				if m.HasDst(c2) || !Isomorphic(c1, c2) {
 					continue
 				}
-				if treesitter.IsMutuallyExclusiveField(c1.FieldName(), c2.FieldName()) {
+				if !compatibleFieldAndRole(c1, c2) {
 					continue
 				}
 				revokeSubtreeMatchUnder(c1, other2, m)
@@ -573,7 +576,7 @@ func recoverTransparentWrappers(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules
 			if m.HasDst(w2) {
 				continue
 			}
-			if !TypesMatch(w1.Type, w2.Type, r) {
+			if !TypesMatch(w1.Type, w2.Type, r) || !compatibleFieldAndRole(u1, u2) || !compatibleFieldAndRole(w1, w2) {
 				continue
 			}
 			if hasCrossSideOperatorMismatch(w1, w2, m, r) {

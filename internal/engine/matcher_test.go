@@ -1953,6 +1953,44 @@ func TestMatchUnmatchedLeaves_FieldMutualExclusion_FullEngine(t *testing.T) {
 		testutil.AssertNotMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
 			`"token"`, `"token"`)
 	})
+
+	t.Run("FullEngine_LargePairBypassesZS", func(t *testing.T) {
+		oldSrc := []byte(`def configure_session():
+    setup_logger()
+    options = {
+        "token": (1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10),
+        "active": True,
+    }
+    teardown_logger(options)
+`)
+		newSrc := []byte(`def configure_session():
+    setup_logger()
+    options = {
+        "active": True,
+        "auth_key": "token",
+    }
+    teardown_logger(options)
+`)
+		srcAST, err := treesitter.Parse(oldSrc, "old.py")
+		if err != nil {
+			t.Fatalf("parse old: %v", err)
+		}
+		dstAST, err := treesitter.Parse(newSrc, "new.py")
+		if err != nil {
+			t.Fatalf("parse new: %v", err)
+		}
+		if srcAST.HasError || dstAST.HasError {
+			t.Fatalf("unexpected parse errors: src=%d dst=%d", srcAST.ParseErrorCount, dstAST.ParseErrorCount)
+		}
+
+		mr := Match(srcAST, dstAST, oldSrc, newSrc, NewLinePartition(oldSrc, newSrc))
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			"def configure_session():", "def configure_session():")
+		testutil.AssertMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`"active": True`, `"active": True`)
+		testutil.AssertNotMappedText(t, srcAST, dstAST, oldSrc, newSrc, mr.Mappings.Src(),
+			`"token"`, `"token"`)
+	})
 }
 
 func TestMatchUnmatchedLeaves_DisjointBlockIsolation(t *testing.T) {
