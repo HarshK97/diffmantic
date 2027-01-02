@@ -4509,6 +4509,96 @@ export function sslContext(): ns.Type { return bar; }
 				anchor:     "export function timeout(): number { return 1; }",
 				wantPaired: false,
 			},
+			{
+				name: "shifted_export_declare_disjoint",
+				src: `export declare const cookies: ns.Type;
+export declare const proxies: Alpha;
+export declare const timeout: number;
+`,
+				dst: `export declare const cookies: ns.Type;
+export declare const timeout: number;
+export declare const sslContext: Beta;
+`,
+				srcTarget:  "export declare const proxies: Alpha;",
+				dstTarget:  "export declare const sslContext: Beta;",
+				anchor:     "export declare const timeout: number;",
+				wantPaired: false,
+			},
+			{
+				name: "shifted_plain_declare_disjoint",
+				src: `declare const cookies: ns.Type;
+declare const proxies: Alpha;
+declare const timeout: number;
+`,
+				dst: `declare const cookies: ns.Type;
+declare const timeout: number;
+declare const sslContext: Beta;
+`,
+				srcTarget:  "declare const proxies: Alpha;",
+				dstTarget:  "declare const sslContext: Beta;",
+				anchor:     "declare const timeout: number;",
+				wantPaired: false,
+			},
+			{
+				name: "shifted_reexport_disjoint",
+				src: `export const base = 0;
+export { foo } from './alpha';
+export const keep = 1;
+`,
+				dst: `export const base = 0;
+export const keep = 1;
+export { bar } from './beta';
+`,
+				srcTarget:  "export { foo } from './alpha';",
+				dstTarget:  "export { bar } from './beta';",
+				anchor:     "export const keep = 1;",
+				wantPaired: false,
+			},
+			{
+				name: "inplace_reexport_same_path_pairs",
+				src: `export const base = 0;
+export { foo } from './alpha';
+export const keep = 1;
+`,
+				dst: `export const base = 0;
+export { bar } from './alpha';
+export const keep = 1;
+`,
+				srcTarget:  "export { foo } from './alpha';",
+				dstTarget:  "export { bar } from './alpha';",
+				anchor:     "export const keep = 1;",
+				wantPaired: true,
+			},
+			{
+				name: "shifted_reexport_star_disjoint",
+				src: `export const base = 0;
+export * from './alpha';
+export const keep = 1;
+`,
+				dst: `export const base = 0;
+export const keep = 1;
+export * from './beta';
+`,
+				srcTarget:  "export * from './alpha';",
+				dstTarget:  "export * from './beta';",
+				anchor:     "export const keep = 1;",
+				wantPaired: false,
+			},
+			{
+				name: "shifted_reexport_local_disjoint",
+				src: `export const base = 0;
+export { foo };
+export const keep = 1;
+`,
+				dst: `export const base = 0;
+export const keep = 1;
+export { bar };
+`,
+				srcTarget:  "export { foo };",
+				dstTarget:  "export { bar };",
+				anchor:     "export const keep = 1;",
+				wantPaired: false,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)

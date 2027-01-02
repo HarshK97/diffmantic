@@ -1726,8 +1726,9 @@ func isStationarySlot(src, dst *treesitter.ASTNode, m *Mapping) bool {
 	return true
 }
 
-// unwrapSingleDeclaration returns the single direct declaration child of a
-// non-declaration statement wrapper (such as TS/JS export_statement), or nil.
+// unwrapSingleDeclaration follows nested non-declaration statement wrappers
+// (such as TS/JS export_statement -> ambient_declaration) to the single
+// wrapped declaration, or returns nil.
 func unwrapSingleDeclaration(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
 	if n == nil || isDeclarationLike(n.Type, r) {
 		return nil
@@ -1738,14 +1739,48 @@ func unwrapSingleDeclaration(n *treesitter.ASTNode, r *rules.Rules) *treesitter.
 	}
 	var decl *treesitter.ASTNode
 	for _, ch := range n.Children {
-		if isDeclarationLike(ch.Type, r) {
-			if decl != nil {
-				return nil
-			}
-			decl = ch
+		cand := ch
+		if !isDeclarationLike(ch.Type, r) {
+			cand = unwrapSingleDeclaration(ch, r)
 		}
+		if cand == nil {
+			continue
+		}
+		if decl != nil {
+			return nil
+		}
+		decl = cand
 	}
 	return decl
+}
+
+// isReExportStatement reports whether n is a non-declaration statement wrapper
+// representing a re-export or export clause (such as TS/JS `export { foo } from './a'`,
+// `export * from './a'`, `export * as ns from './a'`, or `export { foo }`).
+func isReExportStatement(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil || r == nil || isDeclarationLike(n.Type, r) || unwrapSingleDeclaration(n, r) != nil {
+		return false
+	}
+	if !r.IsWrapper(n.Type) || !r.IsStatement(n.Type) {
+		return false
+	}
+	hasExportClause := false
+	hasModuleSource := false
+	for _, ch := range n.Children {
+		field := ch.FieldName()
+		if r.IsAssignedValueField(field) {
+			return false
+		}
+		if r.IsModuleSourceField(field) {
+			hasModuleSource = true
+		} else if r.IsUnordered(ch.Type) &&
+			!r.IsWrapper(ch.Type) &&
+			!r.IsDelimitedContainer(ch.Type) &&
+			!r.IsTag(ch.Type) {
+			hasExportClause = true
+		}
+	}
+	return hasExportClause || hasModuleSource
 }
 
 func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
@@ -1756,7 +1791,13 @@ func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rul
 		r = cmp.Or(rulesFor(src), rulesFor(dst))
 	}
 	cSrc, cDst := src, dst
-	if u1, u2 := unwrapSingleDeclaration(src, r), unwrapSingleDeclaration(dst, r); u1 != nil || u2 != nil {
+	u1, u2 := unwrapSingleDeclaration(src, r), unwrapSingleDeclaration(dst, r)
+	reSrc := u1 == nil && isReExportStatement(src, r)
+	reDst := u2 == nil && isReExportStatement(dst, r)
+	if reSrc != reDst {
+		return false
+	}
+	if u1 != nil || u2 != nil {
 		if u1 == nil || u2 == nil || !TypesMatch(src.Type, dst.Type, r) {
 			return false
 		}
@@ -1797,11 +1838,16 @@ func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rul
 			substantiveLeafSimilarityExcludingTypes(cSrc, cDst, r) >= 0.30
 	}
 
-	// Imports with different names only match if they share an import path segment.
+	// Re-exports skip nested keywords (like "as" or "type" inside export
+	// clauses) so unrelated exports don't pair on syntax tokens. Regular
+	// imports keep them because Rust path roots like "crate" are keywords.
+	if reSrc {
+		return hasSharedImportPath(cSrc, cDst, r, true)
+	}
 	isImport := matchRule(r, cSrc.Type, (*rules.Rules).IsImport, rules.IsImport) ||
 		matchRule(r, cDst.Type, (*rules.Rules).IsImport, rules.IsImport)
 	if isImport {
-		return hasSharedImportPath(cSrc, cDst, r)
+		return hasSharedImportPath(cSrc, cDst, r, false)
 	}
 
 	// Renamed struct fields only match if their types are identical.
@@ -1819,18 +1865,18 @@ func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rul
 	return name1 == "" && name2 == ""
 }
 
-func hasSharedImportPath(src, dst *treesitter.ASTNode, r *rules.Rules) bool {
+func hasSharedImportPath(src, dst *treesitter.ASTNode, r *rules.Rules, skipNestedKeywords bool) bool {
 	if src == nil || dst == nil {
 		return false
 	}
 	if r == nil {
 		r = cmp.Or(rulesFor(src), rulesFor(dst))
 	}
-	srcTokens := importPathTokens(src, r)
+	srcTokens := importPathTokens(src, r, skipNestedKeywords)
 	if len(srcTokens) == 0 {
 		return false
 	}
-	dstTokens := importPathTokens(dst, r)
+	dstTokens := importPathTokens(dst, r, skipNestedKeywords)
 	for t := range dstTokens {
 		if _, ok := srcTokens[t]; ok {
 			return true
@@ -1839,7 +1885,7 @@ func hasSharedImportPath(src, dst *treesitter.ASTNode, r *rules.Rules) bool {
 	return false
 }
 
-func importPathTokens(n *treesitter.ASTNode, r *rules.Rules) map[string]struct{} {
+func importPathTokens(n *treesitter.ASTNode, r *rules.Rules, skipNestedKeywords bool) map[string]struct{} {
 	tokens := make(map[string]struct{})
 	if n == nil {
 		return tokens
@@ -1853,9 +1899,11 @@ func importPathTokens(n *treesitter.ASTNode, r *rules.Rules) map[string]struct{}
 			if leaf.Label == "" {
 				continue
 			}
+			isLeafKw := skipNestedKeywords && !leaf.IsOpaque &&
+				(leaf.IsKeyword || (r != nil && r.IsKeyword(leaf.Type, leaf.Label)) || (r == nil && rules.IsKeyword(leaf.Type, leaf.Label)))
 			isPunct := !leaf.IsOpaque && ((r != nil && (r.IsPunctuation(leaf.Type) || r.IsPunctuation(leaf.Label))) ||
 				(r == nil && (rules.IsPunctuation(leaf.Type) || rules.IsPunctuation(leaf.Label))))
-			if isPunct || isOperatorGlue(leaf, r) {
+			if isLeafKw || isPunct || isOperatorGlue(leaf, r) {
 				continue
 			}
 			tokens[leaf.Label] = struct{}{}

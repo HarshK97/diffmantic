@@ -5829,6 +5829,88 @@ func TestCanMatchLocalVarAndAssignment_IgnoresTypeOnlyOverlap(t *testing.T) {
 				t.Error("canMatchDeclarations crossed mapped outer anchor = true, want false")
 			}
 		})
+
+		t.Run("reexport_excludes_default_object_and_asymmetric_default", func(t *testing.T) {
+			src := "export { foo } from './alpha';\n"
+			dst := "export default foo;\n"
+			defObj := "export default { a: 1, b: 2 };\n"
+			srcAST := parseCleanTestAST(t, src, "a.ts")
+			dstAST := parseCleanTestAST(t, dst, "b.ts")
+			defObjAST := parseCleanTestAST(t, defObj, "c.ts")
+			r := rules.Get(srcAST.GetLanguage())
+			s, err := testutil.FindNodeByText(srcAST, []byte(src), "export { foo } from './alpha';")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := testutil.FindNodeByText(dstAST, []byte(dst), "export default foo;")
+			if err != nil {
+				t.Fatal(err)
+			}
+			obj, err := testutil.FindNodeByText(defObjAST, []byte(defObj), "export default { a: 1, b: 2 };")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !isReExportStatement(s, r) {
+				t.Errorf("isReExportStatement(%q) = false, want true", src)
+			}
+			if isReExportStatement(obj, r) {
+				t.Errorf("isReExportStatement(%q) = true, want false", defObj)
+			}
+			if got := canMatchDeclarations(s, d, nil, r); got {
+				t.Errorf("canMatchDeclarations(%q, %q) = true, want false", src, dst)
+			}
+		})
+
+		t.Run("reexport_ignores_nested_keywords", func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				src  string
+				dst  string
+				want bool
+			}{
+				{
+					name: "alias_as_disjoint",
+					src:  "export { foo as a } from './alpha';",
+					dst:  "export { bar as b } from './beta';",
+					want: false,
+				},
+				{
+					name: "namespace_as_disjoint",
+					src:  "export * as ns1 from './alpha';",
+					dst:  "export * as ns2 from './beta';",
+					want: false,
+				},
+				{
+					name: "inline_type_disjoint",
+					src:  "export { type Foo } from './alpha';",
+					dst:  "export { type Bar } from './beta';",
+					want: false,
+				},
+				{
+					name: "alias_as_same_path",
+					src:  "export { foo as a } from './alpha';",
+					dst:  "export { bar as b } from './alpha';",
+					want: true,
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					srcAST := parseCleanTestAST(t, tc.src+"\n", "a.ts")
+					dstAST := parseCleanTestAST(t, tc.dst+"\n", "b.ts")
+					r := rules.Get(srcAST.GetLanguage())
+					s, err := testutil.FindNodeByText(srcAST, []byte(tc.src+"\n"), tc.src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					d, err := testutil.FindNodeByText(dstAST, []byte(tc.dst+"\n"), tc.dst)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := canMatchDeclarations(s, d, nil, r); got != tc.want {
+						t.Errorf("canMatchDeclarations(%q, %q) = %v, want %v", tc.src, tc.dst, got, tc.want)
+					}
+				})
+			}
+		})
 	})
 
 	t.Run("Python_canMatchAssignments", func(t *testing.T) {

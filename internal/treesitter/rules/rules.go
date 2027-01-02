@@ -24,6 +24,8 @@ const (
 	RolePairKey FieldRole = 1 << 5
 	// RoleType is a type annotation or type specifier edge.
 	RoleType FieldRole = 1 << 6
+	// RoleModuleSource is the module path edge in an import or re-export statement.
+	RoleModuleSource FieldRole = 1 << 7
 )
 
 // DocCommentRole classifies how a CST symbol participates in doc-comment scoping.
@@ -268,6 +270,11 @@ func (r *Rules) IsPairKeyField(f string) bool {
 // IsTypeField reports if f is a type annotation or type specifier edge.
 func (r *Rules) IsTypeField(f string) bool {
 	return r.FieldRole(f)&RoleType != 0
+}
+
+// IsModuleSourceField reports if f is a module path edge in an import or re-export statement.
+func (r *Rules) IsModuleSourceField(f string) bool {
+	return r.FieldRole(f)&RoleModuleSource != 0
 }
 
 // IsCall reports whether nodeType is a function, method, or macro invocation.
