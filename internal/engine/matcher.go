@@ -1726,6 +1726,28 @@ func isStationarySlot(src, dst *treesitter.ASTNode, m *Mapping) bool {
 	return true
 }
 
+// unwrapSingleDeclaration returns the single direct declaration child of a
+// non-declaration statement wrapper (such as TS/JS export_statement), or nil.
+func unwrapSingleDeclaration(n *treesitter.ASTNode, r *rules.Rules) *treesitter.ASTNode {
+	if n == nil || isDeclarationLike(n.Type, r) {
+		return nil
+	}
+	if !matchRule(r, n.Type, (*rules.Rules).IsWrapper, rules.IsWrapper) ||
+		!matchRule(r, n.Type, (*rules.Rules).IsStatement, rules.IsStatement) {
+		return nil
+	}
+	var decl *treesitter.ASTNode
+	for _, ch := range n.Children {
+		if isDeclarationLike(ch.Type, r) {
+			if decl != nil {
+				return nil
+			}
+			decl = ch
+		}
+	}
+	return decl
+}
+
 func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rules) bool {
 	if src == nil || dst == nil {
 		return false
@@ -1733,19 +1755,26 @@ func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rul
 	if r == nil {
 		r = cmp.Or(rulesFor(src), rulesFor(dst))
 	}
-	if !TypesMatch(src.Type, dst.Type, r) {
+	cSrc, cDst := src, dst
+	if u1, u2 := unwrapSingleDeclaration(src, r), unwrapSingleDeclaration(dst, r); u1 != nil || u2 != nil {
+		if u1 == nil || u2 == nil || !TypesMatch(src.Type, dst.Type, r) {
+			return false
+		}
+		cSrc, cDst = u1, u2
+	}
+	if !TypesMatch(cSrc.Type, cDst.Type, r) {
 		return false
 	}
 
-	name1 := getDeclarationName(src)
-	name2 := getDeclarationName(dst)
+	name1 := getDeclarationName(cSrc)
+	name2 := getDeclarationName(cDst)
 	if name1 != "" && name2 != "" && name1 == name2 {
 		return true
 	}
 
 	// Functions, methods, and classes can't be renamed without at least partial name overlap.
-	isContainer := (r != nil && (r.IsContainerDeclaration(src.Type) || r.IsContainerDeclaration(dst.Type))) ||
-		(r == nil && (rules.IsContainerDeclaration(src.Type) || rules.IsContainerDeclaration(dst.Type)))
+	isContainer := matchRule(r, cSrc.Type, (*rules.Rules).IsContainerDeclaration, rules.IsContainerDeclaration) ||
+		matchRule(r, cDst.Type, (*rules.Rules).IsContainerDeclaration, rules.IsContainerDeclaration)
 	if isContainer {
 		if name1 != "" && name2 != "" && (strings.Contains(name1, name2) || strings.Contains(name2, name1)) {
 			return true
@@ -1753,34 +1782,36 @@ func canMatchDeclarations(src, dst *treesitter.ASTNode, m *Mapping, r *rules.Rul
 		return false
 	}
 
+	// Check slot stationarity on the outer nodes so wrapped declarations use
+	// enclosing-container position and siblings.
 	if !isStationarySlot(src, dst, m) {
 		return false
 	}
 
 	// Require renamed local vars to share an identifier word or substantive
 	// non-type tokens so sharing a type alone doesn't pair unrelated bindings.
-	isLocalVar := (r != nil && (r.IsLocalVarDeclaration(src.Type) || r.IsLocalVarDeclaration(dst.Type))) ||
-		(r == nil && (rules.IsLocalVarDeclaration(src.Type) || rules.IsLocalVarDeclaration(dst.Type)))
+	isLocalVar := matchRule(r, cSrc.Type, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration) ||
+		matchRule(r, cDst.Type, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration)
 	if isLocalVar {
 		return identifierWordOverlap(splitIdentifierWords(name1), splitIdentifierWords(name2)) > 0 ||
-			substantiveLeafSimilarityExcludingTypes(src, dst, r) >= 0.30
+			substantiveLeafSimilarityExcludingTypes(cSrc, cDst, r) >= 0.30
 	}
 
 	// Imports with different names only match if they share an import path segment.
-	isImport := (r != nil && (r.IsImport(src.Type) || r.IsImport(dst.Type))) ||
-		(r == nil && (rules.IsImport(src.Type) || rules.IsImport(dst.Type)))
+	isImport := matchRule(r, cSrc.Type, (*rules.Rules).IsImport, rules.IsImport) ||
+		matchRule(r, cDst.Type, (*rules.Rules).IsImport, rules.IsImport)
 	if isImport {
-		return hasSharedImportPath(src, dst, r)
+		return hasSharedImportPath(cSrc, cDst, r)
 	}
 
 	// Renamed struct fields only match if their types are identical.
-	if hasSameFieldType(src, dst, r) {
+	if hasSameFieldType(cSrc, cDst, r) {
 		return true
 	}
 
 	// Bare identifiers need word overlap so rewritten calls don't pair unrelated names.
-	isID := (r != nil && (r.IsIdentifier(src.Type) || r.IsIdentifier(dst.Type))) ||
-		(r == nil && (rules.IsIdentifier(src.Type) || rules.IsIdentifier(dst.Type)))
+	isID := matchRule(r, cSrc.Type, (*rules.Rules).IsIdentifier, rules.IsIdentifier) ||
+		matchRule(r, cDst.Type, (*rules.Rules).IsIdentifier, rules.IsIdentifier)
 	if isID {
 		return identifierWordOverlap(splitIdentifierWords(name1), splitIdentifierWords(name2)) > 0
 	}
