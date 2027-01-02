@@ -136,6 +136,7 @@ var typescriptRules = &Rules{
 		"interface",
 		"type",
 		"namespace",
+		"declare",
 		"enum",
 		"abstract",
 		"readonly",
@@ -219,6 +220,7 @@ var typescriptRules = &Rules{
 		"class_body",
 	},
 	Wrappers: []string{
+		"ambient_declaration",
 		"labeled_statement",
 		"export_statement",
 		"parenthesized_expression",
@@ -459,5 +461,6 @@ var typescriptRules = &Rules{
 		"key":      RolePairKey,
 		"name":     RoleAssignTarget | RolePairKey,
 		"type":     RoleType,
+		"source":   RoleModuleSource,
 	},
 }

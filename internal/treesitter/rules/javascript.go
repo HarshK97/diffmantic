@@ -386,5 +386,6 @@ var javascriptRules = &Rules{
 		"left":     RoleAssignTarget,
 		"key":      RolePairKey,
 		"name":     RoleAssignTarget | RolePairKey,
+		"source":   RoleModuleSource,
 	},
 }

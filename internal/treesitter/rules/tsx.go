@@ -145,6 +145,7 @@ var tsxRules = &Rules{
 		"interface",
 		"type",
 		"namespace",
+		"declare",
 		"enum",
 		"abstract",
 		"readonly",
@@ -228,6 +229,7 @@ var tsxRules = &Rules{
 		"class_body",
 	},
 	Wrappers: []string{
+		"ambient_declaration",
 		"labeled_statement",
 		"export_statement",
 		"parenthesized_expression",
@@ -480,5 +482,6 @@ var tsxRules = &Rules{
 		"key":      RolePairKey,
 		"name":     RoleAssignTarget | RolePairKey,
 		"type":     RoleType,
+		"source":   RoleModuleSource,
 	},
 }

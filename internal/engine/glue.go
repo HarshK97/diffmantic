@@ -693,5 +693,5 @@ func isDeclarationLike(nodeType string, r *rules.Rules) bool {
 }
 
 func isDeclarationOrWrapped(n *treesitter.ASTNode, r *rules.Rules) bool {
-	return n != nil && (isDeclarationLike(n.Type, r) || unwrapSingleDeclaration(n, r) != nil)
+	return n != nil && (isDeclarationLike(n.Type, r) || unwrapSingleDeclaration(n, r) != nil || isReExportStatement(n, r))
 }
