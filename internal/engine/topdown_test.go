@@ -4439,3 +4439,79 @@ func request() Response {
 		}
 	})
 }
+
+func TestGroupedSpec_BoilerplateInitializers(t *testing.T) {
+	cases := []struct {
+		name        string
+		src, dst    string
+		cookiesText string
+		timeoutText string
+		proxiesText string
+		sslText     string
+		leafText    string
+		wantMapped  bool
+	}{
+		{
+			name:        "FullEngine_GoVarGroup_Nil",
+			src:         "package p\n\nfunc request() {\n\tvar (\n\t\tcookies ns.Type\n\t\tproxies ns.Type = nil\n\t\ttimeout int\n\t)\n\tuse(cookies, proxies, timeout)\n}\n",
+			dst:         "package p\n\nfunc request() {\n\tvar (\n\t\tcookies ns.Type\n\t\ttimeout int\n\t\tsslContext ns.Type = nil\n\t)\n\tuse(cookies, timeout, sslContext)\n}\n",
+			cookiesText: "cookies ns.Type",
+			timeoutText: "timeout int",
+			proxiesText: "proxies ns.Type = nil",
+			sslText:     "sslContext ns.Type = nil",
+			leafText:    "nil",
+		},
+		{
+			name:        "FullEngine_GoConstGroup_Zero",
+			src:         "package p\n\nfunc request() {\n\tconst (\n\t\tcookies = 1\n\t\tproxies = 0\n\t\ttimeout = 2\n\t)\n\tuse(cookies, proxies, timeout)\n}\n",
+			dst:         "package p\n\nfunc request() {\n\tconst (\n\t\tcookies = 1\n\t\ttimeout = 2\n\t\tsslContext = 0\n\t)\n\tuse(cookies, timeout, sslContext)\n}\n",
+			cookiesText: "cookies = 1",
+			timeoutText: "timeout = 2",
+			proxiesText: "proxies = 0",
+			sslText:     "sslContext = 0",
+			leafText:    "0",
+		},
+		{
+			name:        "FullEngine_GoVarGroup_CallRename",
+			src:         "package p\n\nfunc request() {\n\tvar (\n\t\tcookies = a\n\t\tproxies = newClient()\n\t\ttimeout = c\n\t)\n\tuse(cookies, proxies, timeout)\n}\n",
+			dst:         "package p\n\nfunc request() {\n\tvar (\n\t\tcookies = a\n\t\ttimeout = c\n\t\tsslContext = newClient()\n\t)\n\tuse(cookies, timeout, sslContext)\n}\n",
+			cookiesText: "cookies = a",
+			timeoutText: "timeout = c",
+			proxiesText: "proxies = newClient()",
+			sslText:     "sslContext = newClient()",
+			wantMapped:  true,
+		},
+		{
+			name:        "FullEngine_GoConstGroup_WordOverlapRename",
+			src:         "package p\n\nfunc request() {\n\tconst (\n\t\tcookies = 1\n\t\tproxies = 1\n\t\ttimeout = 2\n\t)\n\tuse(cookies, proxies, timeout)\n}\n",
+			dst:         "package p\n\nfunc request() {\n\tconst (\n\t\tcookies = 1\n\t\tserverProxies MyType = 2\n\t\ttimeout = 2\n\t)\n\tuse(cookies, serverProxies, timeout)\n}\n",
+			cookiesText: "cookies = 1",
+			timeoutText: "timeout = 2",
+			proxiesText: "proxies = 1",
+			sslText:     "serverProxies MyType = 2",
+			wantMapped:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)
+			srcAST := parseCleanTestAST(t, tc.src, "a.go")
+			dstAST := parseCleanTestAST(t, tc.dst, "b.go")
+			mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+			if mr == nil || mr.Mappings == nil {
+				t.Fatal("Match returned nil")
+			}
+			testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.cookiesText, tc.cookiesText)
+			testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.timeoutText, tc.timeoutText)
+			if tc.wantMapped {
+				testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.proxiesText, tc.sslText)
+				return
+			}
+			testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), tc.proxiesText)
+			testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), tc.sslText)
+			testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), tc.leafText)
+			testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), tc.leafText)
+		})
+	}
+}

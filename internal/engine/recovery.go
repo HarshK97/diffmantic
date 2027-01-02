@@ -57,6 +57,11 @@ func shouldBypassZS(t1, t2 *treesitter.ASTNode, r *rules.Rules) bool {
 	if findBodyBlock(t1, r) != nil || findBodyBlock(t2, r) != nil {
 		return true
 	}
+	// Route declaration containers holding local var specs (such as Go const_declaration)
+	// to SimpleRecovery so canMatchDeclarations guards spec pairing.
+	if hasLocalVarDeclChild(t1, r) || hasLocalVarDeclChild(t2, r) {
+		return true
+	}
 	// If both nodes have a single child with the same type, skip tree edit distance and let recovery match them directly.
 	if len(t1.Children) == 1 && len(t2.Children) == 1 && t1.Children[0].Type == t2.Children[0].Type {
 		return true
@@ -88,6 +93,17 @@ func shouldBypassZS(t1, t2 *treesitter.ASTNode, r *rules.Rules) bool {
 		}
 	}
 	return false
+}
+
+func hasLocalVarDeclChild(n *treesitter.ASTNode, r *rules.Rules) bool {
+	if n == nil ||
+		!matchRule(r, n.Type, (*rules.Rules).IsDeclaration, rules.IsDeclaration) ||
+		matchRule(r, n.Type, (*rules.Rules).IsBlock, rules.IsBlock) {
+		return false
+	}
+	return slices.ContainsFunc(n.Children, func(c *treesitter.ASTNode) bool {
+		return matchRule(r, c.Type, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration)
+	})
 }
 
 func assignmentLHSIdent(n *treesitter.ASTNode) string {
@@ -171,7 +187,7 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 
 	isDelimited := (r != nil && r.IsDelimitedContainer(t1.Type)) || (r == nil && rules.IsDelimitedContainer(t1.Type))
 	isBlock := (r != nil && r.IsBlock(t1.Type)) || (r == nil && rules.IsBlock(t1.Type))
-	if isDelimited && !isBlock {
+	if (isDelimited && !isBlock) || hasLocalVarDeclChild(t1, r) {
 		recoverDelimitedSiblingSequences(t1, t2, m, r)
 	}
 
@@ -818,9 +834,12 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 					return false, 0.0
 				}
 			}
+			isLocalVar := matchRule(r, u1.Type, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration) ||
+				matchRule(r, u2.Type, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration)
 			if name1 != "" && name1 == name2 {
 				score = 1.0
-			} else if name1 != "" && name2 != "" && (strings.Contains(name1, name2) || strings.Contains(name2, name1)) {
+			} else if name1 != "" && name2 != "" && (strings.Contains(name1, name2) || strings.Contains(name2, name1) ||
+				(isLocalVar && identifierWordOverlap(splitIdentifierWords(name1), splitIdentifierWords(name2)) > 0)) {
 				score = 0.80
 			} else {
 				score = 0.50
