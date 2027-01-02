@@ -5781,6 +5781,56 @@ func TestCanMatchLocalVarAndAssignment_IgnoresTypeOnlyOverlap(t *testing.T) {
 		}
 	})
 
+	t.Run("TS_canMatchWrappedDeclarations", func(t *testing.T) {
+		t.Run("asymmetric_unwrap_rejected", func(t *testing.T) {
+			src := "export { a };\n"
+			dst := "export const b = 1;\n"
+			srcAST := parseCleanTestAST(t, src, "a.ts")
+			dstAST := parseCleanTestAST(t, dst, "b.ts")
+			r := rules.Get(srcAST.GetLanguage())
+			s, err := testutil.FindNodeByText(srcAST, []byte(src), "export { a };")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := testutil.FindNodeByText(dstAST, []byte(dst), "export const b = 1;")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := canMatchDeclarations(s, d, nil, r); got {
+				t.Errorf("canMatchDeclarations(%q, %q) = true, want false", src, dst)
+			}
+		})
+
+		t.Run("outer_stationarity_rejects_crossed_anchor", func(t *testing.T) {
+			src := "export const proxies: ns.Type = loadConfig();\nexport const timeout: number = 1;\n"
+			dst := "export const timeout: number = 1;\nexport const sslContext: ns.Type = loadConfig();\n"
+			srcAST := parseCleanTestAST(t, src, "a.ts")
+			dstAST := parseCleanTestAST(t, dst, "b.ts")
+			r := rules.Get(srcAST.GetLanguage())
+			s, err := testutil.FindNodeByText(srcAST, []byte(src), "export const proxies: ns.Type = loadConfig();")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := testutil.FindNodeByText(dstAST, []byte(dst), "export const sslContext: ns.Type = loadConfig();")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sAnchor, err := testutil.FindNodeByText(srcAST, []byte(src), "export const timeout: number = 1;")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dAnchor, err := testutil.FindNodeByText(dstAST, []byte(dst), "export const timeout: number = 1;")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := NewMapping()
+			m.Add(sAnchor, dAnchor)
+			if got := canMatchDeclarations(s, d, m, r); got {
+				t.Error("canMatchDeclarations crossed mapped outer anchor = true, want false")
+			}
+		})
+	})
+
 	t.Run("Python_canMatchAssignments", func(t *testing.T) {
 		for _, tc := range []struct {
 			name    string

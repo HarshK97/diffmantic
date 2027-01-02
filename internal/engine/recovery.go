@@ -1437,8 +1437,7 @@ func uniqueTypePairs(
 				continue
 			}
 
-			isDecl := (r != nil && (r.IsDeclaration(n1.Type) || r.IsLocalVarDeclaration(n1.Type) || r.IsImport(n1.Type))) ||
-				(r == nil && (rules.IsDeclaration(n1.Type) || rules.IsLocalVarDeclaration(n1.Type) || rules.IsImport(n1.Type)))
+			isDecl := isDeclarationOrWrapped(n1, r) || isDeclarationOrWrapped(n2, r)
 			if isDecl && !canMatchDeclarations(n1, n2, m, r) {
 				continue
 			}

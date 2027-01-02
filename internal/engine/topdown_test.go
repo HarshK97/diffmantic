@@ -4438,6 +4438,93 @@ func request() Response {
 			})
 		}
 	})
+
+	t.Run("FullEngine_TSExportWrappedDecl", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			src        string
+			dst        string
+			srcTarget  string
+			dstTarget  string
+			anchor     string
+			wantPaired bool
+		}{
+			{
+				name: "shifted_same_type_disjoint",
+				src: `export const cookies: ns.Type = defaultCookies;
+export const proxies: ns.Type = foo;
+export const timeout: number = 1;
+`,
+				dst: `export const cookies: ns.Type = defaultCookies;
+export const timeout: number = 1;
+export const sslContext: ns.Type = bar;
+`,
+				srcTarget:  "export const proxies: ns.Type = foo;",
+				dstTarget:  "export const sslContext: ns.Type = bar;",
+				anchor:     "export const timeout: number = 1;",
+				wantPaired: false,
+			},
+			{
+				name: "inplace_same_type_disjoint",
+				src: `export const cookies: ns.Type = defaultCookies;
+export const proxies: ns.Type = foo;
+export const timeout: number = 1;
+`,
+				dst: `export const cookies: ns.Type = defaultCookies;
+export const sslContext: ns.Type = bar;
+export const timeout: number = 1;
+`,
+				srcTarget:  "export const proxies: ns.Type = foo;",
+				dstTarget:  "export const sslContext: ns.Type = bar;",
+				anchor:     "export const timeout: number = 1;",
+				wantPaired: false,
+			},
+			{
+				name: "inplace_same_rhs_pairs",
+				src: `export const cookies: ns.Type = defaultCookies;
+export const proxies: ns.Type = loadConfig();
+export const timeout: number = 1;
+`,
+				dst: `export const cookies: ns.Type = defaultCookies;
+export const sslContext: ns.Type = loadConfig();
+export const timeout: number = 1;
+`,
+				srcTarget:  "export const proxies: ns.Type = loadConfig();",
+				dstTarget:  "export const sslContext: ns.Type = loadConfig();",
+				anchor:     "export const timeout: number = 1;",
+				wantPaired: true,
+			},
+			{
+				name: "shifted_export_function_disjoint",
+				src: `export function cookies(): ns.Type { return defaultCookies; }
+export function proxies(): ns.Type { return foo; }
+export function timeout(): number { return 1; }
+`,
+				dst: `export function cookies(): ns.Type { return defaultCookies; }
+export function timeout(): number { return 1; }
+export function sslContext(): ns.Type { return bar; }
+`,
+				srcTarget:  "export function proxies(): ns.Type { return foo; }",
+				dstTarget:  "export function sslContext(): ns.Type { return bar; }",
+				anchor:     "export function timeout(): number { return 1; }",
+				wantPaired: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				srcBytes, dstBytes := []byte(tc.src), []byte(tc.dst)
+				srcAST := parseCleanTestAST(t, tc.src, "a.ts")
+				dstAST := parseCleanTestAST(t, tc.dst, "b.ts")
+				mr := Match(srcAST, dstAST, srcBytes, dstBytes, NewLinePartition(srcBytes, dstBytes))
+				testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.anchor, tc.anchor)
+				if tc.wantPaired {
+					testutil.AssertMappedText(t, srcAST, dstAST, srcBytes, dstBytes, mr.Mappings.Src(), tc.srcTarget, tc.dstTarget)
+				} else {
+					testutil.AssertUnmappedText(t, srcAST, srcBytes, mr.Mappings.Src(), tc.srcTarget)
+					testutil.AssertUnmappedText(t, dstAST, dstBytes, mr.Mappings.Dst(), tc.dstTarget)
+				}
+			})
+		}
+	})
 }
 
 func TestGroupedSpec_BoilerplateInitializers(t *testing.T) {

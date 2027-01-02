@@ -691,3 +691,7 @@ func isDeclarationLike(nodeType string, r *rules.Rules) bool {
 		matchRule(r, nodeType, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration) ||
 		matchRule(r, nodeType, (*rules.Rules).IsImport, rules.IsImport)
 }
+
+func isDeclarationOrWrapped(n *treesitter.ASTNode, r *rules.Rules) bool {
+	return n != nil && (isDeclarationLike(n.Type, r) || unwrapSingleDeclaration(n, r) != nil)
+}
