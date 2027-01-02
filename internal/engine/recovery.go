@@ -45,6 +45,9 @@ func shouldBypassZS(t1, t2 *treesitter.ASTNode, r *rules.Rules) bool {
 	if t1.Parent == nil || t2.Parent == nil {
 		return true
 	}
+	if isBlockNode(t1, r) || isBlockNode(t2, r) {
+		return true
+	}
 	if (r != nil && (r.IsDelimitedContainer(t1.Type) || r.IsDelimitedContainer(t2.Type))) ||
 		(r == nil && (rules.IsDelimitedContainer(t1.Type) || rules.IsDelimitedContainer(t2.Type))) {
 		return true
@@ -189,7 +192,7 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	matchIntroducingKeywords(t1, t2, m)
 
 	isDelimited := (r != nil && r.IsDelimitedContainer(t1.Type)) || (r == nil && rules.IsDelimitedContainer(t1.Type))
-	isBlock := (r != nil && r.IsBlock(t1.Type)) || (r == nil && rules.IsBlock(t1.Type))
+	isBlock := isBlockNode(t1, r) || isBlockNode(t2, r)
 	if (isDelimited && !isBlock) || hasLocalVarDeclChild(t1, r) {
 		recoverDelimitedSiblingSequences(t1, t2, m, r)
 	}
@@ -211,6 +214,9 @@ func SimpleRecovery(t1, t2 *treesitter.ASTNode, m *Mapping) {
 	}
 
 	recoverBlockStatements(t1, t2, m, r)
+	if isBlock {
+		recoverEquivalentCallStatements(t1, t2, m, r)
+	}
 
 	recoverTransparentWrappers(t1, t2, m, r)
 
@@ -1467,6 +1473,15 @@ func uniqueTypePairs(
 				if !calleesCompatible(callee1, callee2) && (rec1 == "" || rec1 != rec2) {
 					continue
 				}
+			} else if r != nil {
+				if c1, c2 := primaryCall(n1, r), primaryCall(n2, r); c1 != nil && c2 != nil &&
+					crossesMappedSibling(nodes1[0], nodes2[0], nodes1[0].ChildIndex(), nodes2[0].ChildIndex(), m) {
+					callee1, _ := extractCalleeAndReceiver(c1, r)
+					callee2, _ := extractCalleeAndReceiver(c2, r)
+					if !calleesCompatible(callee1, callee2) && callArgLeafSimilarity(c1, c2, r) == 0 {
+						continue
+					}
+				}
 			}
 			if isPair {
 				k1 := getKeyLabel(n1)
@@ -1677,6 +1692,121 @@ func recoverBlockStatements(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rul
 			m.Add(sc, bestDst)
 			Recover(sc, bestDst, m)
 			dstIdx = bestDstIdx + 1
+		}
+	}
+}
+
+// recoverEquivalentCallStatements pairs unmatched calls inside a block across
+// equivalent call forms (e.g. Rust macro_invocation or Zig builtin_function vs
+// call_expression). It runs after LCSStructure because StructureIsomorphic requires
+// exact node types. Candidates need substantive leaf similarity >= 0.50, and a 2D
+// monotonic DP prefers compatible callees so a weaker earlier call cannot steal
+// a stronger match later in the block.
+func recoverEquivalentCallStatements(t1, t2 *treesitter.ASTNode, m *Mapping, r *rules.Rules) {
+	if t1 == nil || t2 == nil || m == nil || r == nil {
+		return
+	}
+	type callEntry struct {
+		stmt *treesitter.ASTNode
+		call *treesitter.ASTNode
+		idx  int
+	}
+	var srcCalls, dstCalls []callEntry
+	for i, c := range t1.Children {
+		if m.Has(c) {
+			continue
+		}
+		if call := primaryCall(c, r); call != nil {
+			srcCalls = append(srcCalls, callEntry{stmt: c, call: call, idx: i})
+		}
+	}
+	for j, c := range t2.Children {
+		if m.HasDst(c) {
+			continue
+		}
+		if call := primaryCall(c, r); call != nil {
+			dstCalls = append(dstCalls, callEntry{stmt: c, call: call, idx: j})
+		}
+	}
+	n, k := len(srcCalls), len(dstCalls)
+	if n == 0 || k == 0 {
+		return
+	}
+
+	stride := k + 1
+	dp := make([]float64, (n+1)*stride)
+	matchScore := make([]float64, n*k)
+	for i := range n {
+		s := srcCalls[i]
+		callee1, _ := extractCalleeAndReceiver(s.call, r)
+		for j := range k {
+			d := dstCalls[j]
+			if s.call.Type == d.call.Type || !TypesMatch(s.call.Type, d.call.Type, r) {
+				continue
+			}
+			// Reject only when an already-mapped inner call points outside the candidate partner;
+			// TopDown often matches an inner macro/call before this pass pairs the outer statements.
+			if mapped := m.Src()[s.call]; mapped != nil && mapped != d.stmt && !d.stmt.Contains(mapped) {
+				continue
+			}
+			if mapped := m.Dst()[d.call]; mapped != nil && mapped != s.stmt && !s.stmt.Contains(mapped) {
+				continue
+			}
+			if crossesMappedSibling(s.stmt, d.stmt, s.idx, d.idx, m) {
+				continue
+			}
+			if hasForeignSiblingDescendant(d.stmt, t1, s.stmt, m.Dst()) ||
+				hasForeignSiblingDescendant(s.stmt, t2, d.stmt, m.Src()) {
+				continue
+			}
+			sim := substantiveLeafSimilarity(s.call, d.call, r)
+			if sim < 0.50 {
+				continue
+			}
+			callee2, _ := extractCalleeAndReceiver(d.call, r)
+			weight := sim
+			if calleesCompatible(callee1, callee2) {
+				weight += 1.0
+			}
+			matchScore[i*k+j] = weight
+		}
+	}
+
+	for i := 1; i <= n; i++ {
+		for j := 1; j <= k; j++ {
+			best := max(dp[(i-1)*stride+j], dp[i*stride+(j-1)])
+			if w := matchScore[(i-1)*k+(j-1)]; w > 0 {
+				best = max(best, dp[(i-1)*stride+(j-1)]+w)
+			}
+			dp[i*stride+j] = best
+		}
+	}
+
+	type pair struct{ i, j int }
+	var matched []pair
+	for i, j := n, k; i > 0 && j > 0; {
+		w := matchScore[(i-1)*k+(j-1)]
+		if w > 0 && dp[i*stride+j] == dp[(i-1)*stride+(j-1)]+w {
+			matched = append(matched, pair{i: i - 1, j: j - 1})
+			i--
+			j--
+		} else if dp[(i-1)*stride+j] >= dp[i*stride+(j-1)] {
+			i--
+		} else {
+			j--
+		}
+	}
+	slices.Reverse(matched)
+	for _, p := range matched {
+		s, d := srcCalls[p.i], dstCalls[p.j]
+		if TypesMatch(s.stmt.Type, d.stmt.Type, r) {
+			if !m.Has(s.stmt) && !m.HasDst(d.stmt) {
+				m.Add(s.stmt, d.stmt)
+				Recover(s.stmt, d.stmt, m)
+			}
+		} else if !m.Has(s.call) && !m.HasDst(d.call) {
+			m.Add(s.call, d.call)
+			Recover(s.call, d.call, m)
 		}
 	}
 }
