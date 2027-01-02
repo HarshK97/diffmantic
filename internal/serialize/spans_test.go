@@ -2124,7 +2124,7 @@ func TestBuildHighlightSpans_MultilineStatementInsertCarveout_FullEngine(t *test
     let osc_end = "\x07";
     let safe_title = bat::sanitize(&new_terminal_title);
     write!(io::stdout(), "{osc_command}{safe_title}{osc_end}")<del>.unwrap()</del>;
-    <del>io::stdout().flush().unwrap();</del>
+    io::stdout().flush()<del>.unwrap()</del>;
 }
 `)
 
@@ -2135,8 +2135,8 @@ func TestBuildHighlightSpans_MultilineStatementInsertCarveout_FullEngine(t *test
     write!(
         io::stdout(),
         "{osc_command}{safe_title}{osc_end}"
-    )<ins>?;</ins>
-    <ins>io::stdout().flush()?;</ins>
+    )<ins>?</ins>;
+    io::stdout().flush()<ins>?</ins>;
     <ins>Ok(())</ins>
 }
 `)

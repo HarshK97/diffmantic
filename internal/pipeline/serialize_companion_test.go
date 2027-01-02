@@ -120,7 +120,7 @@ func TestPipeline_MultilineStatementInsertCarveout_RustMacro(t *testing.T) {
     let osc_end = "\x07";
     let safe_title = bat::sanitize(&new_terminal_title);
     write!(io::stdout(), "{osc_command}{safe_title}{osc_end}")<del>.unwrap()</del>;
-    <del>io::stdout().flush().unwrap();</del>
+    io::stdout().flush()<del>.unwrap()</del>;
 }
 `)
 
@@ -131,8 +131,8 @@ func TestPipeline_MultilineStatementInsertCarveout_RustMacro(t *testing.T) {
     write!(
         io::stdout(),
         "{osc_command}{safe_title}{osc_end}"
-    )<ins>?;</ins>
-    <ins>io::stdout().flush()?;</ins>
+    )<ins>?</ins>;
+    io::stdout().flush()<ins>?</ins>;
     <ins>Ok(())</ins>
 }
 `)

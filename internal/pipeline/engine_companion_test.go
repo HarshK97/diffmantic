@@ -3639,7 +3639,7 @@ end
 	expectedLeft := `local M = {}
 
 function M.encode(<del>tbl, opts</del>)
-    local <upd>out</upd> = <del>{}</del>
+    <del>local out = {}</del>
     return <upd>out</upd>
 end
 
@@ -3651,7 +3651,7 @@ end
 	expectedRight := `local M = {}
 
 function M.encode(<ins>payload, config</ins>)
-    local <upd>serialized</upd> = <ins>json.stringify(payload)</ins>
+    <ins>local serialized = json.stringify(payload)</ins>
     return <upd>serialized</upd>
 end
 
@@ -6622,7 +6622,7 @@ class Foo {
     return 1
   }
   <del>get</del> baz () {
-    <del>return</del> <mov>this._baz</mov>
+    <del>return this._baz</del>
   }
 }
 `)
@@ -6634,7 +6634,7 @@ class Foo {
     return 1
   }
   <ins>set</ins> baz (<ins>v</ins>) {
-    <mov>this._baz</mov> <ins>= v</ins>
+    <ins>this._baz = v</ins>
   }
 }
 `)

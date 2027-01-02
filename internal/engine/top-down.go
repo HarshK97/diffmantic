@@ -977,7 +977,7 @@ func isCrossStatementDredging(t1, t2 *treesitter.ASTNode, m *Mapping, part *Line
 	if !TypesMatch(s1.Type, s2.Type, r) {
 		isExtractTarget := r != nil && (r.IsAssignment(s2.Type) || r.IsLocalVarDeclaration(s2.Type) || r.IsJumpStatement(s2.Type) ||
 			r.IsAssignment(s1.Type) || r.IsLocalVarDeclaration(s1.Type))
-		if !isAssignToLocalVarPair(s1, s2, r) && (!hasIdentifier(t1, r) || !isExtractTarget) {
+		if !isBareExprStmtPair(s1, t1, s2, t2, r) && !isAssignToLocalVarPair(s1, s2, r) && (!hasIdentifier(t1, r) || !isExtractTarget) {
 			return true // Incompatible statement types, and this isn't an extraction.
 		}
 	}
@@ -1056,6 +1056,26 @@ func isCrossStatementDredging(t1, t2 *treesitter.ASTNode, m *Mapping, part *Line
 	}
 
 	return false
+}
+
+// isBareExprStmtPair reports whether an expression_statement wrapping a block-level
+// expression (e.g. adding or removing `;` in Rust/Zig blocks) matches its bare
+// counterpart, including wrapped/chained calls like `f().unwrap();` -> `f()` or `f()?;` -> `f()`.
+func isBareExprStmtPair(s1, t1, s2, t2 *treesitter.ASTNode, r *rules.Rules) bool {
+	if r == nil || s1 == nil || s2 == nil || s1.Parent == nil || s2.Parent == nil {
+		return false
+	}
+	if !r.IsBlock(s1.Parent.Type) || !r.IsBlock(s2.Parent.Type) {
+		return false
+	}
+	matchesWrapped := func(stmt, stmtNode, bare, bareNode *treesitter.ASTNode) bool {
+		if !r.IsExpressionStatement(stmt.Type) || bare != bareNode {
+			return false
+		}
+		primary := unwrapTransparentWrapper(statementPrimaryChild(stmt, r), r)
+		return primary != nil && (primary == stmtNode || primary.Contains(stmtNode))
+	}
+	return matchesWrapped(s1, t1, s2, t2) || matchesWrapped(s2, t2, s1, t1)
 }
 
 // isCallNode reports whether n is a function or method invocation node.

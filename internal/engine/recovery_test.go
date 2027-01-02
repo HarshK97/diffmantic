@@ -5897,3 +5897,122 @@ func request() {
 		testutil.AssertMappedText(t, oldAST, newAST, []byte(oldCode), []byte(newCode), mr.Mappings.Src(), "timeout int", "timeout       int", "var_spec")
 	})
 }
+
+func TestSmallBlockBypassesZS(t *testing.T) {
+	t.Run("Go_GroupedVarCrossType", func(t *testing.T) {
+		src := "package p\n\nfunc f() {\n\tvar (\n\t\tcookies ns.Type\n\t\tproxies ns.Type\n\t)\n\tlog()\n}\n"
+		dst := "package p\n\nfunc f() {\n\tvar (\n\t\tsslContext ns.Type\n\t\ttimeout    int\n\t)\n\tlog()\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.go")
+		dstAST := parseCleanTestAST(t, dst, "b.go")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "func f()", "func f()")
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "log()", "log()")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "cookies")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "proxies")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "sslContext")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "timeout")
+	})
+
+	t.Run("C_UninitializedLocals", func(t *testing.T) {
+		src := "void f() {\n    ns_type cookies;\n    ns_type proxies;\n    int timeout;\n    use(cookies, proxies, timeout);\n}\n"
+		dst := "void f() {\n    ns_type ssl_context;\n    int timeout;\n    use(ssl_context, timeout);\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.c")
+		dstAST := parseCleanTestAST(t, dst, "b.c")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "int timeout;", "int timeout;")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "ns_type cookies;")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "ns_type proxies;")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "ns_type ssl_context;")
+	})
+}
+
+func TestCrossesMappedSiblingCallGuards(t *testing.T) {
+	t.Run("Go_SameReceiverDoesNotCross", func(t *testing.T) {
+		src := "package p\n\nfunc f() {\n\ts.foo(a)\n\ts.bar(b)\n\tlog()\n}\n"
+		dst := "package p\n\nfunc f() {\n\ts.baz(c)\n\ts.foo(a)\n\tlog()\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.go")
+		dstAST := parseCleanTestAST(t, dst, "b.go")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "s.foo(a)", "s.foo(a)")
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "log()", "log()")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "s.bar(b)")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "s.baz(c)")
+	})
+
+	t.Run("Go_SingletonCallDoesNotCross", func(t *testing.T) {
+		src := "package p\n\nfunc f() {\n\tkeep()\n\temit(1)\n}\n"
+		dst := "package p\n\nfunc f() {\n\tsend(1)\n\tkeep()\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.go")
+		dstAST := parseCleanTestAST(t, dst, "b.go")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "keep()", "keep()")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "emit(1)")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "send(1)")
+	})
+
+	t.Run("TS_GenericTypeArgsDoNotMaskDisjointArgs", func(t *testing.T) {
+		src := "function f() {\n    s.foo(a);\n    s.bar<T>(b);\n    log();\n}\n"
+		dst := "function f() {\n    s.baz<T>(c);\n    s.foo(a);\n    log();\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.ts")
+		dstAST := parseCleanTestAST(t, dst, "b.ts")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "s.foo(a);", "s.foo(a);")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "s.bar<T>(b);")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "s.baz<T>(c);")
+	})
+}
+
+func TestBareExprStmtPair_RustTailSemi(t *testing.T) {
+	t.Run("UnwrapCall", func(t *testing.T) {
+		src := "fn f() {\n    first();\n    second().unwrap();\n}\n"
+		dst := "fn f() -> Result<()> {\n    first();\n    second()\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.rs")
+		dstAST := parseCleanTestAST(t, dst, "b.rs")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "first();", "first();")
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "second()", "second()")
+	})
+
+	t.Run("TryWrapper", func(t *testing.T) {
+		src := "fn f() -> Result<()> {\n    first();\n    do_work(a, b)?;\n}\n"
+		dst := "fn f() -> Result<()> {\n    first();\n    do_work(a, b)\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.rs")
+		dstAST := parseCleanTestAST(t, dst, "b.rs")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "first();", "first();")
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "do_work(a, b)", "do_work(a, b)")
+	})
+}
+
+func TestRecoverEquivalentCallStatements(t *testing.T) {
+	t.Run("Rust_CompatibleCalleeBeatsGreedyOverlap", func(t *testing.T) {
+		src := "fn f() {\n    foo!(a, b);\n    bar!(a, b, c);\n}\n"
+		dst := "fn f() {\n    bar(a, b, c);\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.rs")
+		dstAST := parseCleanTestAST(t, dst, "b.rs")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "bar!(a, b, c);", "bar(a, b, c);")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "foo!(a, b);")
+	})
+
+	t.Run("Rust_WrapperMismatchPairsInnerCalls", func(t *testing.T) {
+		src := "fn f() {\n    foo!(a, b);\n}\n"
+		dst := "fn f() {\n    foo(a, b)\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.rs")
+		dstAST := parseCleanTestAST(t, dst, "b.rs")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "foo!(a, b);", "expression_statement")
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "foo!(a, b)", "foo(a, b)")
+	})
+
+	t.Run("Rust_DoesNotCrossMappedSibling", func(t *testing.T) {
+		src := "fn f() {\n    foo!(a, b);\n    keep();\n    extra(x);\n}\n"
+		dst := "fn f() {\n    keep();\n    bar(a, b);\n    other(y, z);\n}\n"
+		srcAST := parseCleanTestAST(t, src, "a.rs")
+		dstAST := parseCleanTestAST(t, dst, "b.rs")
+		mr := Match(srcAST, dstAST, []byte(src), []byte(dst), NewLinePartition([]byte(src), []byte(dst)))
+		testutil.AssertMappedText(t, srcAST, dstAST, []byte(src), []byte(dst), mr.Mappings.Src(), "keep();", "keep();")
+		testutil.AssertUnmappedText(t, srcAST, []byte(src), mr.Mappings.Src(), "foo!(a, b);")
+		testutil.AssertUnmappedText(t, dstAST, []byte(dst), mr.Mappings.Dst(), "bar(a, b);")
+	})
+}
