@@ -54,15 +54,23 @@ func LCS(seq1, seq2 []*treesitter.ASTNode, eq eqFunc) [][2]*treesitter.ASTNode {
 	return pairs
 }
 
+func compatibleFieldAndRole(a, b *treesitter.ASTNode) bool {
+	return !treesitter.IsMutuallyExclusiveField(a.FieldName(), b.FieldName()) && CompatiblePairRoles(a, b)
+}
+
 // LCSLabel matches node sequences by type, label, and structure.
 func LCSLabel(seq1, seq2 []*treesitter.ASTNode) [][2]*treesitter.ASTNode {
-	return LCS(seq1, seq2, Isomorphic)
+	return LCS(seq1, seq2, func(a, b *treesitter.ASTNode) bool {
+		return Isomorphic(a, b) && compatibleFieldAndRole(a, b)
+	})
 }
 
 // LCSStructure matches node sequences by type and shape (ignoring leaf labels),
 // using child position, label similarity, and mapping state to resolve ambiguous matches.
 func LCSStructure(seq1, seq2 []*treesitter.ASTNode, m *Mapping) [][2]*treesitter.ASTNode {
-	pairs := LCS(seq1, seq2, StructureIsomorphic)
+	pairs := LCS(seq1, seq2, func(a, b *treesitter.ASTNode) bool {
+		return StructureIsomorphic(a, b) && compatibleFieldAndRole(a, b)
+	})
 	if len(pairs) == 0 {
 		return pairs
 	}
@@ -105,7 +113,7 @@ func hasMultipleStructuralMatches(src *treesitter.ASTNode, seq2 []*treesitter.AS
 		if d == exclude {
 			continue
 		}
-		if StructureIsomorphic(src, d) {
+		if StructureIsomorphic(src, d) && compatibleFieldAndRole(src, d) {
 			count++
 			if count >= 1 {
 				return true
@@ -129,7 +137,7 @@ func bestStructuralPartner(
 		if d == current || dstUsed[d] {
 			continue
 		}
-		if !StructureIsomorphic(src, d) {
+		if !StructureIsomorphic(src, d) || !compatibleFieldAndRole(src, d) {
 			continue
 		}
 		s := scorePartner(src, d, srcIdx, m)
@@ -164,14 +172,12 @@ func scorePartner(src, dst *treesitter.ASTNode, srcChildIdx int, m *Mapping) int
 		return -100
 	}
 
+	if !compatibleFieldAndRole(src, dst) {
+		return -100
+	}
 	score := 0
-	if f1, f2 := src.FieldName(), dst.FieldName(); f1 != "" && f2 != "" {
-		if treesitter.IsMutuallyExclusiveField(f1, f2) {
-			return -100
-		}
-		if f1 == f2 {
-			score += 150
-		}
+	if f1, f2 := src.FieldName(), dst.FieldName(); f1 != "" && f2 != "" && f1 == f2 {
+		score += 150
 	}
 	if srcChildIdx == dstChildIdx {
 		score += 100

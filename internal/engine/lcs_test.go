@@ -229,3 +229,78 @@ func TestScorePartner(t *testing.T) {
 		t.Errorf("same position + label should score >= 100, got %d", score)
 	}
 }
+
+func TestLCS_PairRoleAndFieldMutualExclusion(t *testing.T) {
+	oldSrc := []byte("options = {\n    \"token\": 100,\n}\n")
+	newSrc := []byte("options = {\n    \"auth_key\": \"token\",\n}\n")
+
+	oldAST, err := treesitter.Parse(oldSrc, "old.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newAST, err := treesitter.Parse(newSrc, "new.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldAST.HasError || newAST.HasError {
+		t.Fatalf("unexpected parse errors: old=%d new=%d", oldAST.ParseErrorCount, newAST.ParseErrorCount)
+	}
+
+	key1, err := testutil.FindNodeByText(oldAST, oldSrc, `"token"`, "string")
+	if err != nil {
+		t.Fatal(err)
+	}
+	val1, err := testutil.FindNodeByText(oldAST, oldSrc, `100`, "integer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key2, err := testutil.FindNodeByText(newAST, newSrc, `"auth_key"`, "string")
+	if err != nil {
+		t.Fatal(err)
+	}
+	val2, err := testutil.FindNodeByText(newAST, newSrc, `"token"`, "string")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if pairs := LCSLabel([]*treesitter.ASTNode{key1, val1}, []*treesitter.ASTNode{key2, val2}); len(pairs) != 0 {
+		t.Errorf("LCSLabel should not pair key with value across colon, got %d pairs", len(pairs))
+	}
+	if score := scorePartner(key1, val2, key1.ChildIndex(), nil); score >= 0 {
+		t.Errorf("scorePartner should reject key paired with value across colon, got %d", score)
+	}
+
+	swapOld := []byte("options = {\n    \"k\": 1,\n}\n")
+	swapNew := []byte("options = {\n    1: \"k\",\n}\n")
+	swapOldAST, err := treesitter.Parse(swapOld, "old.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapNewAST, err := treesitter.Parse(swapNew, "new.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swapOldAST.HasError || swapNewAST.HasError {
+		t.Fatalf("unexpected parse errors: old=%d new=%d", swapOldAST.ParseErrorCount, swapNewAST.ParseErrorCount)
+	}
+	sKey1, err := testutil.FindNodeByText(swapOldAST, swapOld, `"k"`, "string")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sVal1, err := testutil.FindNodeByText(swapOldAST, swapOld, `1`, "integer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sKey2, err := testutil.FindNodeByText(swapNewAST, swapNew, `1`, "integer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sVal2, err := testutil.FindNodeByText(swapNewAST, swapNew, `"k"`, "string")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if pairs := LCSStructure([]*treesitter.ASTNode{sKey1, sVal1}, []*treesitter.ASTNode{sKey2, sVal2}, nil); len(pairs) != 0 {
+		t.Errorf("LCSStructure should not swap key and value across colon, got %d pairs", len(pairs))
+	}
+}
