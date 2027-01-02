@@ -5832,3 +5832,68 @@ func TestCanMatchLocalVarAndAssignment_IgnoresTypeOnlyOverlap(t *testing.T) {
 		}
 	})
 }
+
+func TestGo_VarSpecList_UnrelatedSameTypeNotPaired(t *testing.T) {
+	t.Run("FullEngine", func(t *testing.T) {
+		oldCode := `package p
+
+func request() {
+	var (
+		cookies ns.Type
+		proxies ns.Type
+		timeout int
+	)
+	use(cookies, proxies, timeout)
+}
+`
+		newCode := `package p
+
+func request() {
+	var (
+		cookies    ns.Type
+		timeout    int
+		sslContext ns.Type
+	)
+	use(cookies, timeout, sslContext)
+}
+`
+		oldAST := parseCleanTestAST(t, oldCode, "a.go")
+		newAST := parseCleanTestAST(t, newCode, "b.go")
+		mr := Match(oldAST, newAST, []byte(oldCode), []byte(newCode), nil)
+		testutil.AssertMappedText(t, oldAST, newAST, []byte(oldCode), []byte(newCode), mr.Mappings.Src(), "cookies ns.Type", "cookies    ns.Type", "var_spec")
+		testutil.AssertMappedText(t, oldAST, newAST, []byte(oldCode), []byte(newCode), mr.Mappings.Src(), "timeout int", "timeout    int", "var_spec")
+		testutil.AssertUnmappedText(t, oldAST, []byte(oldCode), mr.Mappings.Src(), "proxies ns.Type", "var_spec")
+		testutil.AssertUnmappedText(t, newAST, []byte(newCode), mr.Mappings.Dst(), "sslContext ns.Type", "var_spec")
+	})
+
+	t.Run("FullEngine_WordOverlapRenamePairs", func(t *testing.T) {
+		oldCode := `package p
+
+func request() {
+	var (
+		cookies ns.Type
+		proxies ns.Type
+		timeout int
+	)
+	use(cookies, proxies, timeout)
+}
+`
+		newCode := `package p
+
+func request() {
+	var (
+		cookies       ns.Type
+		serverProxies ns.Type
+		timeout       int
+	)
+	use(cookies, serverProxies, timeout)
+}
+`
+		oldAST := parseCleanTestAST(t, oldCode, "a.go")
+		newAST := parseCleanTestAST(t, newCode, "b.go")
+		mr := Match(oldAST, newAST, []byte(oldCode), []byte(newCode), nil)
+		testutil.AssertMappedText(t, oldAST, newAST, []byte(oldCode), []byte(newCode), mr.Mappings.Src(), "cookies ns.Type", "cookies       ns.Type", "var_spec")
+		testutil.AssertMappedText(t, oldAST, newAST, []byte(oldCode), []byte(newCode), mr.Mappings.Src(), "proxies ns.Type", "serverProxies ns.Type", "var_spec")
+		testutil.AssertMappedText(t, oldAST, newAST, []byte(oldCode), []byte(newCode), mr.Mappings.Src(), "timeout int", "timeout       int", "var_spec")
+	})
+}

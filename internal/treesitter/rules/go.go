@@ -251,6 +251,7 @@ var golangRules = &Rules{
 		"parameter_list",
 		"type_arguments",
 		"type_parameter_list",
+		"var_spec_list",
 	},
 	CaseClauses: []string{
 		"expression_case",

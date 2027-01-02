@@ -794,10 +794,13 @@ func canPairDelimitedSiblings(u1, u2 *treesitter.ASTNode, m *Mapping, r *rules.R
 		}
 	} else {
 		isDecl := func(n, p *treesitter.ASTNode) bool {
-			if r != nil {
-				return r.IsDeclaration(n.Type) || r.IsImport(n.Type) || (r.IsIdentifier(n.Type) && p != nil && r.IsDelimitedContainer(p.Type))
+			if isDeclarationLike(n.Type, r) {
+				return true
 			}
-			return rules.IsDeclaration(n.Type) || rules.IsImport(n.Type) || (rules.IsIdentifier(n.Type) && p != nil && rules.IsDelimitedContainer(p.Type))
+			if r != nil {
+				return r.IsIdentifier(n.Type) && p != nil && r.IsDelimitedContainer(p.Type)
+			}
+			return rules.IsIdentifier(n.Type) && p != nil && rules.IsDelimitedContainer(p.Type)
 		}
 		isDecl1 := isDecl(u1, p1)
 		isDecl2 := isDecl(u2, p2)
