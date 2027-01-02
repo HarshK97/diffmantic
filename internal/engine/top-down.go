@@ -1131,7 +1131,8 @@ func enclosingNonContainerDecl(n *treesitter.ASTNode, r *rules.Rules) *treesitte
 		if isBlock || isContainer {
 			return nil
 		}
-		isDecl := (r != nil && r.IsDeclaration(curr.Type)) || (r == nil && rules.IsDeclaration(curr.Type))
+		isDecl := matchRule(r, curr.Type, (*rules.Rules).IsDeclaration, rules.IsDeclaration) ||
+			matchRule(r, curr.Type, (*rules.Rules).IsLocalVarDeclaration, rules.IsLocalVarDeclaration)
 		if isDecl {
 			return curr
 		}

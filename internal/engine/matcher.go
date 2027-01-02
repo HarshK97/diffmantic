@@ -112,6 +112,9 @@ func MatchUnmatchedLeaves(t1Root, t2Root *treesitter.ASTNode, m *Mapping, part *
 			if !CompatiblePairRoles(t1, t2) {
 				continue
 			}
+			if !hasIdentifier(t1, r) && hasMismatchedNonContainerDecl(t1, t2, r, r) {
+				continue
+			}
 			f2 := t2.FieldName()
 			if f1 != "" && f2 != "" && treesitter.IsMutuallyExclusiveField(f1, f2) {
 				continue
